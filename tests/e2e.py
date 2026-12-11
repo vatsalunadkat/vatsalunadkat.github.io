@@ -1,4 +1,4 @@
-"""End-to-end tests T1 and T3-T9 from SPEC.md, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1 and T3-T9, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
