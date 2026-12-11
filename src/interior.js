@@ -9,10 +9,12 @@ export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 
 // The cabin of the owner's pictures (ref/interior/): charcoal paper-craft panels, brushed
 // metal, red stitching. +x right (her side), +y up, -z forward; he drives on the left.
-// The pictures differ among themselves. The dashboard follows 2-from-behind-passenger.jpg (the owner's ruling
-// of 2026-12-12): the instrument pod with its four gauges, the wheel, the two vents and the plain face on her
-// side, and the console switches. 8-straight-ahead.jpg sets the layout of the rest of the cabin, and a control
-// that only another picture shows is added where that picture has it, never on the dashboard.
+// The pictures differ among themselves. The dashboard and the console follow 2-from-behind-passenger.jpg (the
+// owner's ruling of 2026-12-12): the instrument pod with its four gauges, the wheel, the two vents and the plain
+// face on her side, and the console switches. Two small parts stay as they were, because picture 2 hides them
+// behind the wheel and the pod: the switch panel by his knee and the defroster slot. 8-straight-ahead.jpg sets
+// the layout of the rest of the cabin, and a control that only another picture shows is added where that
+// picture has it.
 const C = {
   shell: '#34312e', panel: '#3e3a37', light: '#4d4945', dark: '#201e1d', black: '#151312',
   metal: '#c6c3bd', steel: '#928e87', gun: '#524e48', red: '#d42a1f', stitch: '#e8392b',
