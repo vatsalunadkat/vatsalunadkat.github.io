@@ -9,8 +9,10 @@ export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 
 // The cabin of the owner's pictures (ref/interior/): charcoal paper-craft panels, brushed
 // metal, red stitching. +x right (her side), +y up, -z forward; he drives on the left.
-// The pictures differ among themselves: 8-straight-ahead.jpg sets the layout, and every
-// control that only another picture shows is added where that picture has it.
+// The pictures differ among themselves: 8-straight-ahead.jpg sets the layout, 2-from-behind-passenger.jpg
+// sets the instrument pod with its four gauges, the wheel, the dash-top vents and the console switches
+// (the owner's ruling of 2026-12-12), and every control that only another picture shows is added
+// where that picture has it.
 const C = {
   shell: '#34312e', panel: '#3e3a37', light: '#4d4945', dark: '#201e1d', black: '#151312',
   metal: '#c6c3bd', steel: '#928e87', gun: '#524e48', red: '#d42a1f', stitch: '#e8392b',
@@ -386,7 +388,12 @@ export function buildInterior(car, env) {
   const cowl = new THREE.Shape(flatShape([[-0.665, 0.735], [-0.665, 0.895], [-0.6, 0.962], [-0.2, 0.962], [-0.085, 0.885], [-0.085, 0.735]]));
   cowl.holes.push(new THREE.Path(flatShape([[-0.641, 0.752], [-0.641, 0.885], [-0.592, 0.938], [-0.208, 0.938], [-0.11, 0.872], [-0.11, 0.752]])));
   add(new THREE.ExtrudeGeometry(cowl, { depth: 0.04, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 }), C.dark, { at: [0, 0, -0.255], edge: true });
-  add(across([[-0.42, 0.89], [-0.252, 0.962], [-0.252, 0.9], [-0.42, 0.87]], () => 0.285), C.shell, { at: [-0.378, 0, 0], edge: true });
+  // The roof behind the cowl: flat at the windscreen, rising to the cowl's top, its right end following the cowl's slope.
+  const roof = (z, pts) => pts.map(([x, y]) => V(x, y, z));
+  add(loft([
+    roof(-0.42, [[-0.663, 0.87], [-0.663, 0.882], [-0.62, 0.89], [-0.2, 0.89], [-0.093, 0.89], [-0.093, 0.87]]),
+    roof(-0.252, [[-0.663, 0.87], [-0.663, 0.897], [-0.6, 0.962], [-0.2, 0.962], [-0.093, 0.89], [-0.093, 0.87]]),
+  ]), C.shell, { edge: true });
   add(chamfer(0.58, 0.2, 0.012), C.dark, { at: [-0.375, 0.845, -0.249] });
   for (const x of [-0.5, -0.265]) add(cyl(0.0062, 0.006, 8), C.black, { at: [x, 0.778, -0.24], rot: [90, 0, 0] });
 
@@ -404,7 +411,7 @@ export function buildInterior(car, env) {
     add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, GY, GZ + 0.006], rot: [90, 0, 0] });
   }
   const needles = {};
-  for (const [name, x, r, col] of [['speed', -0.35, 0.075, 0], ['revs', -0.213, 0.049, 1]]) {
+  for (const [name, x, r, col] of [['speed', -0.35, 0.075, 0], ['revs', -0.206, 0.049, 1]]) {
     gauge(x, r, col, 0);
     const n = new THREE.Group();
     n.position.set(x, GY, -0.229);
@@ -420,32 +427,10 @@ export function buildInterior(car, env) {
   needles.speed.rotation.z = needleAngle(80);
   needles.revs.rotation.z = deg(225 - 0.38 * 270 - 90);
   // The two small gauges left of it: temperature and oil pressure.
-  gauge(-0.585, 0.037, 2, 0, 215);
+  gauge(-0.585, 0.037, 2, 0, 100); // a warm engine: the middle of the scale
   gauge(-0.48, 0.037, 3, 0, 150);
 
-  // A black knob in a chrome ring, with a pointer.
-  const knob = (x, y, z, r) => {
-    add(cyl(r, 0.022, 14), C.black, { at: [x, y, z + 0.01], rot: [90, 0, 0] });
-    add(new THREE.TorusGeometry(r + 0.003, 0.0028, 5, 16), C.steel, { at: [x, y, z + 0.001], metal: true });
-    add(chamfer(0.003, r * 0.9, 0.002, 0.001), C.metal, { at: [x, y + r * 0.45, z + 0.0225], metal: true });
-  };
-
-  // ---- Her side: the glovebox lid, a round vent and a chrome knob at the end.
-  add(chamfer(0.47, 0.172, 0.012), C.panel, { at: [0.366, 0.75, -0.249], edge: true });
-  add(chamfer(0.388, 0.119, 0.006), C.black, { at: [0.366, 0.75, -0.244] });
-  add(chamfer(0.376, 0.108, 0.014), C.shell, { at: [0.366, 0.75, -0.242], edge: true });
-  screwsAt([0.15, 0.582], [0.682, 0.818], -0.241, 0.0075);
-  screwsAt([0.19, 0.542], [0.708, 0.792], -0.233, 0.0045);
-  add(cyl(0.0105, 0.012, 10), C.steel, { at: [0.366, 0.782, -0.232], rot: [90, 0, 0], metal: true });
-  add(chamfer(0.003, 0.012, 0.003, 0.001), C.black, { at: [0.366, 0.782, -0.225] });
-  add(new THREE.TorusGeometry(0.037, 0.0085, 6, 20), C.light, { at: [0.665, 0.778, -0.244] });
-  add(new THREE.TorusGeometry(0.0455, 0.0028, 5, 24), C.steel, { at: [0.665, 0.778, -0.244], metal: true });
-  add(cyl(0.035, 0.008, 18), C.black, { at: [0.665, 0.778, -0.249], rot: [90, 0, 0] });
-  for (const dy of [-0.02, -0.007, 0.007, 0.02]) {
-    add(chamfer(2 * Math.sqrt(0.035 * 0.035 - dy * dy), 0.0048, 0.006, 0.001), C.steel, { at: [0.665, 0.778 + dy, -0.242], metal: true });
-  }
-  add(cyl(0.0075, 0.01, 8), C.metal, { at: [0.665, 0.778, -0.236], rot: [90, 0, 0], metal: true });
-  knob(0.665, 0.69, -0.246, 0.017);
+  // ---- Her side: a plain face under the dash top, as in 2-from-behind-passenger.jpg (no glovebox lid, round vent or knob).
 
   // ---- The dash top: her side slopes to her and carries two louvred vents beside the pod.
   const slopeY = (z) => 0.945 - (z + 0.45) * 0.404;
@@ -465,8 +450,6 @@ export function buildInterior(car, env) {
   // The defroster slot at the foot of the windscreen, in front of him.
   add(chamfer(0.22, 0.008, 0.042, 0.002), C.black, { at: [-0.4, 0.907, -0.47] });
   for (let i = 0; i < 6; i++) add(chamfer(0.006, 0.006, 0.034, 0.001), C.steel, { at: [-0.49 + i * 0.036, 0.91, -0.47], metal: true });
-  // Seams across the top.
-  for (const x of [-0.12, 0.08]) add(chamfer(0.006, 0.004, 0.22, 0.001), C.light, { at: [x, 0.902, -0.43], rot: [5.9, 0, 0] });
 
   // ---- Under the dash by his knee: arrow, lamp switch, I / O and the red hazard rocker.
   add(chamfer(0.225, 0.052, 0.04), C.panel, { at: [-0.602, 0.627, -0.262], edge: true });
@@ -792,7 +775,7 @@ export function buildInterior(car, env) {
   body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
 
   return {
-    wheel: steer, wheelRadius: WHEEL_R, needles, needleAngle, seats, crank, crankMats, crankHit,
+    wheel: steer, wheelRadius: WHEEL_R, needles, seats, crank, crankMats, crankHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
   };
 }
