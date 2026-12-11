@@ -1,0 +1,15 @@
+{
+  "name": "passenger-princess",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/nunito": "^5.3.1",
+    "esbuild": "0.28.2"
+  }
+}

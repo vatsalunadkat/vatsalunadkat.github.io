@@ -1,1 +1,8 @@
 .idea/*
+node_modules/
+dist/
+__pycache__/
+tests/shots/
+studio.html
+ref/
+.DS_Store

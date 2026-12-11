@@ -1,0 +1,797 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { std, mesh, deg, rng, canvasTexture } from './util.js';
+import { surfaces, boxUVs, PLAIN, METAL_PLAIN, TILE } from './surfaces.js';
+import { Mirror } from './mirror.js';
+
+export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
+
+// The cabin of the owner's pictures (ref/interior/): charcoal paper-craft panels, brushed
+// metal, red stitching. +x right (her side), +y up, -z forward; he drives on the left.
+// The pictures differ among themselves: 8-straight-ahead.jpg sets the layout, and every
+// control that only another picture shows is added where that picture has it.
+const C = {
+  shell: '#34312e', panel: '#3e3a37', light: '#4d4945', dark: '#201e1d', black: '#151312',
+  metal: '#c6c3bd', steel: '#928e87', gun: '#524e48', red: '#d42a1f', stitch: '#e8392b',
+  strap: '#b8261c', seam: '#e0362b', needle: '#ff7a24', blue: '#2b62a8',
+};
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// A seat back leans 17 degrees about its foot: x across, h up the back, d out of it (negative: forward).
+const SEAT_LEAN = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(17), 0, 0));
+const seatBack = (x0, x, h, d) => V(x, h, d).applyQuaternion(SEAT_LEAN).add(V(x0, 0.4, 0.645));
+
+// Where a harness ends in the seat at x0, in car-body space: people.js straps them in.
+export const harnessAnchors = (x0) => ({
+  slot: { [-1]: seatBack(x0, -0.066, 0.535, -0.022), [1]: seatBack(x0, 0.066, 0.535, -0.022) },
+  lap: { [-1]: V(x0 - 0.185, 0.43, 0.585), [1]: V(x0 + 0.185, 0.43, 0.585) },
+  sub: V(x0, 0.405, 0.34),
+});
+
+const chamfer = (w, h, d, r = 0.008) => new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w * 0.45, h * 0.45, d * 0.45));
+const cyl = (r, len, sides = 12) => new THREE.CylinderGeometry(r, r, len, sides);
+const ball = (r) => new THREE.IcosahedronGeometry(r, 1);
+const tube = (pts, r, sides = 5, along = 14) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), along, r, sides);
+const flatShape = (pts) => pts.map(([x, y]) => new THREE.Vector2(x, y));
+
+// Quads between consecutive closed cross-sections of equal length, with both ends capped.
+function loft(sections) {
+  const out = [];
+  const tri = (a, b, c) => out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const mid = sections.map((s) => s.reduce((p, q) => p.add(q), V(0, 0, 0)).divideScalar(s.length));
+  const face = (a, b, c, inside) => {
+    const n = b.clone().sub(a).cross(c.clone().sub(a));
+    if (n.dot(a.clone().add(b).add(c).divideScalar(3).sub(inside)) < 0) tri(a, c, b); else tri(a, b, c);
+  };
+  for (let i = 0; i + 1 < sections.length; i++) {
+    const inside = mid[i].clone().add(mid[i + 1]).multiplyScalar(0.5);
+    sections[i].forEach((a, j) => {
+      const k = (j + 1) % sections[i].length;
+      face(a, sections[i][k], sections[i + 1][k], inside);
+      face(a, sections[i + 1][k], sections[i + 1][j], inside);
+    });
+  }
+  for (const [end, other] of [[0, 1], [sections.length - 1, sections.length - 2]]) {
+    const s = sections[end];
+    s.forEach((a, j) => face(a, s[(j + 1) % s.length], mid[end], mid[other]));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  return g;
+}
+
+// A side profile of [z, y] points drawn across the car, `half(z)` wide on either side.
+function across(profile, half) {
+  const side = (s) => profile.map(([z, y]) => V(s * half(z), y, z));
+  const left = side(-1);
+  const right = side(1);
+  const out = [];
+  const tri = (a, b, c) => out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const outline = flatShape(profile);
+  const clockwise = THREE.ShapeUtils.isClockWise(outline);
+  profile.forEach((_, j) => {
+    const k = (j + 1) % profile.length;
+    if (clockwise) { tri(left[j], right[k], right[j]); tri(left[j], left[k], right[k]); }
+    else { tri(left[j], right[j], right[k]); tri(left[j], right[k], left[k]); }
+  });
+  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(outline, [])) {
+    // Each end faces outward, whichever way the profile was drawn.
+    const e = (outline[b].x - outline[a].x) * (outline[c].y - outline[a].y) - (outline[b].y - outline[a].y) * (outline[c].x - outline[a].x);
+    const [p, q, r] = e > 0 ? [a, b, c] : [a, c, b];
+    tri(right[p], right[r], right[q]);
+    tri(left[p], left[q], left[r]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  return g;
+}
+
+// Pieces gathered per surface and merged at the end: the whole cabin is a few draw calls.
+// Every face gets its own slightly different shade, and its surface's map laid on by
+// position. As in the pictures, chamfers are worn light between two ink lines, other edges
+// catch a broken highlight, and it all darkens toward the floor.
+function kit(rand) {
+  const lists = { paint: [], cloth: [], metal: [] };
+  const lines = [];
+  const tints = [];
+  const colour = new THREE.Color();
+  let current = 'paint';
+  const ink = new THREE.Color('#0b0a09');
+  const worn = new THREE.Color('#6d675f');
+
+  // Cut each edge into short strokes; an ink edge is whole, a worn one broken and uneven.
+  function outline(g, dark) {
+    const p = new THREE.EdgesGeometry(g, 24).attributes.position;
+    const a = V(0, 0, 0);
+    const b = V(0, 0, 0);
+    for (let i = 0; i < p.count; i += 2) {
+      a.fromBufferAttribute(p, i);
+      b.fromBufferAttribute(p, i + 1);
+      const steps = dark ? 1 : Math.max(1, Math.round(a.distanceTo(b) / 0.028));
+      for (let k = 0; k < steps; k++) {
+        if (!dark && rand() < 0.3) continue;
+        const c = dark ? ink : colour.copy(worn).multiplyScalar(0.2 + rand() * rand() * 1.2);
+        for (const t of [k / steps, (k + 1) / steps]) {
+          lines.push(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+          tints.push(c.r, c.g, c.b);
+        }
+      }
+    }
+  }
+
+  function add(geo, color, { at = [0, 0, 0], rot = [0, 0, 0], quat, metal = false, edge = false, jitter = 0.08, surface } = {}) {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    for (const name of Object.keys(g.attributes)) if (name !== 'position') g.deleteAttribute(name);
+    const p = g.attributes.position;
+    const kind = surface || (metal ? 'metal' : current);
+    // A chamfered box's sloping faces: the ones where the paint wears through.
+    const bevel = [];
+    if (geo instanceof RoundedBoxGeometry) {
+      for (let i = 0; i < p.count; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => V(0, 0, 0).fromBufferAttribute(p, i + k));
+        const n = b.sub(a).cross(c.sub(a)).normalize();
+        bevel[i / 3] = Math.max(Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)) < 0.985;
+      }
+    }
+    const q = quat || new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(rot[0]), deg(rot[1]), deg(rot[2])));
+    g.applyMatrix4(new THREE.Matrix4().compose(V(...at), q, V(1, 1, 1)));
+    const col = new Float32Array(p.count * 3);
+    const plain = kind === 'metal' ? METAL_PLAIN : PLAIN;
+    for (let i = 0; i < p.count; i += 3) {
+      colour.set(color).multiplyScalar((1 + (rand() * 2 - 1) * jitter) / plain);
+      if (bevel[i / 3]) colour.multiplyScalar(kind === 'metal' ? 1.15 + rand() * 0.2 : 1.35 + rand() * 1.1);
+      for (let k = 0; k < 3; k++) {
+        const low = kind === 'metal' ? 1 : 0.68 + 0.32 * THREE.MathUtils.smoothstep(p.getY(i + k), 0.26, 0.74);
+        col.set([colour.r * low, colour.g * low, colour.b * low], (i + k) * 3);
+      }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    boxUVs(g, TILE[kind], [rand(), rand()]);
+    g.computeVertexNormals();
+    lists[kind].push(g);
+    if (edge) outline(g, geo instanceof RoundedBoxGeometry || kind === 'cloth'); // seams on a seat are dark
+  }
+  // A round rod from a to b.
+  function rod(a, b, r, color, opts = {}) {
+    const d = b.clone().sub(a);
+    const quat = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.clone().normalize());
+    add(cyl(r, d.length(), opts.sides || 10), color, { ...opts, at: a.clone().add(b).multiplyScalar(0.5).toArray(), quat });
+  }
+  function build(parent, mats) {
+    for (const name of Object.keys(lists)) {
+      if (!lists[name].length) continue;
+      const m = new THREE.Mesh(mergeGeometries(lists[name], false), mats[name]);
+      m.receiveShadow = true;
+      parent.add(m);
+    }
+    if (!lines.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(tints, 3));
+    parent.add(new THREE.LineSegments(g, mats.line));
+  }
+  // The surface the next pieces are made of: 'paint' or 'cloth'.
+  const use = (surface) => { current = surface; };
+  return { add, rod, build, use };
+}
+
+// The dial faces and the labels, drawn on one sheet of 4 x 3 cells.
+const ROWS = 3;
+function dialSheet() {
+  return canvasTexture(1024, 256 * ROWS, (g) => {
+    const cell = (col, row, draw) => { g.save(); g.translate(col * 256 + 128, row * 256 + 128); draw(); g.restore(); };
+    const text = (s, x, y, size, colour = '#e8e6df') => {
+      g.fillStyle = colour;
+      g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(s, x, y);
+    };
+    const face = (colour = '#0c0d10') => { g.fillStyle = colour; g.beginPath(); g.arc(0, 0, 128, 0, Math.PI * 2); g.fill(); };
+    const at = (a, r) => [Math.cos((a * Math.PI) / 180) * r, -Math.sin((a * Math.PI) / 180) * r];
+    const line = (a, from, to, width, colour = '#e8e6df') => {
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(...at(a, from));
+      g.lineTo(...at(a, to));
+      g.stroke();
+    };
+    const ticks = (count, from, sweep, long) => {
+      for (let i = 0; i <= count; i++) line(from - (i / count) * sweep, i % long ? 108 : 96, 118, i % long ? 3 : 8);
+    };
+    cell(0, 0, () => { // speed, 0 to 125 mph over 270 degrees
+      face();
+      ticks(25, 225, 270, 4);
+      for (let v = 0; v <= 120; v += 20) text(String(v), ...at(225 - (v / 125) * 270, 72), 28);
+      text('MPH', 0, 40, 28);
+    });
+    cell(1, 0, () => { // revs, 0 to 8 thousand, red from 6
+      face();
+      g.strokeStyle = '#c8231c';
+      g.lineWidth = 16;
+      g.beginPath();
+      g.arc(0, 0, 110, (-22.5 * Math.PI) / 180, (45 * Math.PI) / 180);
+      g.stroke();
+      ticks(40, 225, 270, 5);
+      for (let v = 0; v <= 8; v++) text(String(v), ...at(225 - (v / 8) * 270, 74), 32);
+      text('RPM', 0, 38, 28);
+      text('x1000', 0, 66, 20);
+    });
+    [['OIL', 2, 0], ['FUEL', 3, 0], ['TEMP', 0, 1], ['VOLT', 1, 1]].forEach(([name, col, row]) => cell(col, row, () => {
+      face();
+      ticks(8, 160, 140, 4);
+      line(22, 96, 118, 10, '#c8231c');
+      text(name, 0, 50, 42);
+    }));
+    cell(2, 1, () => { // the labels under the console switches, four strips
+      ['FAN', 'WIPE', 'FOG', 'AUX'].forEach((s, i) => {
+        g.fillStyle = '#bfbcb2';
+        g.fillRect(-128, -128 + i * 64 + 6, 256, 52);
+        text(s, 0, -128 + i * 64 + 34, 42, '#17181b');
+      });
+    });
+    cell(3, 1, () => { // the lamp switch's sun
+      face();
+      g.strokeStyle = '#e8e6df';
+      g.lineWidth = 14;
+      g.beginPath();
+      g.arc(0, 10, 36, 0, Math.PI * 2);
+      g.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        g.beginPath();
+        g.moveTo(Math.cos(a) * 56, 10 + Math.sin(a) * 56);
+        g.lineTo(Math.cos(a) * 82, 10 + Math.sin(a) * 82);
+        g.stroke();
+      }
+      g.fillStyle = '#e8e6df';
+      g.fillRect(-6, -118, 12, 36);
+    });
+    cell(0, 2, () => { // beside the hazard rocker: I over O
+      g.fillStyle = '#26272c';
+      g.fillRect(-128, -128, 256, 256);
+      text('I', 0, -62, 100);
+      text('O', 0, 66, 100);
+    });
+    cell(1, 2, () => { // the arrow beside the lamp switch
+      g.fillStyle = '#26272c';
+      g.fillRect(-128, -128, 256, 256);
+      g.fillStyle = '#e8e6df';
+      g.fillRect(-96, -14, 130, 28);
+      g.beginPath();
+      g.moveTo(24, -58);
+      g.lineTo(104, 0);
+      g.lineTo(24, 58);
+      g.fill();
+    });
+    cell(2, 2, () => { // the small dial with the red centre
+      face('#b9bcc2');
+      for (let i = 0; i < 12; i++) line(i * 30, 90, 116, 8, '#17181b');
+      g.fillStyle = '#d42a1f';
+      g.beginPath();
+      g.arc(0, 0, 44, 0, Math.PI * 2);
+      g.fill();
+    });
+  });
+}
+
+// A flat piece of the sheet: cell (col, row), or only the strip `part` of 4 down it.
+function decal(geo, col, row, part) {
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i);
+    const v = part === undefined ? uv.getY(i) : (3 - part + uv.getY(i)) / 4;
+    uv.setXY(i, (col + u) / 4, 1 - (row + 1 - v) / ROWS);
+  }
+  return geo;
+}
+
+// The cabin as the passenger sees it. Everything hangs on the car's body group.
+export function buildInterior(car, env) {
+  const body = car.body;
+  const paint = car.parts.paint;
+  const rand = rng(7);
+  const maps = surfaces(rng(11));
+  const mats = {
+    paint: new THREE.MeshStandardMaterial({
+      vertexColors: true, map: maps.paint, roughness: 0.66, metalness: 0.1, flatShading: true,
+      envMap: env, envMapIntensity: 0.3, emissive: '#050404',
+    }),
+    cloth: new THREE.MeshStandardMaterial({
+      vertexColors: true, map: maps.cloth, roughness: 0.96, metalness: 0, flatShading: true,
+      envMap: env, envMapIntensity: 0.12, emissive: '#050404',
+    }),
+    metal: new THREE.MeshStandardMaterial({
+      vertexColors: true, map: maps.metal, roughness: 0.36, metalness: 0.85, flatShading: true, envMap: env, envMapIntensity: 0.9,
+    }),
+    line: new THREE.LineBasicMaterial({ vertexColors: true }),
+  };
+  const cabin = kit(rand);
+  const { add, rod } = cabin;
+  const sheet = dialSheet();
+  const dialMat = new THREE.MeshStandardMaterial({
+    map: sheet, emissive: '#ffffff', emissiveMap: sheet, emissiveIntensity: 0.4, roughness: 0.35,
+  });
+  const dials = [];
+  const label = (w, h, col, row, x, y, z, part) => dials.push(decal(new THREE.PlaneGeometry(w, h), col, row, part).translate(x, y, z));
+  // Body-colour trim: the car's glossy paint, scratched as in the pictures.
+  const frames = [];
+  const trim = (w, h, d, x, y, z) => {
+    const g = chamfer(w, h, d).translate(x, y, z);
+    boxUVs(g, TILE.marred, [rand(), rand()]);
+    frames.push(g);
+  };
+  const screw = (x, y, z, axis = 'z', r = 0.007) => add(cyl(r, 0.006, 8), C.steel, {
+    at: [x, y, z], rot: axis === 'z' ? [90, 0, 0] : axis === 'x' ? [0, 0, 90] : [0, 0, 0], metal: true,
+  });
+  const screwsAt = (xs, ys, z, r) => { for (const x of xs) for (const y of ys) screw(x, y, z, 'z', r); };
+
+  // ---- Floor in panels with seams and screws, and the bulkhead behind the pedals.
+  add(chamfer(1.66, 0.03, 1.5, 0.006), C.dark, { at: [0, 0.252, 0.19] });
+  for (const x of [-0.47, 0.47]) {
+    for (const z of [-0.31, 0.15, 0.61]) add(chamfer(0.66, 0.008, 0.43, 0.004), C.dark, { at: [x, 0.267, z], edge: true });
+    for (const dx of [-0.29, 0.29]) for (const z of [-0.49, -0.13, 0.33]) screw(x + dx, 0.272, z, 'y');
+  }
+  // The riveted rails along the tunnel.
+  for (const s of [-1, 1]) {
+    add(chamfer(0.035, 0.012, 1.2, 0.003), C.panel, { at: [s * 0.135, 0.272, 0.2], edge: true });
+    for (let i = 0; i < 10; i++) screw(s * 0.135, 0.279, -0.36 + i * 0.125, 'y', 0.0055);
+  }
+  add(chamfer(1.62, 0.66, 0.03), C.dark, { at: [0, 0.58, -0.565] });
+
+  // ---- Dashboard: a deep faceted top running down to the instrument face.
+  const dashHalf = (z) => Math.min(0.82, 0.73 + (z + 0.55) * 0.4);
+  add(across([[-0.55, 0.875], [-0.55, 0.915], [-0.31, 0.89], [-0.258, 0.85], [-0.244, 0.65], [-0.285, 0.607], [-0.44, 0.607], [-0.55, 0.69]], dashHalf), C.shell, { edge: true });
+
+  // The binnacle: an angular hood standing out from the face, its right end sloping away.
+  const cowl = new THREE.Shape(flatShape([[-0.71, 0.74], [-0.71, 0.87], [-0.645, 0.934], [-0.045, 0.934], [0.115, 0.842], [0.115, 0.74]]));
+  cowl.holes.push(new THREE.Path(flatShape([[-0.686, 0.756], [-0.686, 0.86], [-0.634, 0.91], [-0.052, 0.91], [0.091, 0.828], [0.091, 0.756]])));
+  add(new THREE.ExtrudeGeometry(cowl, { depth: 0.05, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 }), C.panel, { at: [0, 0, -0.255], edge: true });
+  add(chamfer(0.61, 0.022, 0.075, 0.006), C.panel, { at: [-0.345, 0.931, -0.222], edge: true }); // its lip
+  add(across([[-0.42, 0.884], [-0.255, 0.93], [-0.255, 0.87], [-0.42, 0.86]], () => 0.385), C.shell, { at: [-0.315, 0, 0], edge: true });
+  add(chamfer(0.79, 0.17, 0.012), C.dark, { at: [-0.297, 0.833, -0.249] });
+  screwsAt([-0.672, 0.07], [0.772], -0.24, 0.0065);
+
+  // A round gauge: dial from the sheet, metal bezel, and a fixed needle unless it is live.
+  function gauge(x, y, r, col, row, needle) {
+    const z = -0.2365;
+    dials.push(decal(new THREE.CircleGeometry(r, 28), col, row).translate(x, y, z));
+    add(new THREE.TorusGeometry(r + 0.0035, 0.0055, 6, 28), C.steel, { at: [x, y, z + 0.003], metal: true });
+    if (needle === undefined) return;
+    const a = deg(needle);
+    add(chamfer(0.0034, r * 0.85, 0.002, 0.001), C.needle, { at: [x + Math.cos(a) * r * 0.36, y + Math.sin(a) * r * 0.36, z + 0.006], rot: [0, 0, needle - 90] });
+    add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, y, z + 0.006], rot: [90, 0, 0] });
+  }
+  const needles = {};
+  for (const [name, x, col] of [['speed', -0.55, 0], ['revs', -0.4, 1]]) {
+    const r = 0.067;
+    const y = 0.833;
+    gauge(x, y, r, col, 0);
+    const n = new THREE.Group();
+    n.position.set(x, y, -0.229);
+    n.userData.live = true;
+    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), std('#ff7a24', 0.5, 0, { emissive: '#5a2404' }), 0, r * 0.38, 0, n).castShadow = false;
+    body.add(n);
+    needles[name] = n;
+    add(cyl(r * 0.14, 0.012, 12), C.black, { at: [x, y, -0.229], rot: [90, 0, 0] });
+  }
+  // The dial reads miles: 80 km/h is 50 mph, taken at 1.6 km to the mile.
+  const needleAngle = (kmh) => deg(225 - (kmh / 1.6 / 125) * 270 - 90);
+  needles.speed.rotation.z = needleAngle(80);
+  needles.revs.rotation.z = deg(225 - 0.38 * 270 - 90);
+  // Four small gauges in a row: oil, fuel, temperature, volts.
+  gauge(-0.263, 0.833, 0.037, 2, 0, 125);
+  gauge(-0.173, 0.833, 0.037, 3, 0, 62);
+  gauge(-0.083, 0.833, 0.037, 0, 1, 100);
+  gauge(0.004, 0.828, 0.031, 1, 1, 82);
+  // The small dial with the red centre, left of the speedometer, and its lamp.
+  dials.push(decal(new THREE.CircleGeometry(0.019, 18), 2, 2).translate(-0.652, 0.828, -0.2355));
+  add(new THREE.TorusGeometry(0.022, 0.0055, 6, 18), C.steel, { at: [-0.652, 0.828, -0.233], metal: true });
+  add(cyl(0.0065, 0.014, 8), C.red, { at: [-0.652, 0.778, -0.238], rot: [90, 0, 0], jitter: 0 });
+  // Between the big dials a black knob over a chrome curl; a red lamp beside the revs.
+  add(cyl(0.011, 0.016, 10), C.black, { at: [-0.475, 0.896, -0.238], rot: [90, 0, 0] });
+  add(tube([V(-0.494, 0.768, -0.24), V(-0.478, 0.78, -0.24), V(-0.472, 0.765, -0.24), V(-0.462, 0.768, -0.24), V(-0.456, 0.778, -0.24)], 0.0022, 4, 24), C.metal, { metal: true });
+  add(cyl(0.0095, 0.01, 10), C.steel, { at: [-0.327, 0.896, -0.24], rot: [90, 0, 0], metal: true });
+  add(ball(0.0075), C.red, { at: [-0.327, 0.896, -0.234], jitter: 0 });
+
+  // ---- The switch row under the binnacle.
+  const Z = -0.236; // the face of the switch panel
+  add(chamfer(0.395, 0.068, 0.014), C.panel, { at: [-0.08, 0.7, -0.243], edge: true });
+  screwsAt([-0.266, 0.106], [0.676, 0.724], Z, 0.0048);
+  const toggle = (x, y, z, up = 52) => {
+    add(cyl(0.011, 0.008, 8), C.steel, { at: [x, y, z], rot: [90, 0, 0], metal: true });
+    add(new THREE.TorusGeometry(0.0135, 0.0022, 4, 14), C.metal, { at: [x, y, z + 0.001], metal: true });
+    const tip = V(x, y + Math.sin(deg(up)) * 0.036, z + Math.cos(deg(up)) * 0.036);
+    rod(V(x, y, z), tip, 0.005, C.metal, { metal: true, sides: 8 });
+    add(ball(0.0078), C.metal, { at: tip.toArray(), metal: true });
+  };
+  const rocker = (x, y, z, color) => {
+    add(chamfer(0.027, 0.046, 0.008, 0.002), C.black, { at: [x, y, z - 0.001] });
+    add(chamfer(0.019, 0.036, 0.016, 0.003), color, { at: [x, y, z + 0.006], rot: [-13, 0, 0], jitter: 0.02 });
+  };
+  const button = (x, y, z, color) => {
+    add(new THREE.TorusGeometry(0.0115, 0.0035, 5, 14), C.steel, { at: [x, y, z + 0.002], metal: true });
+    add(cyl(0.009, 0.018, 10), color, { at: [x, y, z + 0.006], rot: [90, 0, 0], jitter: 0.02 });
+  };
+  const knob = (x, y, z, r) => {
+    add(cyl(r, 0.022, 14), C.black, { at: [x, y, z + 0.01], rot: [90, 0, 0] });
+    add(new THREE.TorusGeometry(r + 0.003, 0.0028, 5, 16), C.steel, { at: [x, y, z + 0.001], metal: true });
+    add(chamfer(0.003, r * 0.9, 0.002, 0.001), C.metal, { at: [x, y + r * 0.45, z + 0.0225], metal: true });
+  };
+  rocker(-0.243, 0.7, Z, C.black);
+  button(-0.197, 0.7, Z, C.red);
+  knob(-0.145, 0.7, Z, 0.015);
+  add(chamfer(0.004, 0.016, 0.008, 0.001), C.metal, { at: [-0.145, 0.7, Z + 0.024], metal: true }); // the key
+  for (let i = 0; i < 4; i++) toggle(-0.09 + i * 0.042, 0.7, Z);
+  button(0.082, 0.7, Z, C.black);
+  // The little lever left of the row.
+  rod(V(-0.29, 0.702, -0.24), V(-0.322, 0.694, -0.224), 0.0065, C.steel, { metal: true, sides: 8 });
+  add(ball(0.0105), C.black, { at: [-0.325, 0.693, -0.222] });
+
+  // ---- Her side: the glovebox lid, a round vent and a chrome knob at the end.
+  add(chamfer(0.47, 0.172, 0.012), C.panel, { at: [0.366, 0.75, -0.249], edge: true });
+  add(chamfer(0.388, 0.119, 0.006), C.black, { at: [0.366, 0.75, -0.244] });
+  add(chamfer(0.376, 0.108, 0.014), C.shell, { at: [0.366, 0.75, -0.242], edge: true });
+  screwsAt([0.15, 0.582], [0.682, 0.818], -0.241, 0.0075);
+  screwsAt([0.19, 0.542], [0.708, 0.792], -0.233, 0.0045);
+  add(cyl(0.0105, 0.012, 10), C.steel, { at: [0.366, 0.782, -0.232], rot: [90, 0, 0], metal: true });
+  add(chamfer(0.003, 0.012, 0.003, 0.001), C.black, { at: [0.366, 0.782, -0.225] });
+  add(new THREE.TorusGeometry(0.037, 0.0085, 6, 20), C.light, { at: [0.665, 0.778, -0.244] });
+  add(new THREE.TorusGeometry(0.0455, 0.0028, 5, 24), C.steel, { at: [0.665, 0.778, -0.244], metal: true });
+  add(cyl(0.035, 0.008, 18), C.black, { at: [0.665, 0.778, -0.249], rot: [90, 0, 0] });
+  for (const dy of [-0.02, -0.007, 0.007, 0.02]) {
+    add(chamfer(2 * Math.sqrt(0.035 * 0.035 - dy * dy), 0.0048, 0.006, 0.001), C.steel, { at: [0.665, 0.778 + dy, -0.242], metal: true });
+  }
+  add(cyl(0.0075, 0.01, 8), C.metal, { at: [0.665, 0.778, -0.236], rot: [90, 0, 0], metal: true });
+  knob(0.665, 0.69, -0.246, 0.017);
+
+  // ---- The dash top: her side slopes to her and carries two louvred vents.
+  const slopeY = (z) => 0.945 - (z + 0.45) * 0.404;
+  add(across([[-0.5, 0.9], [-0.45, 0.945], [-0.252, slopeY(-0.252)], [-0.252, 0.835], [-0.45, 0.86]], () => 0.355), C.shell, { at: [0.435, 0, 0], edge: true });
+  const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.atan(0.404), 0, 0));
+  // A louvred vent lying on a slope, w across and d down it.
+  const vent = (x, y, z, w, d, q) => {
+    const on = (dx, h, dz) => V(dx, h, dz).applyQuaternion(q).add(V(x, y, z)).toArray();
+    add(chamfer(w, 0.014, d, 0.004), C.panel, { at: on(0, 0.001, 0), quat: q, edge: true });
+    add(chamfer(w - 0.024, 0.006, d - 0.022, 0.002), C.black, { at: on(0, 0.0065, 0), quat: q });
+    for (const k of [-1, 0, 1]) add(chamfer(w - 0.028, 0.004, 0.0048, 0.001), C.light, { at: on(0, 0.01, k * (d - 0.022) * 0.27), quat: q, edge: true });
+    add(chamfer(0.007, 0.0045, d - 0.026, 0.001), C.panel, { at: on(0, 0.011, 0), quat: q, edge: true });
+  };
+  for (const x of [0.25, 0.47]) vent(x, slopeY(-0.352), -0.352, 0.145, 0.074, tilt);
+  vent(0.69, slopeY(-0.33), -0.33, 0.07, 0.085, tilt);
+  for (const x of [0.12, 0.745]) for (const z of [-0.44, -0.27]) screw(x, slopeY(z) + 0.001, z, 'y', 0.0055);
+  // The defroster slot at the foot of the windscreen, in front of him.
+  add(chamfer(0.22, 0.008, 0.042, 0.002), C.black, { at: [-0.4, 0.907, -0.47] });
+  for (let i = 0; i < 6; i++) add(chamfer(0.006, 0.006, 0.034, 0.001), C.steel, { at: [-0.49 + i * 0.036, 0.91, -0.47], metal: true });
+  // Seams across the top.
+  for (const x of [-0.12, 0.08]) add(chamfer(0.006, 0.004, 0.22, 0.001), C.light, { at: [x, 0.902, -0.43], rot: [5.9, 0, 0] });
+
+  // ---- Under the dash by his knee: arrow, lamp switch, I / O and the red hazard rocker.
+  add(chamfer(0.225, 0.052, 0.04), C.panel, { at: [-0.602, 0.627, -0.262], edge: true });
+  const zs = -0.2405;
+  label(0.026, 0.026, 1, 2, -0.69, 0.627, zs);
+  add(chamfer(0.04, 0.043, 0.016, 0.004), C.black, { at: [-0.648, 0.627, -0.237], edge: true });
+  dials.push(decal(new THREE.CircleGeometry(0.017, 16), 3, 1).translate(-0.648, 0.627, -0.2285));
+  label(0.014, 0.038, 0, 2, -0.597, 0.627, zs);
+  add(chamfer(0.036, 0.046, 0.006, 0.002), C.black, { at: [-0.562, 0.627, -0.241] });
+  add(chamfer(0.03, 0.04, 0.026, 0.004), C.red, { at: [-0.562, 0.628, -0.234], rot: [-15, 0, 0], jitter: 0.02, edge: true });
+  add(cyl(0.004, 0.006, 8), C.metal, { at: [-0.53, 0.627, -0.24], rot: [90, 0, 0], metal: true });
+
+  // ---- Centre tunnel and console.
+  add(across([[-0.55, 0.265], [-0.55, 0.61], [-0.29, 0.61], [-0.13, 0.472], [0.12, 0.455], [0.62, 0.432], [0.93, 0.432], [0.93, 0.265]], () => 0.112), C.shell, { edge: true });
+  const tunnelY = (z) => (z < 0.12 ? 0.472 - ((z + 0.13) * 0.017) / 0.25 : z < 0.62 ? 0.455 - (z - 0.12) * 0.046 : 0.432);
+  for (const s of [-1, 1]) for (const z of [-0.1, 0.14, 0.31, 0.62, 0.88]) screw(s * 0.098, tunnelY(z) + 0.001, z, 'y', 0.0055);
+  add(chamfer(0.19, 0.01, 0.34, 0.003), C.panel, { at: [0, 0.434, 0.74], edge: true }); // the long panel between the seats
+  for (const x of [-0.08, 0.08]) for (const z of [0.59, 0.89]) screw(x, 0.441, z, 'y', 0.006);
+  // The sloping switch panel: red rocker and black knob, four chrome toggles with their labels.
+  const lie = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(-49), 0, 0));
+  const onPanel = (x, y, z) => V(x, y, z).applyQuaternion(lie).add(V(0, 0.546, -0.206));
+  const put = (geo, color, x, y, z, opts = {}) => add(geo, color, { ...opts, at: onPanel(x, y, z).toArray(), quat: opts.quat ? lie.clone().multiply(opts.quat) : lie });
+  const axisZ = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(90), 0, 0));
+  put(chamfer(0.204, 0.19, 0.012), C.panel, 0, 0, 0, { edge: true });
+  for (const x of [-0.09, 0.09]) for (const y of [-0.083, 0.083]) screw(...onPanel(x, y, 0.008).toArray(), 'y', 0.0055);
+  put(chamfer(0.036, 0.046, 0.008, 0.002), C.black, -0.058, 0.04, 0.008);
+  put(chamfer(0.028, 0.036, 0.022, 0.004), C.red, -0.058, 0.041, 0.017, { jitter: 0.02, edge: true });
+  put(cyl(0.019, 0.02, 14), C.black, -0.058, -0.037, 0.016, { quat: axisZ, edge: true });
+  put(new THREE.TorusGeometry(0.022, 0.003, 5, 16), C.steel, -0.058, -0.037, 0.008, { metal: true });
+  [[0.002, 0.04], [0.056, 0.04], [0.002, -0.032], [0.056, -0.032]].forEach(([x, y], i) => {
+    put(cyl(0.0115, 0.007, 8), C.steel, x, y, 0.009, { quat: axisZ, metal: true });
+    put(cyl(0.0075, 0.006, 8), C.metal, x, y, 0.014, { quat: axisZ, metal: true });
+    rod(onPanel(x, y, 0.01), onPanel(x, y + 0.01, 0.042), 0.0048, C.metal, { metal: true, sides: 8 });
+    add(ball(0.0066), C.metal, { at: onPanel(x, y + 0.01, 0.042).toArray(), metal: true });
+    const tag = decal(new THREE.PlaneGeometry(0.038, 0.0105), 2, 1, i);
+    tag.applyQuaternion(lie);
+    tag.translate(...onPanel(x, y - 0.027, 0.0075).toArray());
+    dials.push(tag);
+  });
+
+  // ---- The gear lever: a raised plate, the chrome H gate, the stick and its faceted ball.
+  add(chamfer(0.178, 0.014, 0.18, 0.006), C.panel, { at: [0, 0.462, 0.022], edge: true });
+  for (const x of [-0.074, 0.074]) for (const z of [-0.053, 0.097]) screw(x, 0.47, z, 'y', 0.0058);
+  add(chamfer(0.11, 0.008, 0.12, 0.002), C.steel, { at: [0, 0.471, 0.022], metal: true, edge: true });
+  for (const x of [-0.03, 0, 0.03]) add(chamfer(0.012, 0.003, 0.086, 0.001), C.black, { at: [x, 0.4755, 0.022] });
+  add(chamfer(0.072, 0.0032, 0.013, 0.001), C.black, { at: [0, 0.4756, 0.022] });
+  for (const x of [-0.046, 0.046]) for (const z of [-0.03, 0.074]) screw(x, 0.476, z, 'y', 0.0042);
+  rod(V(0, 0.47, 0.022), V(0, 0.504, 0.028), 0.017, C.gun, { metal: true });
+  rod(V(0, 0.49, 0.025), V(0, 0.668, 0.056), 0.0088, C.metal, { metal: true });
+  rod(V(0, 0.646, 0.052), V(0, 0.668, 0.056), 0.0125, C.steel, { metal: true });
+  add(ball(0.037), C.metal, { at: [0, 0.697, 0.061], metal: true, jitter: 0.18 });
+  // The small chrome plate behind the gate.
+  add(chamfer(0.06, 0.007, 0.036, 0.002), C.steel, { at: [0, tunnelY(0.15) + 0.003, 0.152], metal: true });
+  add(chamfer(0.044, 0.003, 0.022, 0.001), C.dark, { at: [0, tunnelY(0.15) + 0.0066, 0.152] });
+
+  // ---- The handbrake: out of its slot, a knurled grip and a chrome button at the tip.
+  add(chamfer(0.06, 0.02, 0.17, 0.004), C.panel, { at: [0.056, 0.444, 0.42], edge: true });
+  add(chamfer(0.02, 0.004, 0.13, 0.001), C.black, { at: [0.056, 0.4555, 0.42] });
+  const brakeFrom = V(0.056, 0.455, 0.47);
+  const brakeTo = V(0.056, 0.522, 0.225);
+  rod(brakeFrom, brakeTo, 0.0095, C.steel, { metal: true });
+  rod(brakeFrom, brakeFrom.clone().lerp(brakeTo, 0.2), 0.0145, C.gun, { metal: true, sides: 4 });
+  rod(brakeFrom.clone().lerp(brakeTo, 0.34), brakeFrom.clone().lerp(brakeTo, 0.93), 0.0185, C.black, { sides: 8, edge: true });
+  for (let i = 0; i < 7; i++) rod(brakeFrom.clone().lerp(brakeTo, 0.39 + i * 0.08), brakeFrom.clone().lerp(brakeTo, 0.41 + i * 0.08), 0.0207, C.dark, { sides: 8 });
+  rod(brakeTo, brakeTo.clone().lerp(brakeFrom, -0.09), 0.0105, C.metal, { metal: true });
+
+  // ---- His pedals, drilled: six holes, seven round a rivet, and sixteen in the long one.
+  const lean = deg(10);
+  const pedal = (x, y, w, h, holes) => {
+    const z = -0.505;
+    const on = (dx, dy, out) => [x + dx, y + dy * Math.cos(lean) + out * Math.sin(lean), z - dy * Math.sin(lean) + out * Math.cos(lean)];
+    add(chamfer(w, h, 0.016, 0.006), C.steel, { at: [x, y, z], rot: [-10, 0, 0], metal: true, edge: true });
+    for (const [dx, dy] of holes) add(cyl(0.0092, 0.004, 10), C.black, { at: on(dx, dy, 0.0092), rot: [80, 0, 0] });
+    rod(V(x, y + h * 0.4, z - 0.012), V(x, 0.66, -0.552), 0.008, C.gun, { metal: true, sides: 4 });
+  };
+  const grid = (cols, rows) => cols.flatMap((dx) => rows.map((dy) => [dx, dy]));
+  pedal(-0.55, 0.39, 0.078, 0.095, grid([-0.019, 0.019], [-0.029, 0, 0.029]));
+  pedal(-0.415, 0.395, 0.095, 0.088, [...grid([-0.029, 0.029], [-0.026, 0, 0.026]), [0, 0.027]]);
+  add(cyl(0.0075, 0.004, 10), C.metal, { at: [-0.415, 0.395, -0.4955], rot: [80, 0, 0], metal: true });
+  pedal(-0.268, 0.39, 0.056, 0.185, grid([-0.013, 0.013], [-0.0735, -0.0525, -0.0315, -0.0105, 0.0105, 0.0315, 0.0525, 0.0735]));
+  add(chamfer(0.075, 0.016, 0.05, 0.003), C.gun, { at: [-0.268, 0.277, -0.48], metal: true, edge: true }); // its floor hinge
+  // A bolted kick plate on each side of the footwells.
+  for (const side of [-1, 1]) {
+    add(chamfer(0.016, 0.31, 0.21), C.panel, { at: [side * 0.808, 0.46, -0.41], edge: true });
+    for (const y of [0.335, 0.585]) for (const z of [-0.49, -0.33]) screw(side * 0.797, y, z, 'x', 0.011);
+  }
+
+  // ---- Doors: black cards with raised panels and ribs, a recessed handle, vents, a red frame.
+  for (const side of [-1, 1]) {
+    const x = (inward) => side * (0.827 - inward);
+    add(chamfer(0.022, 0.6, 1.18, 0.006), C.shell, { at: [x(0), 0.58, 0.31], edge: true });
+    add(across([[-0.2, 0.6], [-0.07, 0.855], [0.75, 0.855], [0.87, 0.6]], () => 0.008), C.panel, { at: [x(0.017), 0, 0], edge: true });
+    add(across([[-0.12, 0.615], [-0.03, 0.8], [0.3, 0.615]], () => 0.003), C.shell, { at: [x(0.027), 0, 0], edge: true });
+    for (const y of [0.345, 0.415, 0.485]) add(chamfer(0.024, 0.032, 0.76, 0.009), C.panel, { at: [x(0.015), y, 0.47], edge: true });
+    // The hexagonal pocket and the low slotted vent, toward the front.
+    add(new THREE.TorusGeometry(0.058, 0.008, 4, 6), C.panel, { at: [x(0.015), 0.505, -0.045], rot: [0, 90, 0], edge: true });
+    add(chamfer(0.008, 0.045, 0.17, 0.003), C.black, { at: [x(0.013), 0.37, -0.1] });
+    for (const dy of [-0.01, 0.008]) add(chamfer(0.008, 0.006, 0.155, 0.002), C.steel, { at: [x(0.019), 0.37 + dy, -0.1], metal: true });
+    // The handle: a metal surround round a dark recess, with its lever.
+    add(chamfer(0.006, 0.05, 0.13, 0.002), C.black, { at: [x(0.0285), 0.665, 0.52] });
+    for (const dy of [-0.03, 0.03]) add(chamfer(0.012, 0.011, 0.15, 0.003), C.steel, { at: [x(0.03), 0.665 + dy, 0.52], metal: true });
+    for (const dz of [-0.07, 0.07]) add(chamfer(0.012, 0.06, 0.011, 0.003), C.steel, { at: [x(0.03), 0.665, 0.52 + dz], metal: true });
+    add(chamfer(0.014, 0.02, 0.06, 0.004), C.metal, { at: [x(0.036), 0.66, 0.545], metal: true });
+    for (const y of [0.31, 0.862]) for (const z of [-0.25, 0.31, 0.87]) screw(x(0.013), y, z, 'x', 0.0085);
+    trim(0.05, 0.036, 1.24, side * 0.815, 0.902, 0.31);
+    trim(0.034, 0.62, 0.036, side * 0.815, 0.59, -0.292);
+    trim(0.034, 0.62, 0.036, side * 0.815, 0.59, 0.915);
+    trim(0.05, 0.034, 1.24, side * 0.815, 0.288, 0.31);
+  }
+  // His door has the strap pull, a hanging loop; hers a long pull bar.
+  const loop = new THREE.CatmullRomCurve3([
+    V(-0.801, 0.778, 0.192), V(-0.787, 0.72, 0.196), V(-0.779, 0.672, 0.222), V(-0.776, 0.653, 0.285),
+    V(-0.779, 0.675, 0.348), V(-0.787, 0.728, 0.376), V(-0.801, 0.792, 0.38),
+  ]).getPoints(14);
+  for (let i = 0; i + 1 < loop.length; i++) {
+    const d = loop[i + 1].clone().sub(loop[i]);
+    const quat = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.clone().normalize());
+    add(chamfer(0.007, d.length() + 0.004, 0.042, 0.002), C.light, { at: loop[i].clone().addScaledVector(d, 0.5).toArray(), quat });
+  }
+  for (const [y, z] of [[0.778, 0.192], [0.792, 0.38]]) screw(-0.794, y, z, 'x', 0.017);
+  rod(V(0.775, 0.7, 0.2), V(0.775, 0.7, 0.42), 0.012, C.gun, { metal: true, sides: 6 });
+  for (const z of [0.2, 0.42]) add(chamfer(0.036, 0.032, 0.03, 0.006), C.black, { at: [0.788, 0.7, z], edge: true });
+
+  // Window cranks, one on each door. Hers turns with the window and can be clicked.
+  const crankAt = [0.784, 0.752, 0.055];
+  const crankArm = (into, x, y, z, side) => {
+    into.add(cyl(0.022, 0.03, 12), C.metal, { at: [x + side * 0.007, y, z], rot: [0, 0, 90], metal: true });
+    into.add(chamfer(0.012, 0.022, 0.092, 0.004), C.metal, { at: [x - side * 0.012, y, z + 0.04], metal: true, edge: true });
+    into.add(cyl(0.009, 0.014, 8), C.steel, { at: [x - side * 0.02, y, z], rot: [0, 0, 90], metal: true });
+    into.add(cyl(0.0125, 0.034, 10), C.black, { at: [x - side * 0.033, y, z + 0.078], rot: [0, 0, 90] });
+  };
+  crankArm(cabin, -crankAt[0], crankAt[1], crankAt[2], -1);
+  const crankMats = { arm: mats.metal.clone(), knob: mats.paint.clone() };
+  const crank = new THREE.Group();
+  crank.userData.live = true;
+  crank.position.set(...crankAt);
+  body.add(crank);
+  const handle = kit(rand);
+  crankArm(handle, 0, 0, 0, 1);
+  handle.build(crank, { metal: crankMats.arm, paint: crankMats.knob, line: mats.line });
+  const crankHit = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial());
+  crankHit.position.set(-0.02, 0, 0.04);
+  crankHit.layers.set(HIT_LAYER);
+  crankHit.userData.part = 'crank';
+  crank.add(crankHit);
+
+  // ---- The back wall: riveted, a window on the engine, two vent slots, the shelf.
+  const W = 0.94;
+  add(chamfer(1.64, 0.36, 0.03), C.shell, { at: [0, 0.445, W], edge: true });
+  add(chamfer(1.64, 0.12, 0.03), C.shell, { at: [0, 0.865, W], edge: true });
+  for (const s of [-1, 1]) add(chamfer(0.6, 0.18, 0.03), C.shell, { at: [s * 0.52, 0.715, W], edge: true });
+  screwsAt([-0.77, -0.5, 0.5, 0.77], [0.31, 0.45, 0.6, 0.805], W - 0.018);
+  add(chamfer(0.56, 0.03, 0.012, 0.003), C.panel, { at: [0, 0.838, W - 0.019], edge: true });
+  add(chamfer(0.56, 0.03, 0.012, 0.003), C.panel, { at: [0, 0.592, W - 0.019], edge: true });
+  for (const s of [-1, 1]) add(chamfer(0.046, 0.216, 0.012, 0.003), C.panel, { at: [s * 0.255, 0.715, W - 0.019], edge: true });
+  screwsAt([-0.255, -0.085, 0.085, 0.255], [0.592, 0.838], W - 0.027);
+  screwsAt([-0.255, 0.255], [0.715], W - 0.027);
+  for (const dy of [-0.098, 0.098]) add(chamfer(0.45, 0.016, 0.014, 0.004), C.steel, { at: [0, 0.715 + dy, W - 0.017], metal: true });
+  for (const dx of [-0.222, 0.222]) add(chamfer(0.016, 0.2, 0.014, 0.004), C.steel, { at: [dx, 0.715, W - 0.017], metal: true });
+  // The engine behind it: pipes, hoses, a stack, a block, red wires and blue fittings.
+  add(chamfer(0.46, 0.22, 0.01), C.black, { at: [0, 0.715, W + 0.11] });
+  for (const [y, r] of [[0.652, 0.016], [0.708, 0.021], [0.762, 0.014]]) {
+    rod(V(-0.22, y, W + 0.055), V(-0.02, y + 0.012, W + 0.062), r, C.gun, { metal: true });
+    rod(V(-0.02, y + 0.012, W + 0.062), V(0.22, y - 0.004, W + 0.07), r * 0.7, C.dark);
+    for (const x of [-0.16, -0.07]) add(cyl(r * 1.45, 0.014, 10), C.steel, { at: [x, y + 0.005, W + 0.058], rot: [0, 0, 90], metal: true });
+  }
+  for (let i = 0; i < 6; i++) add(cyl(i % 2 ? 0.019 : 0.028, 0.022, 10), i % 2 ? C.gun : C.steel, { at: [0.045, 0.678 + i * 0.023, W + 0.028], metal: true });
+  add(chamfer(0.16, 0.034, 0.05), C.steel, { at: [0.05, 0.642, W + 0.032], metal: true, edge: true });
+  screwsAt([-0.015, 0.115], [0.642], W + 0.005, 0.007);
+  const wire = (pts, color, r = 0.0052) => add(tube(pts.map(([x, y, z]) => V(x, y, W + z)), r), color);
+  wire([[-0.19, 0.79, 0.04], [-0.09, 0.7, -0.002], [0.012, 0.742, 0.016]], C.red);
+  wire([[0.2, 0.775, 0.05], [0.12, 0.692, 0.002], [0.07, 0.668, 0.018]], C.red);
+  wire([[-0.15, 0.625, 0.04], [-0.07, 0.682, 0.006], [0.0, 0.66, 0.025]], C.red);
+  wire([[0.21, 0.63, 0.05], [0.14, 0.73, 0.02], [0.17, 0.805, 0.045]], C.black, 0.009);
+  wire([[-0.21, 0.67, 0.045], [-0.14, 0.64, 0.015], [-0.05, 0.62, 0.035]], C.black, 0.009);
+  wire([[0.09, 0.81, 0.04], [0.14, 0.75, 0.03], [0.1, 0.69, 0.05]], C.gun, 0.007);
+  for (const [x, y] of [[0.13, 0.765], [0.13, 0.735], [-0.115, 0.628]]) add(cyl(0.0105, 0.03, 8), C.blue, { at: [x, y, W + 0.04], rot: [90, 0, 0] });
+  for (const s of [-1, 1]) {
+    add(chamfer(0.25, 0.046, 0.012, 0.004), C.black, { at: [s * 0.5, 0.868, W - 0.012] });
+    for (const dy of [-0.01, 0.01]) add(chamfer(0.23, 0.006, 0.012, 0.002), C.steel, { at: [s * 0.5, 0.868 + dy, W - 0.016], metal: true });
+    screwsAt([s * 0.35, s * 0.65], [0.868], W - 0.018, 0.007);
+  }
+  add(chamfer(1.6, 0.022, 0.64), C.dark, { at: [0, 0.915, 1.27], edge: true });
+  add(chamfer(1.62, 0.036, 0.05), C.panel, { at: [0, 0.922, W + 0.004], edge: true });
+
+  // ---- Seats: faceted buckets with a rolled rim round the back and red stitching.
+  // A run of stitches along a line of points.
+  const stitches = (pts) => {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const d = pts[i + 1].clone().sub(pts[i]);
+      const n = Math.max(1, Math.round(d.length() / 0.017));
+      const quat = new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), d.clone().normalize());
+      for (let k = 0; k < n; k++) add(new THREE.BoxGeometry(0.0036, 0.0036, 0.01), C.seam, { at: pts[i].clone().addScaledVector(d, (k + 0.5) / n).toArray(), quat, jitter: 0 });
+    }
+  };
+  const seats = {};
+  cabin.use('cloth');
+  for (const x0 of [-0.38, 0.38]) {
+    const P = (x, y, z) => V(x0 + x, y, z);
+    const section = (z, lift, flare) => [
+      P(-0.24 - flare, 0.29, z), P(-0.262 - flare, 0.4 + lift, z), P(-0.215, 0.468 + lift, z), P(-0.158, 0.413, z),
+      P(0.158, 0.413, z), P(0.215, 0.468 + lift, z), P(0.262 + flare, 0.4 + lift, z), P(0.24 + flare, 0.29, z),
+    ];
+    add(loft([section(0.12, -0.062, 0), section(0.18, -0.012, 0), section(0.43, 0, 0.004), section(0.69, 0.012, 0.012)]), C.shell, { edge: true });
+    add(chamfer(0.25, 0.012, 0.44, 0.004), C.panel, { at: [x0, 0.414, 0.4], edge: true });
+    add(chamfer(0.46, 0.045, 0.46), C.black, { at: [x0, 0.292, 0.4] });
+    for (const s of [-1, 1]) {
+      stitches([P(s * 0.138, 0.4225, 0.2), P(s * 0.138, 0.4225, 0.6)]);
+      stitches([P(s * 0.234, 0.4575, 0.13), P(s * 0.234, 0.4575, 0.18), P(s * 0.234, 0.4685, 0.43), P(s * 0.234, 0.48, 0.67)]);
+    }
+    stitches([P(-0.138, 0.4225, 0.2), P(0.138, 0.4225, 0.2)]);
+
+    // The back.
+    const B = (x, h, d) => seatBack(x0, x, h, d);
+    const rows = [ // h, half width, how far the bolsters stand forward, half width of the middle
+      [-0.03, 0.245, 0.085, 0.15], [0.12, 0.25, 0.102, 0.15], [0.3, 0.226, 0.064, 0.142],
+      [0.45, 0.268, 0.09, 0.14], [0.55, 0.258, 0.066, 0.128], [0.625, 0.188, 0.032, 0.11], [0.668, 0.128, 0.012, 0.085],
+    ];
+    add(loft(rows.map(([h, w, f, m]) => [
+      B(-w * 0.8, h, 0.075), B(-w, h, 0.02), B(-w + 0.022, h, -f), B(-m - 0.016, h, -f * 0.86), B(-m + 0.012, h, -0.02),
+      B(m - 0.012, h, -0.02), B(m + 0.016, h, -f * 0.86), B(w - 0.022, h, -f), B(w, h, 0.02), B(w * 0.8, h, 0.075),
+    ])), C.shell, { edge: true });
+    // The rolled rim: up one side, over the top and down the other.
+    const flank = (s) => rows.slice(1).map(([h, w, f]) => B(s * (w - 0.016), h, -f + 0.002));
+    add(tube([...flank(-1), B(0, 0.688, -0.002), ...flank(1).reverse()], 0.0165, 5, 48), C.panel, { edge: true });
+    for (const s of [-1, 1]) {
+      stitches(rows.slice(1, 6).map(([h, , , m]) => B(s * (m - 0.026), h, -0.0235)));
+      stitches(rows.slice(1).map(([h, w, f]) => B(s * (w - 0.046), h, -f - 0.001)));
+      // The slots the shoulder straps pass through, and the straps coming out behind.
+      add(chamfer(0.064, 0.038, 0.008, 0.003), C.steel, { at: B(s * 0.066, 0.535, -0.02).toArray(), quat: SEAT_LEAN, metal: true });
+      add(chamfer(0.052, 0.024, 0.008, 0.002), C.black, { at: B(s * 0.066, 0.535, -0.025).toArray(), quat: SEAT_LEAN });
+      add(chamfer(0.046, 0.5, 0.006, 0.001), C.strap, { at: B(s * 0.066, 0.29, 0.082).toArray(), quat: SEAT_LEAN });
+    }
+    stitches([B(-0.085, 0.598, -0.0235), B(0.085, 0.598, -0.0235)]);
+    stitches([B(-0.11, 0.14, -0.0235), B(0.11, 0.14, -0.0235)]);
+    seats[x0 < 0 ? 'driver' : 'passenger'] = true;
+  }
+  cabin.use('paint');
+
+  // ---- Steering wheel: a thick rim on three drilled spokes, on a column with two stalks.
+  const colBase = V(-0.38, 0.64, -0.36);
+  const wheelC = V(-0.38, 0.86, 0.12);
+  const column = (t) => colBase.clone().lerp(wheelC, t);
+  rod(colBase, column(0.96), 0.027, C.dark, { edge: true });
+  rod(colBase, column(0.55), 0.042, C.panel, { sides: 8, edge: true });
+  for (let i = 0; i < 4; i++) rod(column(0.7 + i * 0.055), column(0.725 + i * 0.055), 0.037, C.gun, { sides: 12, metal: true });
+  for (const s of [-1, 1]) {
+    const from = column(0.58);
+    const to = from.clone().add(V(s * 0.122, -0.012, 0.012));
+    rod(from, to, 0.0085, C.black, { sides: 8 });
+    rod(from.clone().lerp(to, 0.68), to, 0.0128, C.dark, { sides: 8, edge: true });
+    add(ball(0.0075), C.steel, { at: to.toArray(), metal: true });
+  }
+  const wheel = new THREE.Group();
+  wheel.position.copy(wheelC);
+  wheel.lookAt(wheelC.clone().add(wheelC.clone().sub(colBase)));
+  body.add(wheel);
+  const steer = new THREE.Group(); // turns for steering
+  steer.userData.live = true;
+  wheel.add(steer);
+  const WHEEL_R = 0.19;
+  const ring = kit(rand);
+  ring.add(new THREE.TorusGeometry(WHEEL_R, 0.0158, 8, 36), C.black);
+  ring.add(new THREE.TorusGeometry(WHEEL_R, 0.0035, 4, 36), C.light, { at: [0, 0, 0.0153] });
+  for (const a of [0, 180, 270]) {
+    const dir = V(Math.cos(deg(a)), Math.sin(deg(a)), 0);
+    const place = (r, z) => dir.clone().multiplyScalar(r).setZ(z).toArray();
+    ring.add(chamfer(WHEEL_R - 0.04, 0.044, 0.01, 0.003), C.gun, { at: place(WHEEL_R / 2 + 0.017, -0.004), rot: [0, 0, a], metal: true, edge: true });
+    for (const r of [0.078, 0.112, 0.146]) ring.add(cyl(0.011, 0.012, 10), C.black, { at: place(r, -0.004), rot: [90, 0, 0] });
+  }
+  ring.add(cyl(0.056, 0.026, 16), C.gun, { at: [0, 0, -0.006], rot: [90, 0, 0], metal: true });
+  ring.add(cyl(0.032, 0.016, 8), C.black, { at: [0, 0, 0.012], rot: [90, 0, 0], edge: true });
+  for (let i = 0; i < 8; i++) ring.add(cyl(0.0055, 0.008, 8), C.metal, { at: [Math.cos(deg(i * 45 + 22)) * 0.044, Math.sin(deg(i * 45 + 22)) * 0.044, 0.009], rot: [90, 0, 0], metal: true });
+  ring.build(steer, mats);
+
+  // ---- Visors hinged along the top of the windscreen; the passenger's has the makeup mirror.
+  const visors = {};
+  const visorMats = {};
+  for (const x of [-0.38, 0.38]) {
+    const hinge = new THREE.Group();
+    hinge.position.set(x, car.ROOF_Y + 0.008, -car.RF - 0.02);
+    body.add(hinge);
+    const mat = std('#1f1d1c', 0.95, 0, { emissive: '#000000' }).clone();
+    mat.map = maps.cloth;
+    mat.color.multiplyScalar(1 / PLAIN);
+    mesh(chamfer(0.29, 0.011, 0.135, 0.004), mat, 0, -0.0055, 0.076, hinge);
+    mesh(cyl(0.005, 0.34, 6), std('#131417', 0.7), 0, 0, 0, hinge).rotation.z = Math.PI / 2;
+    hinge.userData.live = true;
+    visors[x < 0 ? 'driver' : 'passenger'] = hinge;
+    visorMats[x < 0 ? 'driver' : 'passenger'] = mat;
+  }
+  const makeup = new Mirror(0.15, 0.095, 384, 256);
+  // On the visor's top side: hidden against the headliner when up, facing her when down.
+  makeup.mesh.rotation.x = -Math.PI / 2;
+  makeup.mesh.position.set(0, 0.0015, 0.076);
+  visors.passenger.add(makeup.mesh);
+  mesh(new THREE.BoxGeometry(0.165, 0.002, 0.11), std('#cfcfcf', 0.4), 0, -0.0002, 0.076, visors.passenger);
+  const visorHit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.17), new THREE.MeshBasicMaterial());
+  visorHit.position.set(0, -0.008, 0.076);
+  visorHit.layers.set(HIT_LAYER);
+  visorHit.userData.part = 'visor';
+  visors.passenger.add(visorHit);
+
+  // ---- Rear-view mirror on a stem at the top middle of the windscreen.
+  const rv = new THREE.Group();
+  rv.position.set(0, 1.215, 0.09);
+  rv.rotation.set(deg(6), deg(19), 0); // from her seat it looks straight back, through the rear window
+  body.add(rv);
+  rod(V(0, car.ROOF_Y - 0.035, 0.08), V(0, 1.245, 0.085), 0.0075, C.black, { sides: 6 });
+  add(chamfer(0.045, 0.018, 0.04, 0.004), C.black, { at: [0, car.ROOF_Y - 0.036, 0.08], edge: true });
+  mesh(chamfer(0.268, 0.084, 0.03, 0.012), std('#131417', 0.5), 0, 0, -0.012, rv);
+  mesh(chamfer(0.256, 0.072, 0.004, 0.001), std('#c3c7cf', 0.25, 0.9, { envMap: env }), 0, 0, 0.002, rv);
+  const rear = new Mirror(0.245, 0.062, 512, 150);
+  rear.mesh.position.z = 0.0048;
+  rv.add(rear.mesh);
+
+  cabin.build(body, mats);
+  const scratched = paint.clone();
+  scratched.map = maps.marred;
+  mesh(mergeGeometries(frames, false), scratched, 0, 0, 0, body);
+  body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
+
+  return {
+    wheel: steer, wheelRadius: WHEEL_R, needles, needleAngle, seats, crank, crankMats, crankHit,
+    visors, visorMats, visorHit, mirrors: { makeup, rear },
+  };
+}

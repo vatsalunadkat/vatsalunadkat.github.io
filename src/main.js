@@ -1,0 +1,289 @@
+import * as THREE from 'three';
+// The shader patches go first, before any material can compile.
+import { patchShadowFade, patchRadialFog, buildWorld, SPEED } from './world.js';
+import { buildForest } from './pines.js';
+import { buildCar } from './car.js';
+import { buildInterior } from './interior.js';
+import { buildDriver, buildPassenger } from './people.js';
+import { buildLook } from './look.js';
+import { bakeStatic, STYLE } from './util.js';
+import { buildPost } from './post.js';
+
+const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
+
+const $ = (id) => document.getElementById(id);
+const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), text: $('card-p') };
+const canvas = $('c');
+
+let renderer = null;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch {
+  renderer = null;
+}
+if (!renderer || !renderer.capabilities.isWebGL2) {
+  ui.text.textContent = 'This page needs WebGL, and this browser has it turned off.';
+  ui.go.hidden = true;
+  ui.cam.hidden = true;
+} else {
+  run(renderer);
+}
+
+// A small sky-and-ground scene for the glass and chrome to reflect.
+function envMap(r) {
+  const s = new THREE.Scene();
+  const g = new THREE.SphereGeometry(10, 32, 16);
+  const pos = g.attributes.position;
+  const col = [];
+  const top = new THREE.Color('#8fc0ec');
+  const mid = new THREE.Color('#e2eef6');
+  const ground = new THREE.Color('#5a5c52');
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 10;
+    if (y > 0) c.copy(mid).lerp(top, Math.min(1, y * 1.6));
+    else c.copy(mid).lerp(ground, Math.min(1, -y * 5));
+    col.push(c.r, c.g, c.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const pm = new THREE.PMREMGenerator(r);
+  const tex = pm.fromScene(s, 0.02).texture;
+  pm.dispose();
+  return tex;
+}
+
+// What glossy paint reflects: the same sky with a few bright strips, so highlights are crisp.
+function glossMap(r) {
+  const s = new THREE.Scene();
+  const flat = (r_, g, b) => new THREE.MeshBasicMaterial({ color: new THREE.Color(r_, g, b), side: THREE.DoubleSide });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), flat(0.25, 0.36, 0.55));
+  s.add(dome);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(9.5, 32), flat(0.05, 0.05, 0.045));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -1.2;
+  s.add(floor);
+  const strip = (w, h, x, y, z, v) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), flat(v, v, v));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0, 0);
+    s.add(m);
+  };
+  strip(10, 1.6, 0, 7, -2, 5);
+  strip(14, 0.5, -8, 1.4, 0, 4);
+  strip(14, 0.5, 8, 1.4, 0, 3);
+  strip(3, 3, -4, 4, -7, 6);
+  strip(8, 0.7, 0, 2.2, 8, 3);
+  const pm = new THREE.PMREMGenerator(r);
+  const tex = pm.fromScene(s, 0).texture;
+  pm.dispose();
+  return tex;
+}
+
+function run(renderer) {
+  const DPR_CAP = Math.min(window.devicePixelRatio || 1, 1.5);
+  let pixelRatio = DPR_CAP;
+  renderer.setPixelRatio(pixelRatio);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+
+  const scene = new THREE.Scene();
+  const env = envMap(renderer);
+  const world = buildWorld(scene);
+  const forest = buildForest(scene);
+  const car = buildCar(env, glossMap(renderer));
+  scene.add(car.root);
+  const interior = buildInterior(car, env);
+  const driver = buildDriver(car.body, interior);
+  const passenger = buildPassenger(car.body);
+  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui });
+  const baked = bakeStatic(car.body);
+  const post = buildPost(renderer, scene, STYLE, look.eyes);
+
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  scene.traverse((o) => {
+    const m = o.material;
+    if (m && m.map && m.map.anisotropy > 1) m.map.anisotropy = maxAniso;
+  });
+
+  function resize() {
+    renderer.setSize(innerWidth, innerHeight);
+    if (post) post.setSize(innerWidth, innerHeight, pixelRatio);
+    look.resize(innerWidth, innerHeight);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  // ---- Simulation.
+  let t = 0;
+  let metres = 0;
+  function simulate(dt) {
+    t += dt;
+    const d = SPEED * dt;
+    metres += d;
+    world.scroll(d, dt);
+    forest.scroll(d);
+    car.update(t, dt, SPEED);
+    driver.update(t, dt);
+    look.update(dt);
+    passenger.update(t, dt, look.state.yaw, look.state.pitch, look.state.win);
+  }
+
+  // ---- Drawing: the mirrors for the active camera, then the view.
+  const mirrors = interior.mirrors;
+  const mirrorState = { rear: { facing: false, inView: false }, makeup: { facing: false, inView: false } };
+  const frustum = new THREE.Frustum();
+  const pv = new THREE.Matrix4();
+  const eye = new THREE.Vector3();
+  let frameCalls = 0;
+  renderer.info.autoReset = false;
+  function render() {
+    renderer.info.reset();
+    renderer.shadowMap.needsUpdate = true;
+    scene.updateMatrixWorld();
+    const cam = debugCam || look.camera();
+    cam.updateWorldMatrix(true, false);
+    eye.setFromMatrixPosition(cam.matrixWorld);
+    frustum.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (const name of ['rear', 'makeup']) {
+      const m = mirrors[name];
+      const st = mirrorState[name];
+      st.facing = m.faces(eye);
+      st.inView = frustum.intersectsObject(m.mesh);
+      const open = name === 'rear' || look.visorOpen() > 0.1;
+      if (open && st.facing && st.inView) m.render(renderer, scene, eye);
+    }
+    const before = renderer.info.render.calls;
+    if (post) post.render(cam);
+    else renderer.render(scene, cam);
+    frameCalls = renderer.info.render.calls;
+    viewCalls = frameCalls - before;
+    viewTris = renderer.info.render.triangles;
+  }
+  let debugCam = null;
+  let viewCalls = 0;
+  let viewTris = 0;
+
+  // ---- Frame rate: a 2 s average, a readout on F, and the pixel-ratio step-down.
+  const times = [];
+  let slowSince = null;
+  let readoutAt = 0;
+  function fps() {
+    if (times.length < 2) return 0;
+    return ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]);
+  }
+  function measure(now) {
+    times.push(now);
+    while (times.length && now - times[0] > 2000) times.shift();
+    const f = fps();
+    if (look.state.fps && now - readoutAt > 500) {
+      ui.fps.textContent = `${Math.round(f)} fps`;
+      readoutAt = now;
+    }
+    if (f && f < 45 && now - times[0] > 1500) {
+      slowSince ??= now;
+      if (now - slowSince > 3000 && pixelRatio > 1) {
+        pixelRatio = pixelRatio > 1.25 ? 1.25 : 1;
+        renderer.setPixelRatio(pixelRatio);
+        resize();
+        slowSince = null;
+        times.length = 0;
+      }
+    } else slowSince = null;
+  }
+
+  // ---- The loop.
+  let frozen = false;
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    last = now;
+    if (!frozen) simulate(dt);
+    render();
+    measure(now);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---- Debug hooks for the tests.
+  const shadowCoord = new THREE.Vector3();
+  const r2 = (v) => Math.round(v * 100) / 100;
+  window.__pp = {
+    look: (y, p) => look.look(y, p),
+    mode: (m) => look.setMode(m),
+    windowTo: (v) => look.windowTo(v),
+    visorTo: (v) => look.visorTo(v),
+    freeze: (b) => { frozen = !!b; },
+    step: (seconds) => { for (let n = Math.round(seconds * 60); n > 0; n--) simulate(1 / 60); render(); },
+    skip: (seconds) => { const d = SPEED * seconds; metres += d; world.scroll(d, seconds); forest.scroll(d); },
+    click: () => look.act(),
+    fps,
+    // Triangles in the scene's models, counting each tree once per planted copy.
+    polys() {
+      const out = { forest: 0, car: 0, world: 0 };
+      const inCar = new Set();
+      car.root.traverse((o) => inCar.add(o));
+      scene.traverse((o) => {
+        if (!o.isMesh || o.layers.mask === 8) return; // layer 3 alone: hit volumes
+        const g = o.geometry;
+        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+        if (o.isInstancedMesh) out.forest += tris * o.count;
+        else out[inCar.has(o) ? 'car' : 'world'] += tris;
+      });
+      out.total = out.forest + out.car + out.world;
+      return out;
+    },
+    style: STYLE,
+    // The two people and her book, for looking at the empty cabin.
+    people(on) {
+      for (const o of [driver.person.root, passenger.person.root, passenger.book]) o.visible = on;
+    },
+    // A close-up camera in car-body space, for portraits; no arguments puts the player's back.
+    cam(px, py, pz, tx, ty, tz, fov = 30) {
+      if (px === undefined) { debugCam = null; return; }
+      if (!debugCam) {
+        debugCam = new THREE.PerspectiveCamera(fov, innerWidth / innerHeight, 0.01, 1200);
+        debugCam.layers.enableAll();
+        debugCam.layers.disable(3);
+        car.body.add(debugCam);
+      }
+      debugCam.fov = fov;
+      debugCam.aspect = innerWidth / innerHeight;
+      debugCam.updateProjectionMatrix();
+      debugCam.position.set(px, py, pz);
+      debugCam.lookAt(car.body.localToWorld(new THREE.Vector3(tx, ty, tz)));
+    },
+    info() {
+      const s = look.state;
+      const sun = world.sun;
+      sun.shadow.camera.updateMatrixWorld();
+      car.body.updateWorldMatrix(true, false);
+      shadowCoord.setFromMatrixPosition(car.body.matrixWorld)
+        .applyMatrix4(sun.shadow.camera.matrixWorldInverse)
+        .applyMatrix4(sun.shadow.camera.projectionMatrix);
+      const ri = renderer.info.render;
+      const b = forest.bounds();
+      return {
+        mode: s.mode, looking: s.looking, yaw: r2(THREE.MathUtils.radToDeg(s.yaw)), pitch: r2(THREE.MathUtils.radToDeg(s.pitch)),
+        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, card: !ui.card.hidden,
+        patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
+        chunks: b, wallOffset: world.wallOffset(), metres: Math.round(metres),
+        trees: b.trees, frameTriangles: ri.triangles, calls: viewCalls,
+        wheel: r2(car.wheelAngle()), steer: r2(THREE.MathUtils.radToDeg(interior.wheel.rotation.z)),
+        textureOffsets: world.textureOffsets().map((v) => Math.round(v * 1e4) / 1e4),
+        // The body's bounce (mm), roll and pitch (degrees).
+        body: [car.body.position.y * 1000, THREE.MathUtils.radToDeg(car.body.rotation.z), THREE.MathUtils.radToDeg(car.body.rotation.x)].map((v) => Math.round(v * 1000) / 1000),
+        needle: r2(THREE.MathUtils.radToDeg(interior.needles.speed.rotation.z)),
+        driver: { target: driver.state.target, visits: { ...driver.state.visits } },
+        hair: r2(passenger.amp()),
+        chaseOffset: look.chase.position.clone().sub(car.body.getWorldPosition(new THREE.Vector3())).toArray().map(r2),
+        pixelRatio, baked, frameCalls,
+        mirrors: {
+          rear: { renders: mirrors.rear.renders, ...mirrorState.rear },
+          makeup: { renders: mirrors.makeup.renders, ...mirrorState.makeup },
+        },
+      };
+    },
+  };
+}

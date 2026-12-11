@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passenger princess</title>
+<meta name="google-site-verification" content="QLqJBPYTTvfXTWvDWCunnMF2LcqrrnydvgGHQZoiNI8">
+<link rel="icon" type="image/png" href="favicon.png">
+<meta name="description" content="A 3D drive you watch from the passenger seat of a glossy red 1970s coupe, cruising an endless straight road through a sunny Swedish pine forest. Move the mouse to look around the car and at the driver, roll your window down with the crank, flip down the sun visor's makeup mirror, or switch to a chase camera behind the car. Low-poly, flat-coloured, like a calm road-trip game.">
+<style>
+/* VOICE: calm, sunny, nothing on screen but the drive.
+   IDEA: the passenger seat of an old car on a long summer road.
+   PICTURE: the whole window is the three.js scene.
+   COLOUR and TYPE: cream, deep violet ink and one sunny yellow, in Nunito, on the card and the camera button only.
+   LAYOUT: a full-window canvas; one card in the middle at load; one button bottom right. */
+/*FONT*/
+:root{color-scheme:light dark;
+  --bg:light-dark(#fbf7f2,#15122a);--panel:light-dark(#ffffff,#211c39);--fg:light-dark(#2a2238,#f3eeff);
+  --mut:light-dark(#675e75,#b7aecb);--edge:light-dark(#2a2238,#8d84b0);--line:light-dark(#e3dcd3,#3a3358);
+  --key:#ffc93d;--ink:#2a2238;--chk:light-dark(#2a48a0,#a9c1ff);
+  --rounded:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f2}
+body{font:600 16px/1.4 var(--rounded);color:var(--fg)}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
+.card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 32px));
+  background:var(--panel);border:2px solid var(--edge);border-radius:22px;box-shadow:0 4px 0 var(--line);
+  padding:16px;display:grid;gap:12px;text-align:center}
+.card[hidden]{display:none}
+.card h1{margin:0;font-size:24px;line-height:1.2;font-weight:800;text-wrap:balance}
+.card p{margin:0}
+.card .hint{font-size:14px;color:var(--mut)}
+button{font:800 15px/1.4 var(--rounded);height:48px;padding:0 20px;border-radius:16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
+.key{background:var(--key);color:var(--ink);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
+button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--line);box-shadow:none;cursor:default}
+#fps{position:fixed;left:16px;top:16px;padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:600}
+#fps[hidden]{display:none}
+.key:active{transform:translateY(3px);box-shadow:none}
+.plain{background:var(--panel);color:var(--fg);border:2px solid var(--edge)}
+.key:hover:not(:disabled){background:color-mix(in srgb,var(--key) 85%,#fff)}
+.plain:hover:not(:disabled){background:color-mix(in srgb,var(--panel) 90%,var(--fg))}
+.plain:active:not(:disabled){transform:translateY(2px)}
+#cam{position:fixed;right:16px;bottom:16px}
+#cam:focus-visible{box-shadow:0 0 0 7px var(--panel)} /* the ring needs its own ground over the scene */
+#dot{position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;transform:scale(.3333);
+  background:#fff;box-shadow:0 0 0 4.5px rgba(42,34,56,.75);pointer-events:none;
+  transition:transform .12s ease-out,box-shadow .12s ease-out,background-color .12s ease-out}
+#dot.on{transform:none;background:transparent;box-shadow:0 0 0 2.5px var(--key),0 0 0 4px rgba(42,34,56,.6)}
+#dot[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){#dot{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="-1" aria-label="The road ahead, seen from the passenger seat"></canvas>
+<div id="dot" hidden></div>
+<section id="card" class="card" aria-labelledby="card-h">
+  <h1 id="card-h">Passenger princess</h1>
+  <p id="card-p">Move the mouse to look around. Click the window crank or the sun visor.</p>
+  <button id="go" class="key" type="button">Look around</button>
+  <p class="hint">Esc gives you the pointer back. C switches to the camera behind the car.</p>
+</section>
+<button id="cam" class="plain" type="button">Behind the car</button>
+<div id="fps" hidden aria-live="off">0 fps</div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>
