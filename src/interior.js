@@ -177,21 +177,29 @@ function kit(rand) {
   return { add, rod, build, use };
 }
 
-// The dial faces and the labels, drawn on one sheet of 4 x 3 cells.
+// The dial faces and the labels, drawn on one sheet of 4 x 3 cells (512 px each, drawn on a 256 grid).
 const ROWS = 3;
+const CELL = 512;
 function dialSheet() {
-  return canvasTexture(1024, 256 * ROWS, (g) => {
-    const cell = (col, row, draw) => { g.save(); g.translate(col * 256 + 128, row * 256 + 128); draw(); g.restore(); };
-    const text = (s, x, y, size, colour = '#e8e6df') => {
+  return canvasTexture(4 * CELL, CELL * ROWS, (g) => {
+    const cell = (col, row, draw) => {
+      g.save();
+      g.translate(col * CELL + CELL / 2, row * CELL + CELL / 2);
+      g.scale(CELL / 256, CELL / 256);
+      draw();
+      g.restore();
+    };
+    const white = '#e8e6df';
+    const text = (s, x, y, size, colour = white) => {
       g.fillStyle = colour;
       g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(s, x, y);
     };
-    const face = (colour = '#0c0d10') => { g.fillStyle = colour; g.beginPath(); g.arc(0, 0, 128, 0, Math.PI * 2); g.fill(); };
+    const face = (colour = '#0a0a0c') => { g.fillStyle = colour; g.beginPath(); g.arc(0, 0, 128, 0, Math.PI * 2); g.fill(); };
     const at = (a, r) => [Math.cos((a * Math.PI) / 180) * r, -Math.sin((a * Math.PI) / 180) * r];
-    const line = (a, from, to, width, colour = '#e8e6df') => {
+    const line = (a, from, to, width, colour = white) => {
       g.strokeStyle = colour;
       g.lineWidth = width;
       g.beginPath();
@@ -199,33 +207,69 @@ function dialSheet() {
       g.lineTo(...at(a, to));
       g.stroke();
     };
-    const ticks = (count, from, sweep, long) => {
-      for (let i = 0; i <= count; i++) line(from - (i / count) * sweep, i % long ? 108 : 96, 118, i % long ? 3 : 8);
+    // `count` steps over `sweep` degrees from angle `from`: a long tick every `long` steps, a middle one every `mid`.
+    const ticks = (count, from, sweep, long, mid = 0) => {
+      for (let i = 0; i <= count; i++) {
+        const big = i % long === 0;
+        const half = mid && i % mid === 0;
+        line(from - (i / count) * sweep, big ? 94 : half ? 102 : 108, 119, big ? 7 : half ? 4.5 : 2.6);
+      }
     };
-    cell(0, 0, () => { // speed, 0 to 125 mph over 270 degrees
+    const plate = (w, h, y, s, size) => {
+      g.fillStyle = '#e3dfd2';
+      g.fillRect(-w / 2, y - h / 2, w, h);
+      text(s, 0, y + 1, size, '#17181b');
+    };
+    cell(0, 0, () => { // the speedometer, 0 to 200 km/h over 270 degrees, 100 at the top
       face();
-      ticks(25, 225, 270, 4);
-      for (let v = 0; v <= 120; v += 20) text(String(v), ...at(225 - (v / 125) * 270, 72), 28);
-      text('MPH', 0, 40, 28);
+      ticks(40, 225, 270, 4, 2);
+      for (let v = 0; v <= 200; v += 20) text(String(v), ...at(225 - (v / 200) * 270, 71), v >= 100 ? 21 : 25);
+      text('KM/H', 0, -36, 17);
+      plate(66, 23, 42, 'TRIP', 16);
+      g.fillStyle = '#26262a'; // the odometer
+      for (let i = 0; i < 6; i++) g.fillRect(-49 + i * 16.5, 76, 14.5, 23);
+      for (let i = 0; i < 6; i++) text(String((i * 7 + 3) % 10), -41.7 + i * 16.5, 88, 17);
     });
-    cell(1, 0, () => { // revs, 0 to 8 thousand, red from 6
+    cell(1, 0, () => { // the rev counter, 0 to 8 thousand, red from 6.5
       face();
       g.strokeStyle = '#c8231c';
-      g.lineWidth = 16;
+      g.lineWidth = 15;
       g.beginPath();
-      g.arc(0, 0, 110, (-22.5 * Math.PI) / 180, (45 * Math.PI) / 180);
+      g.arc(0, 0, 111, (-5.625 * Math.PI) / 180, (45 * Math.PI) / 180);
       g.stroke();
-      ticks(40, 225, 270, 5);
-      for (let v = 0; v <= 8; v++) text(String(v), ...at(225 - (v / 8) * 270, 74), 32);
-      text('RPM', 0, 38, 28);
-      text('x1000', 0, 66, 20);
+      ticks(32, 225, 270, 4, 2);
+      for (let v = 0; v <= 8; v++) text(String(v), ...at(225 - (v / 8) * 270, 71), 30);
+      text('R/MIN', 0, -34, 17);
+      text('x 1000', 0, 54, 17);
     });
-    [['OIL', 2, 0], ['FUEL', 3, 0], ['TEMP', 0, 1], ['VOLT', 1, 1]].forEach(([name, col, row]) => cell(col, row, () => {
+    cell(2, 0, () => { // a small gauge: temperature, C to H
       face();
-      ticks(8, 160, 140, 4);
-      line(22, 96, 118, 10, '#c8231c');
-      text(name, 0, 50, 42);
-    }));
+      ticks(8, 210, 240, 4, 2);
+      text('C', ...at(210, 74), 25);
+      text('H', ...at(-30, 74), 25, '#e0402b');
+      g.fillStyle = white; // a thermometer
+      g.fillRect(-4, 18, 8, 42);
+      g.beginPath();
+      g.arc(0, 66, 12, 0, Math.PI * 2);
+      g.fill();
+    });
+    cell(3, 0, () => { // a small gauge: oil pressure, 0 to 8
+      face();
+      ticks(8, 210, 240, 4, 2);
+      text('0', ...at(210, 74), 25);
+      text('8', ...at(-30, 74), 25, '#e0402b');
+      g.fillStyle = white; // an oil can
+      g.fillRect(-22, 40, 38, 26);
+      g.beginPath();
+      g.moveTo(16, 46);
+      g.lineTo(38, 34);
+      g.lineTo(38, 43);
+      g.lineTo(16, 58);
+      g.fill();
+      g.beginPath();
+      g.arc(-3, 78, 4, 0, Math.PI * 2);
+      g.fill();
+    });
     cell(2, 1, () => { // the labels under the console switches, four strips
       ['FAN', 'WIPE', 'FOG', 'AUX'].forEach((s, i) => {
         g.fillStyle = '#bfbcb2';
@@ -235,7 +279,7 @@ function dialSheet() {
     });
     cell(3, 1, () => { // the lamp switch's sun
       face();
-      g.strokeStyle = '#e8e6df';
+      g.strokeStyle = white;
       g.lineWidth = 14;
       g.beginPath();
       g.arc(0, 10, 36, 0, Math.PI * 2);
@@ -247,7 +291,7 @@ function dialSheet() {
         g.lineTo(Math.cos(a) * 82, 10 + Math.sin(a) * 82);
         g.stroke();
       }
-      g.fillStyle = '#e8e6df';
+      g.fillStyle = white;
       g.fillRect(-6, -118, 12, 36);
     });
     cell(0, 2, () => { // beside the hazard rocker: I over O
@@ -259,20 +303,12 @@ function dialSheet() {
     cell(1, 2, () => { // the arrow beside the lamp switch
       g.fillStyle = '#26272c';
       g.fillRect(-128, -128, 256, 256);
-      g.fillStyle = '#e8e6df';
+      g.fillStyle = white;
       g.fillRect(-96, -14, 130, 28);
       g.beginPath();
       g.moveTo(24, -58);
       g.lineTo(104, 0);
       g.lineTo(24, 58);
-      g.fill();
-    });
-    cell(2, 2, () => { // the small dial with the red centre
-      face('#b9bcc2');
-      for (let i = 0; i < 12; i++) line(i * 30, 90, 116, 8, '#17181b');
-      g.fillStyle = '#d42a1f';
-      g.beginPath();
-      g.arc(0, 0, 44, 0, Math.PI * 2);
       g.fill();
     });
   });
@@ -346,90 +382,53 @@ export function buildInterior(car, env) {
   const dashHalf = (z) => Math.min(0.82, 0.73 + (z + 0.55) * 0.4);
   add(across([[-0.55, 0.875], [-0.55, 0.915], [-0.31, 0.89], [-0.258, 0.85], [-0.244, 0.65], [-0.285, 0.607], [-0.44, 0.607], [-0.55, 0.69]], dashHalf), C.shell, { edge: true });
 
-  // The binnacle: an angular hood standing out from the face, its right end sloping away.
-  const cowl = new THREE.Shape(flatShape([[-0.71, 0.74], [-0.71, 0.87], [-0.645, 0.934], [-0.045, 0.934], [0.115, 0.842], [0.115, 0.74]]));
-  cowl.holes.push(new THREE.Path(flatShape([[-0.686, 0.756], [-0.686, 0.86], [-0.634, 0.91], [-0.052, 0.91], [0.091, 0.828], [0.091, 0.756]])));
-  add(new THREE.ExtrudeGeometry(cowl, { depth: 0.05, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 }), C.panel, { at: [0, 0, -0.255], edge: true });
-  add(chamfer(0.61, 0.022, 0.075, 0.006), C.panel, { at: [-0.345, 0.931, -0.222], edge: true }); // its lip
-  add(across([[-0.42, 0.884], [-0.255, 0.93], [-0.255, 0.87], [-0.42, 0.86]], () => 0.385), C.shell, { at: [-0.315, 0, 0], edge: true });
-  add(chamfer(0.79, 0.17, 0.012), C.dark, { at: [-0.297, 0.833, -0.249] });
-  screwsAt([-0.672, 0.07], [0.772], -0.24, 0.0065);
+  // The pod: an angular hood standing out from the face over four gauges, its right end sloping away.
+  const cowl = new THREE.Shape(flatShape([[-0.665, 0.735], [-0.665, 0.895], [-0.6, 0.962], [-0.2, 0.962], [-0.085, 0.885], [-0.085, 0.735]]));
+  cowl.holes.push(new THREE.Path(flatShape([[-0.641, 0.752], [-0.641, 0.885], [-0.592, 0.938], [-0.208, 0.938], [-0.11, 0.872], [-0.11, 0.752]])));
+  add(new THREE.ExtrudeGeometry(cowl, { depth: 0.04, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 1 }), C.dark, { at: [0, 0, -0.255], edge: true });
+  add(across([[-0.42, 0.89], [-0.252, 0.962], [-0.252, 0.9], [-0.42, 0.87]], () => 0.285), C.shell, { at: [-0.378, 0, 0], edge: true });
+  add(chamfer(0.58, 0.2, 0.012), C.dark, { at: [-0.375, 0.845, -0.249] });
+  for (const x of [-0.5, -0.265]) add(cyl(0.0062, 0.006, 8), C.black, { at: [x, 0.778, -0.24], rot: [90, 0, 0] });
 
-  // A round gauge: dial from the sheet, metal bezel, and a fixed needle unless it is live.
-  function gauge(x, y, r, col, row, needle) {
-    const z = -0.2365;
-    dials.push(decal(new THREE.CircleGeometry(r, 28), col, row).translate(x, y, z));
-    add(new THREE.TorusGeometry(r + 0.0035, 0.0055, 6, 28), C.steel, { at: [x, y, z + 0.003], metal: true });
+  // A round gauge: dial from the sheet, a thick black bezel, and a fixed needle unless it is live.
+  const GZ = -0.2365; // the plane of the dial faces
+  const GY = 0.845; // and the line of their centres
+  function gauge(x, r, col, row, needle) {
+    const tube = Math.max(0.0035, r * 0.07);
+    dials.push(decal(new THREE.CircleGeometry(r, 32), col, row).translate(x, GY, GZ));
+    add(new THREE.TorusGeometry(r + tube * 0.9, tube, 6, 32), C.black, { at: [x, GY, GZ + 0.001] });
+    add(new THREE.TorusGeometry(r + 0.0005, 0.0016, 4, 32), C.gun, { at: [x, GY, GZ + 0.0035], metal: true });
     if (needle === undefined) return;
     const a = deg(needle);
-    add(chamfer(0.0034, r * 0.85, 0.002, 0.001), C.needle, { at: [x + Math.cos(a) * r * 0.36, y + Math.sin(a) * r * 0.36, z + 0.006], rot: [0, 0, needle - 90] });
-    add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, y, z + 0.006], rot: [90, 0, 0] });
+    add(chamfer(0.0034, r * 0.85, 0.002, 0.001), C.needle, { at: [x + Math.cos(a) * r * 0.36, GY + Math.sin(a) * r * 0.36, GZ + 0.006], rot: [0, 0, needle - 90] });
+    add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, GY, GZ + 0.006], rot: [90, 0, 0] });
   }
   const needles = {};
-  for (const [name, x, col] of [['speed', -0.55, 0], ['revs', -0.4, 1]]) {
-    const r = 0.067;
-    const y = 0.833;
-    gauge(x, y, r, col, 0);
+  for (const [name, x, r, col] of [['speed', -0.35, 0.075, 0], ['revs', -0.213, 0.049, 1]]) {
+    gauge(x, r, col, 0);
     const n = new THREE.Group();
-    n.position.set(x, y, -0.229);
+    n.position.set(x, GY, -0.229);
     n.userData.live = true;
-    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), std('#ff7a24', 0.5, 0, { emissive: '#5a2404' }), 0, r * 0.38, 0, n).castShadow = false;
+    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), std('#ff5a1e', 0.5, 0, { emissive: '#5a1804' }), 0, r * 0.38, 0, n).castShadow = false;
+    mesh(new THREE.BoxGeometry(0.0075, r * 0.26, 0.002), std('#101012', 0.6), 0, -r * 0.1, 0, n).castShadow = false; // the short black tail
     body.add(n);
     needles[name] = n;
-    add(cyl(r * 0.14, 0.012, 12), C.black, { at: [x, y, -0.229], rot: [90, 0, 0] });
+    add(cyl(r * 0.14, 0.012, 12), C.black, { at: [x, GY, -0.229], rot: [90, 0, 0] });
   }
-  // The dial reads miles: 80 km/h is 50 mph, taken at 1.6 km to the mile.
-  const needleAngle = (kmh) => deg(225 - (kmh / 1.6 / 125) * 270 - 90);
+  // The speedometer reads km/h, 0 to 200 over 270 degrees: 80 is two fifths of the sweep.
+  const needleAngle = (kmh) => deg(225 - (kmh / 200) * 270 - 90);
   needles.speed.rotation.z = needleAngle(80);
   needles.revs.rotation.z = deg(225 - 0.38 * 270 - 90);
-  // Four small gauges in a row: oil, fuel, temperature, volts.
-  gauge(-0.263, 0.833, 0.037, 2, 0, 125);
-  gauge(-0.173, 0.833, 0.037, 3, 0, 62);
-  gauge(-0.083, 0.833, 0.037, 0, 1, 100);
-  gauge(0.004, 0.828, 0.031, 1, 1, 82);
-  // The small dial with the red centre, left of the speedometer, and its lamp.
-  dials.push(decal(new THREE.CircleGeometry(0.019, 18), 2, 2).translate(-0.652, 0.828, -0.2355));
-  add(new THREE.TorusGeometry(0.022, 0.0055, 6, 18), C.steel, { at: [-0.652, 0.828, -0.233], metal: true });
-  add(cyl(0.0065, 0.014, 8), C.red, { at: [-0.652, 0.778, -0.238], rot: [90, 0, 0], jitter: 0 });
-  // Between the big dials a black knob over a chrome curl; a red lamp beside the revs.
-  add(cyl(0.011, 0.016, 10), C.black, { at: [-0.475, 0.896, -0.238], rot: [90, 0, 0] });
-  add(tube([V(-0.494, 0.768, -0.24), V(-0.478, 0.78, -0.24), V(-0.472, 0.765, -0.24), V(-0.462, 0.768, -0.24), V(-0.456, 0.778, -0.24)], 0.0022, 4, 24), C.metal, { metal: true });
-  add(cyl(0.0095, 0.01, 10), C.steel, { at: [-0.327, 0.896, -0.24], rot: [90, 0, 0], metal: true });
-  add(ball(0.0075), C.red, { at: [-0.327, 0.896, -0.234], jitter: 0 });
+  // The two small gauges left of it: temperature and oil pressure.
+  gauge(-0.585, 0.037, 2, 0, 215);
+  gauge(-0.48, 0.037, 3, 0, 150);
 
-  // ---- The switch row under the binnacle.
-  const Z = -0.236; // the face of the switch panel
-  add(chamfer(0.395, 0.068, 0.014), C.panel, { at: [-0.08, 0.7, -0.243], edge: true });
-  screwsAt([-0.266, 0.106], [0.676, 0.724], Z, 0.0048);
-  const toggle = (x, y, z, up = 52) => {
-    add(cyl(0.011, 0.008, 8), C.steel, { at: [x, y, z], rot: [90, 0, 0], metal: true });
-    add(new THREE.TorusGeometry(0.0135, 0.0022, 4, 14), C.metal, { at: [x, y, z + 0.001], metal: true });
-    const tip = V(x, y + Math.sin(deg(up)) * 0.036, z + Math.cos(deg(up)) * 0.036);
-    rod(V(x, y, z), tip, 0.005, C.metal, { metal: true, sides: 8 });
-    add(ball(0.0078), C.metal, { at: tip.toArray(), metal: true });
-  };
-  const rocker = (x, y, z, color) => {
-    add(chamfer(0.027, 0.046, 0.008, 0.002), C.black, { at: [x, y, z - 0.001] });
-    add(chamfer(0.019, 0.036, 0.016, 0.003), color, { at: [x, y, z + 0.006], rot: [-13, 0, 0], jitter: 0.02 });
-  };
-  const button = (x, y, z, color) => {
-    add(new THREE.TorusGeometry(0.0115, 0.0035, 5, 14), C.steel, { at: [x, y, z + 0.002], metal: true });
-    add(cyl(0.009, 0.018, 10), color, { at: [x, y, z + 0.006], rot: [90, 0, 0], jitter: 0.02 });
-  };
+  // A black knob in a chrome ring, with a pointer.
   const knob = (x, y, z, r) => {
     add(cyl(r, 0.022, 14), C.black, { at: [x, y, z + 0.01], rot: [90, 0, 0] });
     add(new THREE.TorusGeometry(r + 0.003, 0.0028, 5, 16), C.steel, { at: [x, y, z + 0.001], metal: true });
     add(chamfer(0.003, r * 0.9, 0.002, 0.001), C.metal, { at: [x, y + r * 0.45, z + 0.0225], metal: true });
   };
-  rocker(-0.243, 0.7, Z, C.black);
-  button(-0.197, 0.7, Z, C.red);
-  knob(-0.145, 0.7, Z, 0.015);
-  add(chamfer(0.004, 0.016, 0.008, 0.001), C.metal, { at: [-0.145, 0.7, Z + 0.024], metal: true }); // the key
-  for (let i = 0; i < 4; i++) toggle(-0.09 + i * 0.042, 0.7, Z);
-  button(0.082, 0.7, Z, C.black);
-  // The little lever left of the row.
-  rod(V(-0.29, 0.702, -0.24), V(-0.322, 0.694, -0.224), 0.0065, C.steel, { metal: true, sides: 8 });
-  add(ball(0.0105), C.black, { at: [-0.325, 0.693, -0.222] });
 
   // ---- Her side: the glovebox lid, a round vent and a chrome knob at the end.
   add(chamfer(0.47, 0.172, 0.012), C.panel, { at: [0.366, 0.75, -0.249], edge: true });
@@ -448,9 +447,9 @@ export function buildInterior(car, env) {
   add(cyl(0.0075, 0.01, 8), C.metal, { at: [0.665, 0.778, -0.236], rot: [90, 0, 0], metal: true });
   knob(0.665, 0.69, -0.246, 0.017);
 
-  // ---- The dash top: her side slopes to her and carries two louvred vents.
+  // ---- The dash top: her side slopes to her and carries two louvred vents beside the pod.
   const slopeY = (z) => 0.945 - (z + 0.45) * 0.404;
-  add(across([[-0.5, 0.9], [-0.45, 0.945], [-0.252, slopeY(-0.252)], [-0.252, 0.835], [-0.45, 0.86]], () => 0.355), C.shell, { at: [0.435, 0, 0], edge: true });
+  add(across([[-0.5, 0.9], [-0.45, 0.945], [-0.252, slopeY(-0.252)], [-0.252, 0.835], [-0.45, 0.86]], () => 0.44), C.shell, { at: [0.35, 0, 0], edge: true });
   const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.atan(0.404), 0, 0));
   // A louvred vent lying on a slope, w across and d down it.
   const vent = (x, y, z, w, d, q) => {
@@ -459,10 +458,10 @@ export function buildInterior(car, env) {
     add(chamfer(w - 0.024, 0.006, d - 0.022, 0.002), C.black, { at: on(0, 0.0065, 0), quat: q });
     for (const k of [-1, 0, 1]) add(chamfer(w - 0.028, 0.004, 0.0048, 0.001), C.light, { at: on(0, 0.01, k * (d - 0.022) * 0.27), quat: q, edge: true });
     add(chamfer(0.007, 0.0045, d - 0.026, 0.001), C.panel, { at: on(0, 0.011, 0), quat: q, edge: true });
+    add(chamfer(0.014, 0.008, 0.014, 0.0015), C.panel, { at: on(0, 0.0125, 0), quat: q, edge: true }); // the pivot
   };
-  for (const x of [0.25, 0.47]) vent(x, slopeY(-0.352), -0.352, 0.145, 0.074, tilt);
-  vent(0.69, slopeY(-0.33), -0.33, 0.07, 0.085, tilt);
-  for (const x of [0.12, 0.745]) for (const z of [-0.44, -0.27]) screw(x, slopeY(z) + 0.001, z, 'y', 0.0055);
+  for (const x of [0.085, 0.26]) vent(x, slopeY(-0.352), -0.352, 0.145, 0.074, tilt);
+  for (const x of [-0.05, 0.745]) for (const z of [-0.44, -0.27]) screw(x, slopeY(z) + 0.001, z, 'y', 0.0055);
   // The defroster slot at the foot of the windscreen, in front of him.
   add(chamfer(0.22, 0.008, 0.042, 0.002), C.black, { at: [-0.4, 0.907, -0.47] });
   for (let i = 0; i < 6; i++) add(chamfer(0.006, 0.006, 0.034, 0.001), C.steel, { at: [-0.49 + i * 0.036, 0.91, -0.47], metal: true });
@@ -495,7 +494,7 @@ export function buildInterior(car, env) {
   for (const x of [-0.09, 0.09]) for (const y of [-0.083, 0.083]) screw(...onPanel(x, y, 0.008).toArray(), 'y', 0.0055);
   put(chamfer(0.036, 0.046, 0.008, 0.002), C.black, -0.058, 0.04, 0.008);
   put(chamfer(0.028, 0.036, 0.022, 0.004), C.red, -0.058, 0.041, 0.017, { jitter: 0.02, edge: true });
-  put(cyl(0.019, 0.02, 14), C.black, -0.058, -0.037, 0.016, { quat: axisZ, edge: true });
+  put(cyl(0.02, 0.012, 14), C.black, -0.058, -0.037, 0.012, { quat: axisZ, edge: true });
   put(new THREE.TorusGeometry(0.022, 0.003, 5, 16), C.steel, -0.058, -0.037, 0.008, { metal: true });
   [[0.002, 0.04], [0.056, 0.04], [0.002, -0.032], [0.056, -0.032]].forEach(([x, y], i) => {
     put(cyl(0.0115, 0.007, 8), C.steel, x, y, 0.009, { quat: axisZ, metal: true });
@@ -504,7 +503,7 @@ export function buildInterior(car, env) {
     add(ball(0.0066), C.metal, { at: onPanel(x, y + 0.01, 0.042).toArray(), metal: true });
     const tag = decal(new THREE.PlaneGeometry(0.038, 0.0105), 2, 1, i);
     tag.applyQuaternion(lie);
-    tag.translate(...onPanel(x, y - 0.027, 0.0075).toArray());
+    tag.translate(...onPanel(x - 0.017, y - 0.026, 0.0075).toArray());
     dials.push(tag);
   });
 
@@ -707,7 +706,7 @@ export function buildInterior(car, env) {
   }
   cabin.use('paint');
 
-  // ---- Steering wheel: a thick rim on three drilled spokes, on a column with two stalks.
+  // ---- Steering wheel: a thick rim on three solid spokes, on a column with two stalks.
   const colBase = V(-0.38, 0.64, -0.36);
   const wheelC = V(-0.38, 0.86, 0.12);
   const column = (t) => colBase.clone().lerp(wheelC, t);
@@ -732,15 +731,17 @@ export function buildInterior(car, env) {
   const ring = kit(rand);
   ring.add(new THREE.TorusGeometry(WHEEL_R, 0.0158, 8, 36), C.black);
   ring.add(new THREE.TorusGeometry(WHEEL_R, 0.0035, 4, 36), C.light, { at: [0, 0, 0.0153] });
+  // Three flat solid spokes at nine, three and six o'clock, each ending in a squared block at the rim.
   for (const a of [0, 180, 270]) {
     const dir = V(Math.cos(deg(a)), Math.sin(deg(a)), 0);
     const place = (r, z) => dir.clone().multiplyScalar(r).setZ(z).toArray();
-    ring.add(chamfer(WHEEL_R - 0.04, 0.044, 0.01, 0.003), C.gun, { at: place(WHEEL_R / 2 + 0.017, -0.004), rot: [0, 0, a], metal: true, edge: true });
-    for (const r of [0.078, 0.112, 0.146]) ring.add(cyl(0.011, 0.012, 10), C.black, { at: place(r, -0.004), rot: [90, 0, 0] });
+    ring.add(chamfer(WHEEL_R - 0.05, 0.046, 0.011, 0.003), C.black, { at: place(WHEEL_R / 2 + 0.018, -0.004), rot: [0, 0, a], edge: true });
+    ring.add(chamfer(0.058, 0.064, 0.026, 0.004), C.dark, { at: place(WHEEL_R - 0.034, -0.002), rot: [0, 0, a], edge: true });
   }
-  ring.add(cyl(0.056, 0.026, 16), C.gun, { at: [0, 0, -0.006], rot: [90, 0, 0], metal: true });
-  ring.add(cyl(0.032, 0.016, 8), C.black, { at: [0, 0, 0.012], rot: [90, 0, 0], edge: true });
-  for (let i = 0; i < 8; i++) ring.add(cyl(0.0055, 0.008, 8), C.metal, { at: [Math.cos(deg(i * 45 + 22)) * 0.044, Math.sin(deg(i * 45 + 22)) * 0.044, 0.009], rot: [90, 0, 0], metal: true });
+  // The hub: a round disc with six bolts round it and a cap in the middle.
+  ring.add(cyl(0.058, 0.022, 16), C.black, { at: [0, 0, -0.004], rot: [90, 0, 0], edge: true });
+  ring.add(cyl(0.031, 0.016, 12), C.dark, { at: [0, 0, 0.012], rot: [90, 0, 0], edge: true });
+  for (let i = 0; i < 6; i++) ring.add(cyl(0.0052, 0.008, 8), C.gun, { at: [Math.cos(deg(i * 60 + 30)) * 0.046, Math.sin(deg(i * 60 + 30)) * 0.046, 0.009], rot: [90, 0, 0], metal: true });
   ring.build(steer, mats);
 
   // ---- Visors hinged along the top of the windscreen; the passenger's has the makeup mirror.
