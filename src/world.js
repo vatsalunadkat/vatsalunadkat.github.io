@@ -12,6 +12,10 @@ const ZENITH = new THREE.Color('#3f86d4');
 const MID = new THREE.Color('#82b6e6');
 
 const DASH_PERIOD = 12; // metres: one 3 m dash and a 9 m gap
+const ROAD_TILE = 48; // metres of road in one texture: four dash periods, so a patch or a crack comes round rarely
+const GRAIN = 2; // metres in one tile of the fine asphalt grit
+const GRAVEL_TILE = 6; // metres of shoulder in one texture
+const TONE_TILE = 131; // metres in one tile of the slow light-and-dark of the asphalt: it does not divide ROAD_TILE, so the two never repeat together
 const ROAD_BEHIND = 680;
 const ROAD_AHEAD = 680;
 const SKY_R = 1150;
@@ -104,22 +108,47 @@ export function buildWorld(scene) {
   disc.renderOrder = -9;
   scene.add(disc);
 
-  // The road: one long plane whose texture scrolls.
-  const roadTex = canvasTexture(512, 1024, drawRoad(rand), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / DASH_PERIOD] });
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(ROAD_W, ROAD_BEHIND + ROAD_AHEAD),
-    new THREE.MeshLambertMaterial({ map: roadTex, depthWrite: false })
-  );
+  // The road: one long plane whose texture scrolls. Two more textures are laid over it in the shader, both
+  // as a lightening and darkening of the colour: a fine one of grit, which is also the bump map so the stones
+  // catch the light, and a very long, soft one of older and newer stretches, so the road does not seem to repeat.
+  const roadTex = canvasTexture(512, 4096, drawRoad(rand), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / ROAD_TILE] });
+  const grain = canvasTexture(512, 512, drawGrain(rand), { repeat: [ROAD_W / GRAIN, (ROAD_BEHIND + ROAD_AHEAD) / GRAIN] });
+  grain.colorSpace = THREE.NoColorSpace; // height data, not colour
+  const tone = canvasTexture(128, 2048, drawTone(rand), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / TONE_TILE] });
+  tone.colorSpace = THREE.NoColorSpace;
+  tone.wrapS = THREE.ClampToEdgeWrapping;
+  const roadMat = new THREE.MeshLambertMaterial({ map: roadTex, bumpMap: grain, bumpScale: 1.2, depthWrite: false });
+  roadMat.onBeforeCompile = (shader) => {
+    shader.uniforms.toneMap = { value: tone };
+    shader.uniforms.toneTransform = { value: tone.matrix };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform mat3 toneTransform;\nvarying vec2 vToneUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvToneUv = ( toneTransform * vec3( uv, 1 ) ).xy;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D toneMap;\nvarying vec2 vToneUv;')
+      .replace(
+        '#include <map_fragment>',
+        '#include <map_fragment>\n\tdiffuseColor.rgb *= ( 0.62 + 0.76 * texture2D( bumpMap, vBumpMapUv ).x ) * ( 0.84 + 0.32 * texture2D( toneMap, vToneUv ).x );'
+      );
+  };
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_W, ROAD_BEHIND + ROAD_AHEAD), roadMat);
   road.renderOrder = -1;
   road.rotation.x = -Math.PI / 2;
   road.position.set(ROAD_X, 0, (ROAD_BEHIND - ROAD_AHEAD) / 2);
   road.receiveShadow = true;
   scene.add(road);
 
-  const gravelTex = canvasTexture(128, 512, drawGravel(rand), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / 6] });
-  const gravelMat = new THREE.MeshLambertMaterial({ map: gravelTex, depthWrite: false });
+  // The shoulders: gravel on the road side, moss and grass creeping in from the outer side. The left one shows
+  // the same picture turned about (a clone shares the canvas), so the grass is on its outer edge too.
+  const gravelTex = canvasTexture(256, 1920, drawGravel(rand), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / GRAVEL_TILE] });
+  gravelTex.wrapS = THREE.ClampToEdgeWrapping;
+  const gravelTexL = gravelTex.clone();
+  gravelTexL.repeat.x = -1;
+  gravelTexL.offset.x = 1;
+  gravelTexL.needsUpdate = true;
+  const gravelMats = { '-1': new THREE.MeshLambertMaterial({ map: gravelTexL, depthWrite: false }), 1: new THREE.MeshLambertMaterial({ map: gravelTex, depthWrite: false }) };
   for (const side of [-1, 1]) {
-    const g = new THREE.Mesh(new THREE.PlaneGeometry(GRAVEL, ROAD_BEHIND + ROAD_AHEAD), gravelMat);
+    const g = new THREE.Mesh(new THREE.PlaneGeometry(GRAVEL, ROAD_BEHIND + ROAD_AHEAD), gravelMats[side]);
     g.rotation.x = -Math.PI / 2;
     g.position.set(ROAD_X + side * (ROAD_W / 2 + GRAVEL / 2), -0.012, road.position.z);
     g.receiveShadow = true;
@@ -210,8 +239,12 @@ export function buildWorld(scene) {
 
   // Scroll everything by `metres`; textures keep their offsets modulo 1 so they never lose precision.
   function scroll(metres, dt) {
-    roadTex.offset.y = (roadTex.offset.y + metres / DASH_PERIOD) % 1;
-    gravelTex.offset.y = (gravelTex.offset.y + metres / 6) % 1;
+    roadTex.offset.y = (roadTex.offset.y + metres / ROAD_TILE) % 1;
+    grain.offset.y = (grain.offset.y + metres / GRAIN) % 1;
+    tone.offset.y = (tone.offset.y + metres / TONE_TILE) % 1;
+    tone.updateMatrix();
+    gravelTex.offset.y = (gravelTex.offset.y + metres / GRAVEL_TILE) % 1;
+    gravelTexL.offset.y = gravelTex.offset.y;
     // The moss repeats every 9 m along -z: its UV v runs along world -z after the plane's turn.
     mossTex.offset.y = (mossTex.offset.y + metres / 9) % 1;
     clouds.rotation.y += dt * 0.0012;
@@ -219,7 +252,7 @@ export function buildWorld(scene) {
     wall.position.z = wallOffset;
   }
 
-  return { sun, hemi, sky, scroll, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, gravelTex.offset.y, mossTex.offset.y] };
+  return { sun, hemi, sky, scroll, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, grain.offset.y, tone.offset.y, gravelTex.offset.y, gravelTexL.offset.y, mossTex.offset.y] };
 }
 
 // ---- Canvas drawings --------------------------------------------------------
@@ -232,33 +265,519 @@ function speckle(ctx, w, h, n, colors, rand, size = 2) {
   }
 }
 
+// A shape drawn at (x, y) with reach r is drawn again a tile over where it reaches past an edge,
+// so a tile repeats with no seam. `across` is false for a tile that only repeats along its length.
+function wrapped(w, h, x, y, r, draw, across = true) {
+  for (const dx of across ? [-w, 0, w] : [0]) {
+    for (const dy of [-h, 0, h]) {
+      if (x + dx + r > 0 && x + dx - r < w && y + dy + r > 0 && y + dy - r < h) draw(x + dx, y + dy);
+    }
+  }
+}
+
+// A crack: a line that mostly keeps its heading and now and then branches. Returns its polylines.
+function wander(rand, x, y, heading, steps, step, bend, branches, out = []) {
+  const pts = [[x, y]];
+  let a = heading;
+  for (let i = 0; i < steps; i++) {
+    a += (rand() - 0.5) * bend;
+    x += Math.cos(a) * step;
+    y += Math.sin(a) * step;
+    pts.push([x, y]);
+    if (branches > 0 && rand() < 0.05) {
+      wander(rand, x, y, a + (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 0.7), Math.ceil(steps * 0.4), step, bend, branches - 1, out);
+    }
+  }
+  out.push(pts);
+  return out;
+}
+
+// The road tile: ROAD_W metres across and ROAD_TILE along, 512 x 4096 px. The fine grit is not here:
+// it comes from drawGrain, a second texture laid over this one in the shader.
 function drawRoad(rand) {
   return (ctx, w, h) => {
-    // 512 px = 7 m across, 1024 px = 12 m along (one dash period).
-    const pxm = w / ROAD_W;
-    ctx.fillStyle = '#5b5e62';
-    ctx.fillRect(0, 0, w, h);
-    speckle(ctx, w, h, 9000, ['#4f5256', '#666a6e', '#56595d', '#707377'], rand, 2.2);
-    // Tyre-worn darker bands in each lane.
-    ctx.fillStyle = 'rgba(40,42,45,0.10)';
-    for (const x of [1.05, 2.45, 4.55, 5.95]) ctx.fillRect(x * pxm - 22, 0, 44, h);
-    const line = (x, y0, y1) => {
-      ctx.fillStyle = '#f1f1ec';
-      ctx.fillRect(x * pxm - 0.06 * pxm, y0, 0.12 * pxm, y1 - y0);
+    const pxm = w / ROAD_W; // pixels to the metre across
+    const pym = h / ROAD_TILE; // and along
+    const tiled = (y, r, fn) => wrapped(w, h, w / 2, y, r + w, (x, yy) => fn(yy - y), false);
+    const stroke = (pts, dy = 0) => {
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + dy) : ctx.moveTo(x, y + dy)));
+      ctx.stroke();
     };
-    line(0.2, 0, h); // edge lines
-    line(ROAD_W - 0.2, 0, h);
-    line(ROAD_W / 2, 0, (h * 3) / 12); // the 3 m dash
-    // Wear on the paint.
-    speckle(ctx, w, h, 900, ['rgba(91,94,98,0.7)'], rand, 2.5);
+    const reach = (paths) => {
+      const ys = paths.flat().map((p) => p[1]);
+      const lo = Math.min(...ys);
+      const hi = Math.max(...ys);
+      return [(lo + hi) / 2, (hi - lo) / 2 + 8];
+    };
+    // A slow wobble along the road: a few sines whose lengths divide the tile, so it repeats.
+    const waves = [2, 5, 11, 23].map((n) => [n, rand() * 6.283, 0.5 / Math.sqrt(n)]);
+    const wobble = (y) => waves.reduce((s, [n, p, a]) => s + a * Math.sin((n * y * 6.283) / h + p), 0) / 0.83; // about -1 to 1
+
+    ctx.fillStyle = '#5c5e61';
+    ctx.fillRect(0, 0, w, h);
+
+    // Broad soft patches of lighter and darker mix: asphalt is never quite even.
+    for (let i = 0; i < 900; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 14 + rand() * 80;
+      const light = rand() < 0.45;
+      const [c0, c1] = light ? ['rgba(172,172,166,0.07)', 'rgba(172,172,166,0)'] : ['rgba(16,18,20,0.09)', 'rgba(16,18,20,0)'];
+      tiled(y, r, (dy) => {
+        const g = ctx.createRadialGradient(x, y + dy, 0, x, y + dy, r);
+        g.addColorStop(0, c0);
+        g.addColorStop(1, c1);
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y + dy - r, 2 * r, 2 * r);
+      });
+    }
+
+    // Where one day's paving ended and the next began: a seam across the road, and a slightly different mix beyond it.
+    const seams = [0.045, 0.18, 0.345, 0.5, 0.655, 0.83].map((f) => f * h);
+    seams.forEach((y0, i) => {
+      const y1 = i + 1 < seams.length ? seams[i + 1] : seams[0] + h;
+      const tint = rand() < 0.5 ? `rgba(255,255,255,${0.012 + rand() * 0.03})` : `rgba(0,0,0,${0.02 + rand() * 0.05})`;
+      tiled((y0 + y1) / 2, (y1 - y0) / 2, (dy) => {
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, y0 + dy, w, y1 - y0);
+      });
+    });
+    for (const y of seams) {
+      for (let x = 0; x < w; x += 6) {
+        const yy = y + (rand() - 0.5) * 2.4;
+        const t = 1.6 + rand() * 2.2;
+        ctx.fillStyle = 'rgba(12,13,15,0.62)';
+        ctx.fillRect(x, yy, 6.5, t);
+        ctx.fillStyle = 'rgba(150,150,146,0.10)';
+        ctx.fillRect(x, yy + t, 6.5, 2);
+      }
+    }
+
+    // The tyre tracks: darker where the rubber and oil settle, a little paler between them where the stones show.
+    for (const lane of [1.75, 5.25]) {
+      for (let y = 0; y < h; y += 8) {
+        const k = (wobble(y) + 1) / 2;
+        for (const off of [-0.75, 0.75]) {
+          const cx = (lane + off + wobble(y + 400) * 0.05) * pxm;
+          const half = 0.44 * pxm;
+          const g = ctx.createLinearGradient(cx - half, 0, cx + half, 0);
+          g.addColorStop(0, 'rgba(12,13,15,0)');
+          g.addColorStop(0.5, `rgba(12,13,15,${0.07 + 0.13 * k})`);
+          g.addColorStop(1, 'rgba(12,13,15,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(cx - half, y, 2 * half, 8);
+        }
+        const g = ctx.createLinearGradient((lane - 0.4) * pxm, 0, (lane + 0.4) * pxm, 0);
+        g.addColorStop(0, 'rgba(190,190,184,0)');
+        g.addColorStop(0.5, `rgba(190,190,184,${0.02 + 0.05 * (1 - k)})`);
+        g.addColorStop(1, 'rgba(190,190,184,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect((lane - 0.4) * pxm, y, 0.8 * pxm, 8);
+      }
+      // Oil dripped down the middle of the lane.
+      for (let i = 0; i < 22; i++) {
+        const x = (lane + (rand() - 0.5) * 0.5) * pxm;
+        const y = rand() * h;
+        const rx = 1.5 + rand() * 3.5;
+        const ry = 6 + rand() * 20;
+        const a = 0.12 + rand() * 0.14;
+        const rot = (rand() - 0.5) * 0.25;
+        tiled(y, ry + 2, (dy) => {
+          for (const s of [1, 0.72, 0.45]) {
+            ctx.fillStyle = `rgba(8,8,10,${a * 0.5})`;
+            ctx.beginPath();
+            ctx.ellipse(x, y + dy, rx * s, ry * s, rot, 0, 6.283);
+            ctx.fill();
+          }
+        });
+      }
+    }
+
+    // Patches of newer asphalt: darker and smoother, edged with sealant.
+    const patch = (xm, ym, wm, hm, shade) => {
+      const x0 = xm * pxm;
+      const y0 = ym * pym;
+      const pw = wm * pxm;
+      const ph = hm * pym;
+      const edge = [];
+      for (const [ax, ay, bx, by] of [[x0, y0, x0 + pw, y0], [x0 + pw, y0, x0 + pw, y0 + ph], [x0 + pw, y0 + ph, x0, y0 + ph], [x0, y0 + ph, x0, y0]]) {
+        const n = Math.max(2, Math.round(Math.hypot(bx - ax, by - ay) / 10));
+        for (let k = 0; k < n; k++) edge.push([ax + ((bx - ax) * k) / n + (rand() - 0.5) * 3, ay + ((by - ay) * k) / n + (rand() - 0.5) * 3]);
+      }
+      tiled(y0 + ph / 2, ph / 2 + 6, (dy) => {
+        ctx.beginPath();
+        edge.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + dy) : ctx.moveTo(x, y + dy)));
+        ctx.closePath();
+        ctx.fillStyle = shade;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(12,12,14,0.55)';
+        ctx.lineWidth = 2.2;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      });
+    };
+    patch(4.3, 7.4, 1.5, 2.6, 'rgba(24,26,28,0.30)');
+    patch(0.5, 21.3, 2.9, 0.8, 'rgba(24,26,28,0.34)'); // a trench across the left lane
+    patch(4.8, 36, 1.1, 1.7, 'rgba(24,26,28,0.28)');
+
+    // Cracks: along the road, across it, and webs of them where the wheels run.
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const draw = (paths, core, halo, width, sheen = false) => {
+      const [y, r] = reach(paths);
+      tiled(y, r, (dy) => {
+        ctx.strokeStyle = halo;
+        ctx.lineWidth = width * 2.6;
+        for (const p of paths) stroke(p, dy);
+        ctx.strokeStyle = core;
+        ctx.lineWidth = width;
+        for (const p of paths) stroke(p, dy);
+        if (sheen) {
+          ctx.strokeStyle = 'rgba(126,128,134,0.13)';
+          ctx.lineWidth = Math.max(0.8, width * 0.22);
+          ctx.save();
+          ctx.translate(-width * 0.18, 0);
+          for (const p of paths) stroke(p, dy);
+          ctx.restore();
+        }
+      });
+    };
+    const hairline = 'rgba(12,12,14,0.62)';
+    const hairHalo = 'rgba(14,15,17,0.11)';
+    for (let i = 0; i < 10; i++) {
+      draw(wander(rand, (0.5 + rand() * 6) * pxm, rand() * h, 1.5708 + (rand() - 0.5) * 0.3, 25 + Math.floor(rand() * 50), 14, 0.55, 1), hairline, hairHalo, 0.8 + rand() * 0.8);
+    }
+    for (let i = 0; i < 7; i++) {
+      draw(wander(rand, rand() * 5 * pxm, rand() * h, (rand() - 0.5) * 0.3, Math.round(((1.5 + rand() * 4) * pxm) / 12), 12, 0.7, 1), hairline, hairHalo, 0.8 + rand() * 0.8);
+    }
+    for (let i = 0; i < 4; i++) { // alligator cracking in the wheel tracks: a net of small cells, thinning out at the edge
+      const cx = [1, 2.5, 4.5, 6][Math.floor(rand() * 4)] * pxm;
+      const cy = rand() * h;
+      const rx = (0.22 + rand() * 0.18) * pxm;
+      const ry = (0.5 + rand() * 0.35) * pym;
+      const cw = 0.11 * pxm;
+      const ch = 0.11 * pym;
+      const nodes = new Map();
+      for (let gx = -Math.ceil(rx / cw); gx <= Math.ceil(rx / cw); gx++) {
+        for (let gy = -Math.ceil(ry / ch); gy <= Math.ceil(ry / ch); gy++) {
+          const x = cx + gx * cw + (rand() - 0.5) * cw * 0.75;
+          const y = cy + gy * ch + (rand() - 0.5) * ch * 0.75;
+          const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+          if (d < 0.8 + rand() * 0.45) nodes.set(`${gx},${gy}`, [x, y]);
+        }
+      }
+      const paths = [];
+      for (const [key, a] of nodes) {
+        const [gx, gy] = key.split(',').map(Number);
+        for (const [dx, dy] of [[1, 0], [0, 1], [1, rand() < 0.5 ? 1 : -1]]) {
+          const b = nodes.get(`${gx + dx},${gy + dy}`);
+          if (b && rand() < 0.88) paths.push([a, [(a[0] + b[0]) / 2 + (rand() - 0.5) * 3, (a[1] + b[1]) / 2 + (rand() - 0.5) * 3], b]);
+        }
+      }
+      if (paths.length) draw(paths, hairline, hairHalo, 0.9);
+    }
+    // Sealed cracks: a narrow band of tar with a faded edge and a faint sheen, running with the road or across a lane.
+    const tar = 'rgba(20,20,22,0.78)';
+    const tarHalo = 'rgba(36,36,38,0.20)';
+    for (let i = 0; i < 3; i++) {
+      draw(wander(rand, (0.6 + rand() * 5.8) * pxm, rand() * h, 1.5708 + (rand() - 0.5) * 0.4, 60 + Math.floor(rand() * 80), 12, 0.2, 0), tar, tarHalo, 2.4 + rand() * 1.1, true);
+    }
+    for (let i = 0; i < 3; i++) {
+      draw(wander(rand, rand() * 1.5 * pxm, rand() * h, (rand() - 0.5) * 0.3, Math.round(((3 + rand() * 3) * pxm) / 12), 12, 0.3, 0), tar, tarHalo, 2.4 + rand() * 1.1, true);
+    }
+
+    // The paint: two edge lines and a dashed middle, worn through in places.
+    const paint = '#e3e1d6';
+    const stripes = [];
+    const stripe = (xm, y0, y1) => {
+      const x = xm * pxm;
+      const wide = 0.14 * pxm;
+      for (let y = y0; y < y1; y += 12) stripes.push([x - wide / 2 + (rand() - 0.5) * 1.4, y, wide + (rand() - 0.5) * 1.2, Math.min(13, y1 - y)]);
+    };
+    stripe(0.24, 0, h);
+    stripe(ROAD_W - 0.24, 0, h);
+    for (let k = 0; k < ROAD_TILE / DASH_PERIOD; k++) stripe(ROAD_W / 2, k * DASH_PERIOD * pym, k * DASH_PERIOD * pym + 3 * pym);
+    ctx.fillStyle = paint;
+    for (const [x, y, sw, sh] of stripes) {
+      for (const dy of [-h, 0, h]) if (y + dy + sh > 0 && y + dy < h) ctx.fillRect(x, y + dy, sw, sh);
+    }
+    for (const [x, y, sw, sh] of stripes) { // chips and scuffs: the asphalt shows through
+      const chips = Math.round((sw * sh) / 60);
+      for (let i = 0; i < chips; i++) {
+        const s = 1 + rand() * 2.8;
+        const a = 0.5 + rand() * 0.45;
+        const cx = x + rand() * sw;
+        const cy = y + rand() * sh;
+        const grey = 84 + Math.floor(rand() * 20);
+        ctx.fillStyle = `rgba(${grey},${grey + 2},${grey + 4},${a})`;
+        for (const dy of [-h, 0, h]) if (cy + dy > -4 && cy + dy < h + 4) ctx.fillRect(cx, cy + dy, s, s * (0.7 + rand() * 1.4));
+      }
+    }
+    for (let i = 0; i < 70; i++) { // a worn stretch of a stripe
+      const [x, y, sw] = stripes[Math.floor(rand() * stripes.length)];
+      const len = 14 + rand() * 90;
+      const dy = (rand() - 0.5) * 12;
+      for (const o of [-h, 0, h]) {
+        ctx.fillStyle = `rgba(92,94,97,${0.25 + rand() * 0.3})`;
+        ctx.fillRect(x - 1, y + dy + o, sw + 2, len);
+      }
+    }
+
+    // Forest litter: pine needles and a few twigs lie on the asphalt, thickest near the edges.
+    for (let i = 0; i < 2600; i++) {
+      const t = rand();
+      const near = rand() * rand() * 1.6; // metres in from an edge
+      const xm = t < 0.6 ? (rand() < 0.5 ? near : ROAD_W - near) : rand() * ROAD_W;
+      const x = xm * pxm;
+      const y = rand() * h;
+      const len = 3 + rand() * (rand() < 0.04 ? 22 : 7);
+      const a = rand() * 3.1416;
+      const v = [[96, 74, 48], [118, 92, 58], [84, 70, 52], [132, 108, 70]][Math.floor(rand() * 4)];
+      tiled(y, len + 2, (dy) => {
+        ctx.strokeStyle = `rgba(${v[0]},${v[1]},${v[2]},${0.35 + rand() * 0.4})`;
+        ctx.lineWidth = len > 12 ? 1.5 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(x, y + dy);
+        ctx.lineTo(x + Math.cos(a) * len, y + dy + Math.sin(a) * len);
+        ctx.stroke();
+      });
+    }
+
+    // The edges crumble into the verge: grit, pebbles and a few bites out of the asphalt.
+    for (const side of [0, 1]) {
+      const reachPx = 0.34 * pxm;
+      const g = ctx.createLinearGradient(side ? w : 0, 0, side ? w - reachPx : reachPx, 0);
+      g.addColorStop(0, 'rgba(126,120,106,0.62)');
+      g.addColorStop(1, 'rgba(126,120,106,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(side ? w - reachPx : 0, 0, reachPx, h);
+      for (let i = 0; i < 300; i++) {
+        const y = rand() * h;
+        const r = 1.5 + rand() * 9 * rand();
+        const cx = (side ? w : 0) + (side ? -1 : 1) * rand() * 0.18 * pxm * rand();
+        const v = 105 + Math.floor(rand() * 70);
+        const a = 0.55 + rand() * 0.4;
+        const sq = 0.6 + rand() * 0.5;
+        tiled(y, r, (dy) => {
+          ctx.fillStyle = `rgba(${v},${v - 6},${v - 18},${a})`;
+          ctx.beginPath();
+          ctx.ellipse(cx, y + dy, r, r * sq, 0, 0, 6.283);
+          ctx.fill();
+        });
+      }
+    }
   };
 }
 
+// Fine asphalt, tiling every GRAIN metres: grit, pale chips of stone and dark pits. It is the height map of
+// the bump and it also lightens or darkens the colour a little, so a stone is both raised and paler.
+function drawGrain(rand) {
+  return (ctx, w, h) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    const at = (x, y, r, draw) => wrapped(w, h, x, y, r, draw);
+    for (let i = 0; i < 60000; i++) {
+      const v = 70 + Math.floor(rand() * 120);
+      const s = 1 + rand() * 1.6;
+      const x = rand() * w;
+      const y = rand() * h;
+      at(x, y, s, (px, py) => {
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(px, py, s, s);
+      });
+    }
+    for (let i = 0; i < 4200; i++) { // stones: a pale top with a shadow on one side
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 1.6 + rand() * 2.8;
+      const v = 165 + Math.floor(rand() * 65);
+      const squash = 0.75 + rand() * 0.25;
+      const turn = rand() * 3;
+      at(x, y, r + 2, (px, py) => {
+        ctx.fillStyle = 'rgba(24,24,24,0.55)';
+        ctx.beginPath();
+        ctx.ellipse(px + 1.1, py + 1.3, r, r * squash, turn, 0, 6.283);
+        ctx.fill();
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.beginPath();
+        ctx.ellipse(px, py, r, r * squash, turn, 0, 6.283);
+        ctx.fill();
+      });
+    }
+    for (let i = 0; i < 4000; i++) { // pits
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 0.8 + rand() * 1.1;
+      const v = 28 + Math.floor(rand() * 34);
+      at(x, y, r, (px, py) => {
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, 6.283);
+        ctx.fill();
+      });
+    }
+  };
+}
+
+// A very long, very soft picture of where the asphalt is darker or paler: older and newer stretches and the
+// worn paths of the wheels. 128 x 2048 px for ROAD_W by TONE_TILE metres; mid grey leaves the colour as it is.
+function drawTone(rand) {
+  return (ctx, w, h) => {
+    const pxm = w / ROAD_W;
+    const pym = h / TONE_TILE;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    const blob = (x, y, rx, ry, c0, c1) => { // a soft ellipse, drawn again a tile over where it reaches past an end
+      for (const dy of [-h, 0, h]) {
+        if (y + dy + ry < 0 || y + dy - ry > h) continue;
+        ctx.save();
+        ctx.translate(x, y + dy);
+        ctx.scale(rx, ry);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, c0);
+        g.addColorStop(1, c1);
+        ctx.fillStyle = g;
+        ctx.fillRect(-1, -1, 2, 2);
+        ctx.restore();
+      }
+    };
+    const pale = ['rgba(255,255,255,0.2)', 'rgba(255,255,255,0)'];
+    const dark = ['rgba(0,0,0,0.22)', 'rgba(0,0,0,0)'];
+    for (let i = 0; i < 110; i++) { // older and newer stretches
+      const [c0, c1] = rand() < 0.5 ? pale : dark;
+      blob(rand() * w, rand() * h, (0.5 + rand() * 2.5) * pxm, (5 + rand() * 30) * pym, c0, c1);
+    }
+    for (const lane of [1.75, 5.25]) { // the wheel paths, darker where oil settles and paler where they are scoured
+      for (const off of [-0.75, 0.75]) {
+        for (let i = 0; i < 9; i++) {
+          const [c0, c1] = rand() < 0.6 ? ['rgba(0,0,0,0.26)', 'rgba(0,0,0,0)'] : ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0)'];
+          blob((lane + off + (rand() - 0.5) * 0.2) * pxm, rand() * h, 0.35 * pxm, (8 + rand() * 30) * pym, c0, c1);
+        }
+      }
+    }
+  };
+}
+
+// The gravel shoulder, GRAVEL metres across and GRAVEL_TILE along, 256 x 1920 px (3.2 px to the centimetre).
+// Its road side (x = 0) is dust and gravel; its outer side (x = w) is where the moss and the grass creep in.
 function drawGravel(rand) {
   return (ctx, w, h) => {
-    ctx.fillStyle = '#9a9184';
+    const at = (x, y, r, fn) => wrapped(w, h, x, y, r, fn, false); // the tile only repeats along its length
+    const pick = (list) => list[Math.floor(rand() * list.length)];
+    ctx.fillStyle = '#8b8377';
     ctx.fillRect(0, 0, w, h);
-    speckle(ctx, w, h, 5000, ['#857c70', '#b1a898', '#7a7266', '#c2baa9'], rand, 2.5);
+
+    // Compacted dust and looser gravel in broad patches.
+    for (let i = 0; i < 170; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 18 + rand() * 80;
+      const [c0, c1] = rand() < 0.5 ? ['rgba(196,188,170,0.17)', 'rgba(196,188,170,0)'] : ['rgba(62,57,50,0.2)', 'rgba(62,57,50,0)'];
+      at(x, y, r, (px, py) => {
+        const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+        g.addColorStop(0, c0);
+        g.addColorStop(1, c1);
+        ctx.fillStyle = g;
+        ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+      });
+    }
+    speckle(ctx, w, h, 16000, ['#a39b8c', '#7d766a', '#b9b1a0', '#6c665b', '#938b7d', '#c8c0ad'], rand, 1.5);
+
+    // Pebbles: a shadow on one side, a pale glint on the other.
+    const tones = ['#9a968c', '#9a968c', '#9a968c', '#7f7b72', '#7f7b72', '#b3ad9f', '#b3ad9f', '#a39578', '#8d8a82', '#d8d4c8', '#615d56', '#8d8a82', '#a99a86', '#7a7d7a', '#b08a7a'];
+    const pebble = (x, y, r) => {
+      const sq = 0.62 + rand() * 0.33;
+      const turn = rand() * 3.1416;
+      const tone = pick(tones);
+      at(x, y, r + 3, (px, py) => {
+        ctx.fillStyle = 'rgba(22,19,16,0.5)';
+        ctx.beginPath();
+        ctx.ellipse(px + 0.8 + r * 0.14, py + 1 + r * 0.16, r, r * sq, turn, 0, 6.2832);
+        ctx.fill();
+        ctx.fillStyle = tone;
+        ctx.beginPath();
+        ctx.ellipse(px, py, r, r * sq, turn, 0, 6.2832);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,250,235,0.17)';
+        ctx.beginPath();
+        ctx.ellipse(px - r * 0.25, py - r * 0.28, r * 0.55, r * sq * 0.5, turn, 0, 6.2832);
+        ctx.fill();
+      });
+    };
+    for (let i = 0; i < 9000; i++) pebble(rand() * w, rand() * h, 2.2 + rand() * 3.6 * rand() + rand() * 0.8);
+    for (let i = 0; i < 130; i++) pebble(rand() * w, rand() * h, 7 + rand() * 5);
+
+    // The outer edge: a mat of moss that eats into the gravel, wider in some places than in others.
+    const waves = [3, 7, 17].map((n) => [n, rand() * 6.283, 0.5 / Math.sqrt(n)]);
+    const reachAt = (y) => 54 + 34 * waves.reduce((sum, [n, ph, a]) => sum + a * Math.sin((n * y * 6.2832) / h + ph), 0);
+    for (const [k, fill] of [[1.15, 'rgba(92,110,52,0.30)'], [0.85, 'rgba(76,98,44,0.5)'], [0.55, 'rgba(60,82,36,0.85)']]) {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(w, 0);
+      for (let y = 0; y <= h; y += 3) ctx.lineTo(w - reachAt(y) * k * (0.8 + rand() * 0.4), y);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Grass and moss: blades in clumps, leaning in over the gravel.
+    const greens = ['#6f8e3a', '#88a74b', '#4d6b2b', '#9db35a', '#5d7d33', '#a29c52', '#3f5b26'];
+    const blade = (x, y, len, lean, wide) => {
+      const a = Math.PI + lean; // toward the road
+      const dx = Math.cos(a) * len;
+      const dy = Math.sin(a) * len;
+      const bend = (rand() - 0.5) * len * 0.5;
+      at(x, y, len + 3, (px, py) => {
+        ctx.strokeStyle = pick(greens);
+        ctx.lineWidth = wide;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.quadraticCurveTo(px + dx * 0.5 - bend * Math.sin(a), py + dy * 0.5 + bend * Math.cos(a), px + dx, py + dy);
+        ctx.stroke();
+      });
+    };
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 200; i++) { // a clump
+      const y = rand() * h;
+      const x = w - rand() * reachAt(y) * 0.9;
+      const n = 5 + Math.floor(rand() * 7);
+      for (let j = 0; j < n; j++) blade(x + (rand() - 0.5) * 8, y + (rand() - 0.5) * 8, 7 + rand() * 13, (rand() - 0.5) * 2.2, 1.1 + rand() * 0.9);
+    }
+    for (let i = 0; i < 520; i++) { // single blades further in
+      const y = rand() * h;
+      blade(w - rand() * reachAt(y) * 1.2, y, 5 + rand() * 9, (rand() - 0.5) * 2.6, 0.9 + rand() * 0.7);
+    }
+
+    // Pine needles and a few twigs, more of them toward the trees.
+    for (let i = 0; i < 1100; i++) {
+      const x = rand() < 0.65 ? w * (0.4 + rand() * 0.6) : rand() * w;
+      const y = rand() * h;
+      const len = 4 + rand() * 6;
+      const a = rand() * 3.1416;
+      at(x, y, len + 2, (px, py) => {
+        ctx.strokeStyle = `rgba(${pick(['120,92,58', '96,74,48', '138,108,70', '84,68,50'])},${0.5 + rand() * 0.35})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
+        ctx.stroke();
+      });
+    }
+    for (let i = 0; i < 34; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const len = 18 + rand() * 26;
+      const a = rand() * 3.1416;
+      at(x, y, len + 2, (px, py) => {
+        ctx.strokeStyle = 'rgba(88,68,46,0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.quadraticCurveTo(px + Math.cos(a + 0.3) * len * 0.5, py + Math.sin(a + 0.3) * len * 0.5, px + Math.cos(a) * len, py + Math.sin(a) * len);
+        ctx.stroke();
+      });
+    }
   };
 }
 
