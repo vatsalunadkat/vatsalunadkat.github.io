@@ -104,7 +104,7 @@ function run(renderer) {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   scene.traverse((o) => {
     const m = o.material;
-    if (m && m.map && m.map.anisotropy > 1) m.map.anisotropy = maxAniso;
+    for (const tex of m ? [m.map, m.bumpMap] : []) if (tex && tex.anisotropy > 1) tex.anisotropy = maxAniso;
   });
 
   function resize() {
