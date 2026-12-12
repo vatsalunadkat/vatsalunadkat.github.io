@@ -102,7 +102,7 @@ test('the car goes where it points: to the right when it points right, 20 to 24.
   assert.ok(correlation(heading, side) > 0.99, `r ${correlation(heading, side).toFixed(4)}`);
 });
 
-test('the sideways acceleration is the speed times how fast the heading turns, and it is what leans the body', () => {
+test('the sideways acceleration it publishes is the speed times how fast the heading turns', () => {
   for (let i = 1; i < ten.length; i++) {
     const turning = (ten[i].psi - ten[i - 1].psi) / ten[i].h;
     assert.ok(Math.abs(ten[i].ay - ten[i].v * turning) < 1e-6, `acceleration at ${ten[i].t.toFixed(2)} s`);
