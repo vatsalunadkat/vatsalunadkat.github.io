@@ -230,6 +230,8 @@ function run(renderer) {
     fps,
     // How far the driver's shoes are from the pedal pads (m; negative is through them).
     feet: () => driver.feetGap(),
+    // How far his left hand has slipped on the steering wheel's ring since he took it (m).
+    grip: () => driver.gripSlip(),
     // Triangles in the scene's models, counting each tree once per planted copy.
     polys() {
       const out = { forest: 0, car: 0, world: 0 };
@@ -296,7 +298,7 @@ function run(renderer) {
         // `hand` is how far his left hand has moved from where it was built, in mm.
         driver: {
           target: driver.state.target, visits: { ...driver.state.visits },
-          hand: driver.person.arms[-1].hand.position.toArray().map((v) => Math.round(v * 1e4) / 10),
+          hand: driver.handMoved().toArray().map((v) => Math.round(v * 1e4) / 10),
         },
         hair: r2(passenger.amp()),
         chaseOffset: look.chase.position.clone().sub(car.body.getWorldPosition(new THREE.Vector3())).toArray().map(r2),

@@ -56,11 +56,15 @@ export function buildDriver(body, interior) {
     shoulder: shoulderOf(HIM, torso, -1), pole: V(-0.45, -0.85, 0.25).normalize(),
     elbow: V(), wrist: V(), finger: V(), palm: V(),
   };
+  const turn = new THREE.Quaternion(); // how far the wheel has turned the hand since it was built
+  let rot0 = null;
   const readWheel = () => {
     interior.wheel.updateWorldMatrix(true, false);
     body.updateWorldMatrix(true, false);
     toBody.copy(inv.copy(body.matrixWorld).invert()).multiply(interior.wheel.matrixWorld);
     rot.setFromRotationMatrix(toBody);
+    rot0 ??= rot.clone();
+    turn.copy(rot0).invert().premultiply(rot);
     const h = left;
     h.finger.set(Math.cos(at) * 0.5, Math.sin(at) * 0.5, -1).normalize().applyQuaternion(rot);
     h.palm.set(Math.sin(at), -Math.cos(at), 0).applyQuaternion(rot);
@@ -111,6 +115,37 @@ export function buildDriver(body, interior) {
     return gaps;
   }
 
+  // For the tests: how far his left hand has slipped on the ring, in metres. It takes every point of the hand as the
+  // wheel sees it, and measures the largest move since the hand was placed: a hand that goes with the wheel,
+  // turning as it turns, stays where it was on it.
+  const toWheel = new THREE.Matrix4();
+  const point = V();
+  function handOnWheel() {
+    const hand = p.arms[-1].hand;
+    hand.updateWorldMatrix(true, false);
+    interior.wheel.updateWorldMatrix(true, false);
+    toWheel.copy(interior.wheel.matrixWorld).invert().multiply(hand.matrixWorld);
+    const pos = hand.geometry.attributes.position;
+    const out = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) point.fromBufferAttribute(pos, i).applyMatrix4(toWheel).toArray(out, i * 3);
+    return out;
+  }
+  const placed = handOnWheel();
+  function gripSlip() {
+    const now = handOnWheel();
+    let worst = 0;
+    for (let i = 0; i < now.length; i += 3) worst = Math.max(worst, Math.hypot(now[i] - placed[i], now[i + 1] - placed[i + 1], now[i + 2] - placed[i + 2]));
+    return worst;
+  }
+
+  // For the tests: how far his left wrist has moved from where the hand was built, as drawn (metres).
+  const moved = V();
+  function handMoved() {
+    const a = p.arms[-1];
+    a.hand.updateMatrix();
+    return moved.copy(a.wrist0).applyMatrix4(a.hand.matrix).sub(a.wrist0);
+  }
+
   const rand = rng(99);
   const targets = {
     road: [0, 0],
@@ -142,9 +177,9 @@ export function buildDriver(body, interior) {
     // The wheel turns clockwise (- about its own z, which faces him) to steer to the right; his left hand goes with it.
     interior.wheel.rotation.z = -steer;
     readWheel();
-    p.setArm(-1, left.elbow, left.wrist);
+    p.setArm(-1, left.elbow, left.wrist, turn);
   }
-  return { person: p, update, state, feetGap };
+  return { person: p, update, state, feetGap, gripSlip, handMoved };
 }
 
 // ---- The passenger: relaxed, a book on her lap; her head follows the player's look. ----

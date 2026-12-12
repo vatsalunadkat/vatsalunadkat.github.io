@@ -841,8 +841,10 @@ export function buildFigure(plan, pose) {
     const hand = handSoup(plan, a.wrist, a.finger, a.palm, a.grip, s).mesh(root);
     arms[s] = { mesh, hand, shoulder, wrist0: a.wrist.clone() };
   }
-  // Re-shape an arm to a new elbow and wrist; the hand moves with the wrist.
-  function setArm(s, elbow, wrist) {
+  // Re-shape an arm to a new elbow and wrist; the hand goes with the wrist, and `turn` (a rotation of the body's
+  // space, from how the hand was built) turns it about the wrist, so a hand on a wheel turns with the wheel.
+  const lever = V();
+  function setArm(s, elbow, wrist, turn) {
     const a = arms[s];
     const soup = armSoup(plan, M, a.shoulder, elbow, wrist, s);
     const g = a.mesh.geometry;
@@ -850,7 +852,8 @@ export function buildFigure(plan, pose) {
     g.attributes.position.needsUpdate = true;
     g.computeVertexNormals();
     g.computeBoundingSphere();
-    a.hand.position.subVectors(wrist, a.wrist0);
+    if (turn) a.hand.quaternion.copy(turn);
+    a.hand.position.copy(wrist).sub(lever.copy(a.wrist0).applyQuaternion(a.hand.quaternion));
   }
 
   // Neck and head, each turning about its own joint.

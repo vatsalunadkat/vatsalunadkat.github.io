@@ -254,10 +254,12 @@ def run(p):
         ctx, pg, logs = open_page(browser)
         pg.evaluate('__pp.freeze(true)')
         wheels, bodies, samples = set(), set(), []
+        slips = []
         for _ in range(60):
             pg.evaluate('__pp.step(1)')
             i = info(pg)
             wheels.add(i['wheel']); bodies.add(tuple(i['body'])); samples.append(i)
+            slips.append(pg.evaluate('__pp.grip()'))
         d = i['driver']
         steers = [s['steer'] for s in samples]
         xs = [s['drive']['x'] for s in samples]
@@ -274,6 +276,9 @@ def run(p):
         check('T7 his left hand goes with the wheel',
               max(map(abs, hand)) >= 3 and corr(hand, [s['drive']['wheel'] for s in samples]) > 0.95,
               f"{min(hand)}..{max(hand)} mm across, r {corr(hand, [s['drive']['wheel'] for s in samples]):.3f}")
+        # The hand does not only slide: it turns with the ring, so no point of it moves against the rim (under 1.5 mm).
+        check('T7 his left hand turns with the wheel and stays where it was on the ring', max(slips) <= 0.0015,
+              f"slips {max(slips) * 1000:.2f} mm over a wheel travel of {min(steers)}..{max(steers)} deg")
         check('T7 the car wanders in its lane, not out of it',
               all(-0.6 <= x <= 0.4 for x in xs) and max(xs) - min(xs) >= 0.15, f"{min(xs)}..{max(xs)} m")
         check('T7 the speed drifts around 80 km/h',
@@ -300,16 +305,29 @@ def run(p):
           const out = [];
           for (let n = 0; n < 150; n++) {
             const a = __pp.info().drive;
-            let turned = 0;
-            for (let k = 0; k < 5; k++) { __pp.step(0.1); turned += __pp.info().drive.wheel * 0.1; }
-            out.push([turned, __pp.info().drive.heading - a.heading]);
+            let turned = 0, along = a.heading / 2; // along: the heading averaged over the half second (trapezoid rule)
+            for (let k = 0; k < 5; k++) {
+              __pp.step(0.1);
+              const now = __pp.info().drive;
+              turned += now.wheel * 0.1;
+              along += k < 4 ? now.heading : now.heading / 2;
+            }
+            const b = __pp.info().drive;
+            out.push([turned, b.heading - a.heading, (b.x - a.x) / 0.5, along / 5]);
           }
           return out;
         }""")
-        slope = sum(w * h for w, h in fine) / sum(w * w for w, h in fine)
-        r = corr([w for w, h in fine], [h for w, h in fine])
+        slope = sum(f[0] * f[1] for f in fine) / sum(f[0] * f[0] for f in fine)
+        r = corr([f[0] for f in fine], [f[1] for f in fine])
         check('T7 the car turns the way the wheel turns, 0.45 deg/s per degree', 0.40 <= slope <= 0.50 and r > 0.97,
               f"{slope:.3f}, r {r:.3f}")
+        # And it goes where it points, as drawn: to the right when the nose points right, about 22 m/s for each radian.
+        pointing = [math.radians(f[3]) for f in fine]
+        sideways = [f[2] for f in fine]
+        drift = sum(a * b for a, b in zip(pointing, sideways)) / sum(a * a for a in pointing)
+        r = corr(pointing, sideways)
+        check('T7 the car drifts toward where its nose points', 20 <= drift <= 24.5 and r > 0.95,
+              f"{drift:.1f} m/s per radian, r {r:.3f}")
         lean = pg.evaluate("""() => {
           const out = [];
           for (let n = 0; n < 400; n++) { __pp.step(0.5); const i = __pp.info(); out.push([i.body[1], i.body[2], i.drive.ay, i.drive.ax]); }
@@ -326,6 +344,8 @@ def run(p):
         pg.evaluate('__pp.windowTo(1); __pp.step(6)')
         open_ = info(pg)['hair']
         check('T7 hair sways more with the window open', open_ > shut * 2, f"{shut} -> {open_}")
+        check('T7 no console errors or warnings across the whole drive (his hand always reaches the ring)', not logs,
+              '; '.join(logs[:3]))
         ctx.close()
 
     if wants('T8'):

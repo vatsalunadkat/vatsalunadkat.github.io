@@ -14,8 +14,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const sines = (t, parts) => parts.reduce((sum, [a, period, phase]) => sum + a * Math.sin((TAU * t) / period + phase), 0);
 const slope = (t, parts) => parts.reduce((sum, [a, period, phase]) => sum + ((a * TAU) / period) * Math.cos((TAU * t) / period + phase), 0);
 
-export const WHEELBASE = 2.45; // m
-export const RATIO = 20; // wheel angle per road-wheel angle: an unassisted rack of 1980s, three and a half turns lock to lock
+const WHEELBASE = 2.45; // m
+const RATIO = 20; // wheel angle per road-wheel angle: an unassisted rack of 1980s, three and a half turns lock to lock
 
 // Where he aims, as metres from the middle of his lane: a slow wander.
 const WANDER = [[0.2, 9.1, 0.4], [0.14, 13.7, 2.2], [0.08, 5.3, 4.1]];

@@ -4,7 +4,7 @@
 // one small model, so they must agree with each other and stay where a driver keeps a car. The browser
 // test (tests/e2e.py, T7) checks the same things on the running page.
 import assert from 'node:assert/strict';
-import { buildDrive, WHEELBASE, RATIO } from '../src/drive.js';
+import { buildDrive } from '../src/drive.js';
 
 const CRUISE = 80 / 3.6;
 const LANE = -0.1;
@@ -26,6 +26,16 @@ function run(seconds, dt = 1 / 60) {
   return rows;
 }
 const range = (rows, key) => [Math.min(...rows.map((r) => r[key])), Math.max(...rows.map((r) => r[key]))];
+// Pearson's r of two series, and the slope of the line through the origin that best fits them.
+const correlation = (a, b) => {
+  const n = a.length;
+  const ma = a.reduce((s, x) => s + x, 0) / n;
+  const mb = b.reduce((s, x) => s + x, 0) / n;
+  let ab = 0; let aa = 0; let bb = 0;
+  for (let i = 0; i < n; i++) { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) ** 2; bb += (b[i] - mb) ** 2; }
+  return ab / Math.sqrt(aa * bb);
+};
+const through = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0) / a.reduce((s, x) => s + x * x, 0);
 const rms = (rows, key) => Math.sqrt(rows.reduce((s, r) => s + r[key] ** 2, 0) / rows.length);
 // A fixed pseudo-random series of frame lengths, from 4 ms to 100 ms: a stuttering browser.
 const stutter = () => { let a = 7; return () => { a = (a * 1103515245 + 12345) % 2147483648; return 0.004 + (a / 2147483648) * 0.096; }; };
@@ -64,34 +74,43 @@ test('the accelerations are a car\'s, under 1 m/s2 along and across', () => {
   assert.ok(Math.max(...ten.map((r) => Math.abs(r.ay))) < 1, 'across');
 });
 
-test('the heading turns the way the wheel turns, at the rate a bicycle model gives', () => {
-  for (const r of ten.slice(1)) {
-    const want = (r.v / WHEELBASE) * (r.sw / RATIO);
-    assert.ok(Math.abs(r.rate - want) < 1e-12, 'yaw rate');
-  }
-  // And the heading really is that rate added up: compare a frame to the one before it.
+// The next two tests use no constant and no formula of src/drive.js: only what a driver could see, the wheel,
+// the heading and the place in the lane, against the figures of a small car (a wheelbase near 2.5 m, a steering
+// ratio near 20:1). A wrong sign, or a wrong size, in the model cannot pass them. The third is a law between the
+// numbers it publishes: a car going round a bend is pulled sideways by its speed times the rate it turns.
+test('the car turns the way the wheel turns: a right turn of the wheel turns it right, 0.40 to 0.50 degrees a second per degree at 80 km/h', () => {
+  const wheel = [];
+  const turn = [];
   for (let i = 1; i < ten.length; i++) {
-    const d = ten[i].psi - ten[i - 1].psi;
-    assert.ok(Math.abs(d - ten[i].rate * ten[i].h) < 1e-12, `heading step at ${ten[i].t.toFixed(2)} s`);
+    wheel.push(deg((ten[i].sw + ten[i - 1].sw) / 2));
+    turn.push(deg(ten[i].psi - ten[i - 1].psi) / ten[i].h);
   }
+  const k = through(wheel, turn);
+  assert.ok(k > 0.4 && k < 0.5, `${k.toFixed(3)} degrees a second per degree of wheel`);
+  assert.ok(correlation(wheel, turn) > 0.99, `r ${correlation(wheel, turn).toFixed(4)}`);
 });
 
-test('the car drifts the way it points: sideways speed is v sin(heading)', () => {
+test('the car goes where it points: to the right when it points right, 20 to 24.5 m/s for each radian at 80 km/h', () => {
+  const heading = [];
+  const side = [];
   for (let i = 1; i < ten.length; i++) {
-    const dx = ten[i].x - ten[i - 1].x;
-    assert.ok(Math.abs(dx - ten[i].v * Math.sin(ten[i].psi) * ten[i].h) < 1e-9, `drift at ${ten[i].t.toFixed(2)} s`);
+    heading.push((ten[i].psi + ten[i - 1].psi) / 2);
+    side.push((ten[i].x - ten[i - 1].x) / ten[i].h);
+  }
+  const k = through(heading, side);
+  assert.ok(k > 20 && k < 24.5, `${k.toFixed(2)} m/s per radian`);
+  assert.ok(correlation(heading, side) > 0.99, `r ${correlation(heading, side).toFixed(4)}`);
+});
+
+test('the sideways acceleration is the speed times how fast the heading turns, and it is what leans the body', () => {
+  for (let i = 1; i < ten.length; i++) {
+    const turning = (ten[i].psi - ten[i - 1].psi) / ten[i].h;
+    assert.ok(Math.abs(ten[i].ay - ten[i].v * turning) < 1e-6, `acceleration at ${ten[i].t.toFixed(2)} s`);
   }
 });
 
 test('the body leans out of a right turn and the nose lifts under power', () => {
-  const corr = (a, b) => {
-    const n = ten.length;
-    const ma = ten.reduce((s, r) => s + r[a], 0) / n;
-    const mb = ten.reduce((s, r) => s + r[b], 0) / n;
-    let ab = 0; let aa = 0; let bb = 0;
-    for (const r of ten) { ab += (r[a] - ma) * (r[b] - mb); aa += (r[a] - ma) ** 2; bb += (r[b] - mb) ** 2; }
-    return ab / Math.sqrt(aa * bb);
-  };
+  const corr = (a, b) => correlation(ten.map((r) => r[a]), ten.map((r) => r[b]));
   assert.ok(corr('roll', 'ay') > 0.8, `roll against sideways acceleration ${corr('roll', 'ay').toFixed(2)}`);
   assert.ok(corr('pitch', 'ax') > 0.8, `pitch against acceleration ${corr('pitch', 'ax').toFixed(2)}`);
   assert.ok(deg(Math.max(...ten.map((r) => Math.abs(r.roll)))) < 1, 'roll under 1 degree');
