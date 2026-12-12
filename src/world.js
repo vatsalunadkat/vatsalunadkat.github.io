@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture, rng, lam, seg, FLAT } from './util.js';
+import { wrapped } from './tile.js';
 
 // The car never moves: the world scrolls toward +z at this speed (80 km/h).
 export const SPEED = 80 / 3.6;
@@ -265,16 +266,6 @@ function speckle(ctx, w, h, n, colors, rand, size = 2) {
   }
 }
 
-// A shape drawn at (x, y) with reach r is drawn again a tile over where it reaches past an edge,
-// so a tile repeats with no seam. `across` is false for a tile that only repeats along its length.
-function wrapped(w, h, x, y, r, draw, across = true) {
-  for (const dx of across ? [-w, 0, w] : [0]) {
-    for (const dy of [-h, 0, h]) {
-      if (x + dx + r > 0 && x + dx - r < w && y + dy + r > 0 && y + dy - r < h) draw(x + dx, y + dy);
-    }
-  }
-}
-
 // A crack: a line that mostly keeps its heading and now and then branches. Returns its polylines.
 function wander(rand, x, y, heading, steps, step, bend, branches, out = []) {
   const pts = [[x, y]];
@@ -299,7 +290,7 @@ function drawRoad(rand) {
     const pxm = w / ROAD_W; // pixels to the metre across
     const pym = h / ROAD_TILE; // and along
     // A shape that repeats only along the road, reaching r either way: fn gets the offset of each copy.
-    const tiled = (y, r, fn) => wrapped(w, h, w / 2, y, r, (x, yy) => fn(yy - y), false);
+    const tiled = (y, r, fn) => wrapped(rand, w, h, w / 2, y, r, (x, yy) => fn(yy - y), false);
     const stroke = (pts, dy = 0) => {
       ctx.beginPath();
       pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + dy) : ctx.moveTo(x, y + dy)));
@@ -555,7 +546,7 @@ function drawGrain(rand) {
   return (ctx, w, h) => {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, w, h);
-    const at = (x, y, r, draw) => wrapped(w, h, x, y, r, draw);
+    const at = (x, y, r, draw) => wrapped(rand, w, h, x, y, r, draw);
     for (let i = 0; i < 60000; i++) {
       const v = 70 + Math.floor(rand() * 120);
       const s = 1 + rand() * 1.6;
@@ -642,7 +633,7 @@ function drawTone(rand) {
 // Its road side (x = 0) is dust and gravel; its outer side (x = w) is where the moss and the grass creep in.
 function drawGravel(rand) {
   return (ctx, w, h) => {
-    const at = (x, y, r, fn) => wrapped(w, h, x, y, r, fn, false); // the tile only repeats along its length
+    const at = (x, y, r, fn) => wrapped(rand, w, h, x, y, r, fn, false); // the tile only repeats along its length
     const pick = (list) => list[Math.floor(rand() * list.length)];
     ctx.fillStyle = '#8b8377';
     ctx.fillRect(0, 0, w, h);
