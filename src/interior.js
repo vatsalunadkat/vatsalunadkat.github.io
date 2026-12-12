@@ -425,9 +425,13 @@ export function buildInterior(car, env) {
     add(cyl(r * 0.14, 0.012, 12), C.black, { at: [x, GY, -0.229], rot: [90, 0, 0] });
   }
   // The speedometer reads km/h, 0 to 200 over 270 degrees: 80 is two fifths of the sweep.
+  // In one gear the revs follow the speed: 80 km/h is 0.38 of the tachometer's sweep.
   const needleAngle = (kmh) => deg(225 - (kmh / 200) * 270 - 90);
-  needles.speed.rotation.z = needleAngle(80);
-  needles.revs.rotation.z = deg(225 - 0.38 * 270 - 90);
+  const setSpeed = (kmh) => {
+    needles.speed.rotation.z = needleAngle(kmh);
+    needles.revs.rotation.z = deg(225 - 0.38 * (kmh / 80) * 270 - 90);
+  };
+  setSpeed(80);
   // The two small gauges left of it: temperature and oil pressure.
   gauge(-0.585, 0.037, 2, 0, 100); // a warm engine: the middle of the scale
   gauge(-0.48, 0.037, 3, 0, 150);
@@ -520,18 +524,22 @@ export function buildInterior(car, env) {
 
   // ---- His pedals, drilled: six holes, seven round a rivet, and sixteen in the long one.
   const lean = deg(10);
+  const PEDALS = { clutch: { x: -0.55, y: 0.39 }, brake: { x: -0.415, y: 0.395 }, throttle: { x: -0.268, y: 0.39 } };
+  const PEDAL_Z = -0.505;
+  // Where a pad's face toward him is, at a height: the pad leans back 10 degrees and is 16 mm thick.
+  const padFace = (name, y) => PEDAL_Z + 0.008 / Math.cos(lean) - (y - PEDALS[name].y) * Math.tan(lean);
   const pedal = (x, y, w, h, holes) => {
-    const z = -0.505;
+    const z = PEDAL_Z;
     const on = (dx, dy, out) => [x + dx, y + dy * Math.cos(lean) + out * Math.sin(lean), z - dy * Math.sin(lean) + out * Math.cos(lean)];
     add(chamfer(w, h, 0.016, 0.006), C.steel, { at: [x, y, z], rot: [-10, 0, 0], metal: true, edge: true });
     for (const [dx, dy] of holes) add(cyl(0.0092, 0.004, 10), C.black, { at: on(dx, dy, 0.0092), rot: [80, 0, 0] });
     rod(V(x, y + h * 0.4, z - 0.012), V(x, 0.66, -0.552), 0.008, C.gun, { metal: true, sides: 4 });
   };
   const grid = (cols, rows) => cols.flatMap((dx) => rows.map((dy) => [dx, dy]));
-  pedal(-0.55, 0.39, 0.078, 0.095, grid([-0.019, 0.019], [-0.029, 0, 0.029]));
-  pedal(-0.415, 0.395, 0.095, 0.088, [...grid([-0.029, 0.029], [-0.026, 0, 0.026]), [0, 0.027]]);
+  pedal(PEDALS.clutch.x, PEDALS.clutch.y, 0.078, 0.095, grid([-0.019, 0.019], [-0.029, 0, 0.029]));
+  pedal(PEDALS.brake.x, PEDALS.brake.y, 0.095, 0.088, [...grid([-0.029, 0.029], [-0.026, 0, 0.026]), [0, 0.027]]);
   add(cyl(0.0075, 0.004, 10), C.metal, { at: [-0.415, 0.395, -0.4955], rot: [80, 0, 0], metal: true });
-  pedal(-0.268, 0.39, 0.056, 0.185, grid([-0.013, 0.013], [-0.0735, -0.0525, -0.0315, -0.0105, 0.0105, 0.0315, 0.0525, 0.0735]));
+  pedal(PEDALS.throttle.x, PEDALS.throttle.y, 0.056, 0.185, grid([-0.013, 0.013], [-0.0735, -0.0525, -0.0315, -0.0105, 0.0105, 0.0315, 0.0525, 0.0735]));
   add(chamfer(0.075, 0.016, 0.05, 0.003), C.gun, { at: [-0.268, 0.277, -0.48], metal: true, edge: true }); // its floor hinge
   // A bolted kick plate on each side of the footwells.
   for (const side of [-1, 1]) {
@@ -777,7 +785,7 @@ export function buildInterior(car, env) {
   body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
 
   return {
-    wheel: steer, wheelRadius: WHEEL_R, needles, seats, crank, crankMats, crankHit,
+    wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
   };
 }

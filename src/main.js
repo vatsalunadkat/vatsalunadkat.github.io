@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { patchShadowFade, patchRadialFog, buildWorld, SPEED } from './world.js';
 import { buildForest } from './pines.js';
 import { buildCar } from './car.js';
+import { buildDrive } from './drive.js';
 import { buildInterior } from './interior.js';
 import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
@@ -100,6 +101,7 @@ function run(renderer) {
   const look = buildLook({ canvas, body: car.body, scene, interior, car, ui });
   const baked = bakeStatic(car.body);
   const post = buildPost(renderer, scene, STYLE, look.eyes);
+  const drive = buildDrive(SPEED);
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   scene.traverse((o) => {
@@ -120,12 +122,19 @@ function run(renderer) {
   let metres = 0;
   function simulate(dt) {
     t += dt;
-    const d = SPEED * dt;
+    drive.update(t, dt);
+    const { x, psi, v, sw } = drive.state;
+    const d = v * dt;
     metres += d;
     world.scroll(d, dt);
     forest.scroll(d);
-    car.update(t, dt, SPEED);
-    driver.update(t, dt);
+    // The road runs straight along the world's z: the car's place in its lane and its heading against the road
+    // are the car's own, so they move the car (and the wheels hung on it), and everything in it.
+    car.root.position.x = x;
+    car.root.rotation.y = -psi; // + is to the right, and a turn to the left is + about y
+    car.update(t, dt, v, drive.state);
+    interior.setSpeed(v * 3.6);
+    driver.update(t, dt, sw);
     look.update(dt);
     passenger.update(t, dt, look.state.yaw, look.state.pitch, look.state.win);
   }
@@ -219,6 +228,10 @@ function run(renderer) {
     skip: (seconds) => { const d = SPEED * seconds; metres += d; world.scroll(d, seconds); forest.scroll(d); },
     click: () => look.act(),
     fps,
+    // How far the driver's shoes are from the pedal pads (m; negative is through them).
+    feet: () => driver.feetGap(),
+    // How far his left hand has slipped on the steering wheel's ring since he took it (m).
+    grip: () => driver.gripSlip(),
     // Triangles in the scene's models, counting each tree once per planted copy.
     polys() {
       const out = { forest: 0, car: 0, world: 0 };
@@ -268,14 +281,25 @@ function run(renderer) {
         mode: s.mode, looking: s.looking, yaw: r2(THREE.MathUtils.radToDeg(s.yaw)), pitch: r2(THREE.MathUtils.radToDeg(s.pitch)),
         window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
-        chunks: b, wallOffset: world.wallOffset(), metres: Math.round(metres),
+        chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
         trees: b.trees, frameTriangles: ri.triangles, calls: viewCalls,
         wheel: r2(car.wheelAngle()), steer: r2(THREE.MathUtils.radToDeg(interior.wheel.rotation.z)),
         textureOffsets: world.textureOffsets().map((v) => Math.round(v * 1e4) / 1e4),
         // The body's bounce (mm), roll and pitch (degrees).
         body: [car.body.position.y * 1000, THREE.MathUtils.radToDeg(car.body.rotation.z), THREE.MathUtils.radToDeg(car.body.rotation.x)].map((v) => Math.round(v * 1000) / 1000),
         needle: r2(THREE.MathUtils.radToDeg(interior.needles.speed.rotation.z)),
-        driver: { target: driver.state.target, visits: { ...driver.state.visits } },
+        // The driving model: place in the lane (m), heading and wheel (degrees), speed (km/h), accelerations (m/s2).
+        // The place and heading are the car's as drawn; the wheel, speed and accelerations are the model's.
+        drive: {
+          x: r2(car.root.position.x), heading: r2(-THREE.MathUtils.radToDeg(car.root.rotation.y)),
+          wheel: r2(THREE.MathUtils.radToDeg(drive.state.sw)), kmh: r2(drive.state.v * 3.6),
+          ax: r2(drive.state.ax), ay: r2(drive.state.ay),
+        },
+        // `hand` is how far his left hand has moved from where it was built, in mm.
+        driver: {
+          target: driver.state.target, visits: { ...driver.state.visits },
+          hand: driver.handMoved().toArray().map((v) => Math.round(v * 1e4) / 10),
+        },
         hair: r2(passenger.amp()),
         chaseOffset: look.chase.position.clone().sub(car.body.getWorldPosition(new THREE.Vector3())).toArray().map(r2),
         pixelRatio, baked, frameCalls,

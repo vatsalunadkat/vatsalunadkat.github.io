@@ -301,13 +301,14 @@ export function buildCar(env, gloss) {
   }
 
   // ---- Motion: gentle bounce, roll and pitch; wheels turn at road speed.
+  // `lean` is the driving's own roll and pitch (radians), laid over the road's: roll + lifts the right side, pitch + the nose.
   let spin = 0; // the rear wheels' angle, kept over many turns so the front pair never jumps
-  function update(t, dt, speed) {
+  function update(t, dt, speed, lean = { roll: 0, pitch: 0 }) {
     spin -= (speed / REAR_WHEEL[2]) * dt;
     for (const { group, radius } of wheels) group.rotation.x = (spin * (REAR_WHEEL[2] / radius)) % (Math.PI * 2);
     body.position.y = 0.012 * wobble(t * 2.1, 1) + 0.004 * Math.sin(t * 13.7);
-    body.rotation.z = THREE.MathUtils.degToRad(0.4) * wobble(t * 0.9, 2);
-    body.rotation.x = THREE.MathUtils.degToRad(0.3) * wobble(t * 1.3, 3);
+    body.rotation.z = THREE.MathUtils.degToRad(0.4) * wobble(t * 0.9, 2) + lean.roll;
+    body.rotation.x = THREE.MathUtils.degToRad(0.3) * wobble(t * 1.3, 3) + lean.pitch;
   }
 
   const ROOF_Y = 1.3; // the visors and the rear-view mirror hang from here
