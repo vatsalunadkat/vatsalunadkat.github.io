@@ -12,10 +12,10 @@ const ZENITH = new THREE.Color('#3f86d4');
 const MID = new THREE.Color('#82b6e6');
 
 const DASH_PERIOD = 12; // metres: one 3 m dash and a 9 m gap
-const ROAD_TILE = 48; // metres of road in one texture: four dash periods, so a patch or a crack comes round rarely
+const ROAD_TILE = 48; // metres of road in one texture: four dash periods. At 80 km/h it comes round every 2.2 s, so it holds nothing that stands out (no patch, no trench), only cracks and wear
 const GRAIN = 2; // metres in one tile of the fine asphalt grit
 const GRAVEL_TILE = 6; // metres of shoulder in one texture
-const TONE_TILE = 131; // metres in one tile of the slow light-and-dark of the asphalt: it does not divide ROAD_TILE, so the two never repeat together
+const TONE_TILE = 131; // metres in one tile of the slow light-and-dark of the asphalt: 131 and 48 share no factor, so the two come round together only every 6288 m
 const ROAD_BEHIND = 680;
 const ROAD_AHEAD = 680;
 const SKY_R = 1150;
@@ -298,7 +298,8 @@ function drawRoad(rand) {
   return (ctx, w, h) => {
     const pxm = w / ROAD_W; // pixels to the metre across
     const pym = h / ROAD_TILE; // and along
-    const tiled = (y, r, fn) => wrapped(w, h, w / 2, y, r + w, (x, yy) => fn(yy - y), false);
+    // A shape that repeats only along the road, reaching r either way: fn gets the offset of each copy.
+    const tiled = (y, r, fn) => wrapped(w, h, w / 2, y, r, (x, yy) => fn(yy - y), false);
     const stroke = (pts, dy = 0) => {
       ctx.beginPath();
       pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + dy) : ctx.moveTo(x, y + dy)));
@@ -394,33 +395,6 @@ function drawRoad(rand) {
       }
     }
 
-    // Patches of newer asphalt: darker and smoother, edged with sealant.
-    const patch = (xm, ym, wm, hm, shade) => {
-      const x0 = xm * pxm;
-      const y0 = ym * pym;
-      const pw = wm * pxm;
-      const ph = hm * pym;
-      const edge = [];
-      for (const [ax, ay, bx, by] of [[x0, y0, x0 + pw, y0], [x0 + pw, y0, x0 + pw, y0 + ph], [x0 + pw, y0 + ph, x0, y0 + ph], [x0, y0 + ph, x0, y0]]) {
-        const n = Math.max(2, Math.round(Math.hypot(bx - ax, by - ay) / 10));
-        for (let k = 0; k < n; k++) edge.push([ax + ((bx - ax) * k) / n + (rand() - 0.5) * 3, ay + ((by - ay) * k) / n + (rand() - 0.5) * 3]);
-      }
-      tiled(y0 + ph / 2, ph / 2 + 6, (dy) => {
-        ctx.beginPath();
-        edge.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + dy) : ctx.moveTo(x, y + dy)));
-        ctx.closePath();
-        ctx.fillStyle = shade;
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(12,12,14,0.55)';
-        ctx.lineWidth = 2.2;
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-      });
-    };
-    patch(4.3, 7.4, 1.5, 2.6, 'rgba(24,26,28,0.30)');
-    patch(0.5, 21.3, 2.9, 0.8, 'rgba(24,26,28,0.34)'); // a trench across the left lane
-    patch(4.8, 36, 1.1, 1.7, 'rgba(24,26,28,0.28)');
-
     // Cracks: along the road, across it, and webs of them where the wheels run.
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -490,13 +464,16 @@ function drawRoad(rand) {
     // The paint: two edge lines and a dashed middle, worn through in places.
     const paint = '#e3e1d6';
     const stripes = [];
-    const stripe = (xm, y0, y1) => {
+    // Each piece of a stripe also carries where its run begins and ends (an edge line has none: it goes round the tile).
+    const stripe = (xm, y0, y1, round = false) => {
       const x = xm * pxm;
       const wide = 0.14 * pxm;
-      for (let y = y0; y < y1; y += 12) stripes.push([x - wide / 2 + (rand() - 0.5) * 1.4, y, wide + (rand() - 0.5) * 1.2, Math.min(13, y1 - y)]);
+      for (let y = y0; y < y1; y += 12) {
+        stripes.push([x - wide / 2 + (rand() - 0.5) * 1.4, y, wide + (rand() - 0.5) * 1.2, Math.min(13, y1 - y), round ? -Infinity : y0, round ? Infinity : y1]);
+      }
     };
-    stripe(0.24, 0, h);
-    stripe(ROAD_W - 0.24, 0, h);
+    stripe(0.24, 0, h, true);
+    stripe(ROAD_W - 0.24, 0, h, true);
     for (let k = 0; k < ROAD_TILE / DASH_PERIOD; k++) stripe(ROAD_W / 2, k * DASH_PERIOD * pym, k * DASH_PERIOD * pym + 3 * pym);
     ctx.fillStyle = paint;
     for (const [x, y, sw, sh] of stripes) {
@@ -511,17 +488,18 @@ function drawRoad(rand) {
         const cy = y + rand() * sh;
         const grey = 84 + Math.floor(rand() * 20);
         ctx.fillStyle = `rgba(${grey},${grey + 2},${grey + 4},${a})`;
-        for (const dy of [-h, 0, h]) if (cy + dy > -4 && cy + dy < h + 4) ctx.fillRect(cx, cy + dy, s, s * (0.7 + rand() * 1.4));
+        const tall = s * (0.7 + rand() * 1.4);
+        for (const dy of [-h, 0, h]) if (cy + dy > -4 && cy + dy < h + 4) ctx.fillRect(cx, cy + dy, s, tall);
       }
     }
-    for (let i = 0; i < 70; i++) { // a worn stretch of a stripe
-      const [x, y, sw] = stripes[Math.floor(rand() * stripes.length)];
-      const len = 14 + rand() * 90;
-      const dy = (rand() - 0.5) * 12;
-      for (const o of [-h, 0, h]) {
-        ctx.fillStyle = `rgba(92,94,97,${0.25 + rand() * 0.3})`;
-        ctx.fillRect(x - 1, y + dy + o, sw + 2, len);
-      }
+    for (let i = 0; i < 70; i++) { // a worn stretch of a stripe, never past the end of its dash
+      const [x, y, sw, , lo, hi] = stripes[Math.floor(rand() * stripes.length)];
+      const from = Math.max(lo, y + (rand() - 0.5) * 12);
+      const len = Math.min(14 + rand() * 90, hi - from);
+      const worn = `rgba(92,94,97,${0.25 + rand() * 0.3})`;
+      if (len < 4) continue;
+      ctx.fillStyle = worn;
+      for (const o of [-h, 0, h]) ctx.fillRect(x - 1, from + o, sw + 2, len);
     }
 
     // Forest litter: pine needles and a few twigs lie on the asphalt, thickest near the edges.
@@ -534,8 +512,9 @@ function drawRoad(rand) {
       const len = 3 + rand() * (rand() < 0.04 ? 22 : 7);
       const a = rand() * 3.1416;
       const v = [[96, 74, 48], [118, 92, 58], [84, 70, 52], [132, 108, 70]][Math.floor(rand() * 4)];
+      const colour = `rgba(${v[0]},${v[1]},${v[2]},${0.35 + rand() * 0.4})`;
       tiled(y, len + 2, (dy) => {
-        ctx.strokeStyle = `rgba(${v[0]},${v[1]},${v[2]},${0.35 + rand() * 0.4})`;
+        ctx.strokeStyle = colour;
         ctx.lineWidth = len > 12 ? 1.5 : 0.9;
         ctx.beginPath();
         ctx.moveTo(x, y + dy);
@@ -728,8 +707,9 @@ function drawGravel(rand) {
       const dx = Math.cos(a) * len;
       const dy = Math.sin(a) * len;
       const bend = (rand() - 0.5) * len * 0.5;
+      const green = pick(greens);
       at(x, y, len + 3, (px, py) => {
-        ctx.strokeStyle = pick(greens);
+        ctx.strokeStyle = green;
         ctx.lineWidth = wide;
         ctx.beginPath();
         ctx.moveTo(px, py);
@@ -755,8 +735,9 @@ function drawGravel(rand) {
       const y = rand() * h;
       const len = 4 + rand() * 6;
       const a = rand() * 3.1416;
+      const colour = `rgba(${pick(['120,92,58', '96,74,48', '138,108,70', '84,68,50'])},${0.5 + rand() * 0.35})`;
       at(x, y, len + 2, (px, py) => {
-        ctx.strokeStyle = `rgba(${pick(['120,92,58', '96,74,48', '138,108,70', '84,68,50'])},${0.5 + rand() * 0.35})`;
+        ctx.strokeStyle = colour;
         ctx.lineWidth = 0.9;
         ctx.beginPath();
         ctx.moveTo(px, py);
