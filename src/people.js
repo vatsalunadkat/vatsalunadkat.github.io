@@ -2,7 +2,7 @@
 // (+x right, the passenger's side; +y up; -z forward).
 import * as THREE from 'three';
 import { std, box, solveIK, damp, wobble, deg, rng } from './util.js';
-import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf } from './figure.js';
+import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors } from './interior.js';
 
 const FLOOR = 0.27;
@@ -17,65 +17,99 @@ const seatedTorso = (hip, recline, lean) => new THREE.Matrix4().compose(
 // Chin height on the head's axis, held upright over the reclined neck.
 const headOn = (plan, torso, offset) => V(0, plan.torso.at(-1).h, 0).applyMatrix4(torso).add(offset);
 
-// Both legs, feet flat on the floor, knees up.
-function seatedLegs(plan, torso, x0, apart, ankleZ, splay) {
+// Both legs, knees up, each foot with its heel on the floor: flat, or tilted toes-up by `pitch`.
+// feet[s] = { x, z, pitch, out, bend } overrides where that ankle stands (x across, z along), how far the
+// toes point outward, and how far the knee falls outward.
+function seatedLegs(plan, torso, x0, apart, ankleZ, splay, feet = {}) {
   const legs = {};
   for (const s of [-1, 1]) {
     const hip = V(s * plan.hipX, 0, 0).applyMatrix4(torso);
+    const { x = x0 + s * apart, z = ankleZ, pitch = 0, out = 0.14, bend = splay } = feet[s] ?? {};
     const knee = V();
     const ankle = V();
-    solveIK(hip, V(x0 + s * apart, FLOOR + plan.ankle, ankleZ), plan.thigh, plan.shin, V(s * splay, 1, 0).normalize(), knee, ankle);
-    legs[s] = { knee, ankle, toe: V(s * 0.14, 0, -1) };
+    solveIK(hip, V(x, FLOOR + footStand(plan, pitch).height, z), plan.thigh, plan.shin, V(s * bend, 1, 0).normalize(), knee, ankle);
+    legs[s] = { knee, ankle, toe: V(s * out, 0, -1), pitch };
   }
   return legs;
 }
 
-// ---- The driver: relaxed, both hands on the wheel. -----------------------------
+// A foot resting on a pedal: the heel on the floor, the toes tilted up until the front of the sole just meets the pad.
+function onPedal(interior, plan, name, pitch, out, bend) {
+  const { reach, rise } = footStand(plan, pitch);
+  const face = interior.pedals.face(name, FLOOR + rise) + 0.003;
+  return { x: interior.pedals[name].x, z: face + reach, pitch, out, bend };
+}
+
+// ---- The driver: relaxed, one hand on the ring, the other on the gear knob, a foot on each pedal. ----
 
 export function buildDriver(body, interior) {
-  const torso = seatedTorso(V(-0.38, 0.49, 0.49), 14, 3);
+  const torso = seatedTorso(V(-0.38, 0.49, 0.49), 17, 3);
+  const arms = {};
 
-  // Both hands on the wheel, either side of the top: the palm on the outside of the rim,
-  // the fingers going over it, away from him. Read from the wheel, so they turn with it.
+  // His left hand rests loose on the ring, high on his side, the palm on the outside of the rim and the
+  // fingers draped over it, away from him. It is read from the wheel, so it turns with it.
   const inv = new THREE.Matrix4();
   const toBody = new THREE.Matrix4();
   const rot = new THREE.Quaternion();
-  const at = deg(72); // each hand's angle from the top of the ring
-  const hands = {};
-  for (const s of [-1, 1]) {
-    const shoulder = shoulderOf(HIM, torso, s);
-    const pole = V(s * 0.45, -0.85, 0.25).normalize(); // elbows low, a little out
-    hands[s] = { shoulder, pole, elbow: V(), wrist: V(), finger: V(), palm: V() };
-  }
+  const at = deg(28); // the hand's place on the ring, from the top toward his side
+  const left = {
+    shoulder: shoulderOf(HIM, torso, -1), pole: V(-0.45, -0.85, 0.25).normalize(),
+    elbow: V(), wrist: V(), finger: V(), palm: V(),
+  };
   const readWheel = () => {
     interior.wheel.updateWorldMatrix(true, false);
     body.updateWorldMatrix(true, false);
     toBody.copy(inv.copy(body.matrixWorld).invert()).multiply(interior.wheel.matrixWorld);
     rot.setFromRotationMatrix(toBody);
-    for (const s of [-1, 1]) {
-      const h = hands[s];
-      h.finger.set(-s * Math.cos(at) * 0.5, Math.sin(at) * 0.5, -1).normalize().applyQuaternion(rot);
-      h.palm.set(-s * Math.sin(at), -Math.cos(at), 0).applyQuaternion(rot);
-      h.palm.addScaledVector(h.finger, -h.palm.dot(h.finger)).normalize();
-      const rim = V(s * Math.sin(at), Math.cos(at), 0).multiplyScalar(interior.wheelRadius).applyMatrix4(toBody);
-      // The rim lies in the hand just past the knuckles.
-      rim.addScaledVector(h.finger, -0.078 * HIM.hand).addScaledVector(h.palm, -0.031 * HIM.hand);
-      solveIK(h.shoulder, rim, 0.31, 0.29, h.pole, h.elbow, h.wrist);
-      if (h.wrist.distanceTo(rim) > 0.002) console.warn('driver hand out of reach', s);
-    }
+    const h = left;
+    h.finger.set(Math.cos(at) * 0.5, Math.sin(at) * 0.5, -1).normalize().applyQuaternion(rot);
+    h.palm.set(Math.sin(at), -Math.cos(at), 0).applyQuaternion(rot);
+    h.palm.addScaledVector(h.finger, -h.palm.dot(h.finger)).normalize();
+    const rim = V(-Math.sin(at), Math.cos(at), 0).multiplyScalar(interior.wheelRadius).applyMatrix4(toBody);
+    // The rim lies in the hand just past the knuckles.
+    rim.addScaledVector(h.finger, -0.078 * HIM.hand).addScaledVector(h.palm, -0.031 * HIM.hand);
+    solveIK(h.shoulder, rim, 0.31, 0.29, h.pole, h.elbow, h.wrist);
+    if (h.wrist.distanceTo(rim) > 0.002) console.warn('driver hand out of reach', -1);
   };
   readWheel();
-  const arm = ({ elbow, wrist, finger, palm }) => (
-    { elbow: elbow.clone(), wrist: wrist.clone(), finger: finger.clone(), palm: palm.clone(), grip: 'wheel' });
+  arms[-1] = { elbow: left.elbow.clone(), wrist: left.wrist.clone(), finger: left.finger.clone(), palm: left.palm.clone(), grip: 'wheel' };
+
+  // His right hand lies on top of the gear knob, the fingers over its front. Nothing moves it.
+  const KNOB = V(0, 0.697, 0.061); // the knob's centre; it is a ball of 0.037
+  const right = { elbow: V(), wrist: V(), finger: V(0, -0.25, -1).normalize(), palm: V(0.05, -1, 0.12).normalize() };
+  const rest = KNOB.clone().addScaledVector(V(0, 1, 0), 0.037 + 0.013 * HIM.hand + 0.002).addScaledVector(right.finger, -0.043 * HIM.hand);
+  solveIK(shoulderOf(HIM, torso, 1), rest, 0.31, 0.29, V(0.25, -1, 0.35).normalize(), right.elbow, right.wrist);
+  if (right.wrist.distanceTo(rest) > 0.002) console.warn('driver hand out of reach', 1);
+  arms[1] = { elbow: right.elbow, wrist: right.wrist, finger: right.finger, palm: right.palm, grip: 'knob' };
 
   const p = buildFigure(HIM, {
     torso,
     head: headOn(HIM, torso, V(0, 0.034, -0.03)),
-    legs: seatedLegs(HIM, torso, -0.38, 0.14, -0.36, 0.55),
+    // Right foot on the throttle, left on the clutch, knees falling outward clear of the wheel.
+    legs: seatedLegs(HIM, torso, -0.38, 0.14, -0.36, 0.55, {
+      [1]: onPedal(interior, HIM, 'throttle', deg(22), 0, 1.2),
+      [-1]: onPedal(interior, HIM, 'clutch', deg(18), 0.05, 0.8),
+    }),
     harness: harnessAnchors(-0.38),
-    arms: { [-1]: arm(hands[-1]), [1]: arm(hands[1]) },
+    arms,
   });
   body.add(p.root);
+
+  // For the tests: how far the front of each shoe is from its pedal's pad, in metres (negative is through the pad).
+  // It reads the vertices of the figure's own mesh, so it measures the shoe as drawn.
+  function feetGap() {
+    const pos = p.root.children.find((o) => o.isMesh).geometry.attributes.position;
+    const gaps = {};
+    for (const name of ['clutch', 'throttle']) {
+      gaps[name] = Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        if (y < FLOOR || y > 0.55 || Math.abs(pos.getX(i) - interior.pedals[name].x) > 0.05) continue;
+        gaps[name] = Math.min(gaps[name], pos.getZ(i) - interior.pedals.face(name, y));
+      }
+    }
+    return gaps;
+  }
 
   const rand = rng(99);
   const targets = {
@@ -87,7 +121,8 @@ export function buildDriver(body, interior) {
   };
   const state = { target: 'road', until: 2, yaw: 0, pitch: 0, visits: {} };
 
-  function update(t, dt) {
+  // `steer` is the wheel's angle (radians, + is to the right): he turns it, and his hands go with it.
+  function update(t, dt, steer = 0) {
     // Choose where to look next.
     if (t >= state.until) {
       if (state.target !== 'road') {
@@ -103,13 +138,13 @@ export function buildDriver(body, interior) {
     const [ty, tp] = targets[state.target];
     state.yaw = damp(state.yaw, ty, 7, dt);
     state.pitch = damp(state.pitch, tp, 7, dt);
-    p.turnHead(state.yaw, state.pitch);
-    // Small steering moves; both hands stay on the wheel.
-    interior.wheel.rotation.z = deg(3) * wobble(t * 0.35, 7);
+    p.turnHead(state.yaw, state.pitch, 0.4, deg(-3)); // a loose tilt of the head
+    // The wheel turns clockwise (- about its own z, which faces him) to steer to the right; his left hand goes with it.
+    interior.wheel.rotation.z = -steer;
     readWheel();
-    for (const k of [-1, 1]) p.setArm(k, hands[k].elbow, hands[k].wrist);
+    p.setArm(-1, left.elbow, left.wrist);
   }
-  return { person: p, update, state };
+  return { person: p, update, state, feetGap };
 }
 
 // ---- The passenger: relaxed, a book on her lap; her head follows the player's look. ----

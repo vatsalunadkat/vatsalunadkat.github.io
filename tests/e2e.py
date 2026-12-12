@@ -40,6 +40,14 @@ def open_page(browser, init=None, scale=1):
     return ctx, pg, logs
 
 
+def corr(a, b):
+    """Pearson correlation of two equally long lists."""
+    n = len(a)
+    ma, mb = sum(a) / n, sum(b) / n
+    den = math.sqrt(sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b))
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / den if den else 0.0
+
+
 def info(pg):
     return pg.evaluate('__pp.info()')
 
@@ -245,18 +253,74 @@ def run(p):
     if wants('T7'):
         ctx, pg, logs = open_page(browser)
         pg.evaluate('__pp.freeze(true)')
-        wheels, bodies, steers = set(), set(), []
+        wheels, bodies, samples = set(), set(), []
         for _ in range(60):
             pg.evaluate('__pp.step(1)')
             i = info(pg)
-            wheels.add(i['wheel']); bodies.add(tuple(i['body'])); steers.append(i['steer'])
+            wheels.add(i['wheel']); bodies.add(tuple(i['body'])); samples.append(i)
         d = i['driver']
+        steers = [s['steer'] for s in samples]
+        xs = [s['drive']['x'] for s in samples]
+        kmh = [s['drive']['kmh'] for s in samples]
         check('T7 the wheels turn', len(wheels) > 30, f"{len(wheels)} distinct angles")
         check('T7 the body offsets vary', len(bodies) > 30)
         check('T7 the driver looks at three or more targets', len(d['visits']) >= 3, str(d['visits']))
-        check('T7 steering varies within +-3 deg', max(map(abs, steers)) <= 3 and len(set(steers)) > 10,
-              f"{min(steers)}..{max(steers)}")
-        check('T7 the needle sits at 80 km/h', i['needle'] == 27, f"{i['needle']} deg")
+        # The wheel he turns is the one the car steers by: a few degrees, one way then the other.
+        check('T7 he turns the steering wheel a few degrees, never more than 8',
+              max(map(abs, steers)) <= 8 and max(steers) - min(steers) >= 2, f"{min(steers)}..{max(steers)} deg")
+        check('T7 the wheel on screen is the wheel the car steers by',
+              all(abs(s['steer'] + s['drive']['wheel']) <= 0.02 for s in samples))
+        hand = [s['driver']['hand'][0] for s in samples]
+        check('T7 his left hand goes with the wheel',
+              max(map(abs, hand)) >= 3 and corr(hand, [s['drive']['wheel'] for s in samples]) > 0.95,
+              f"{min(hand)}..{max(hand)} mm across, r {corr(hand, [s['drive']['wheel'] for s in samples]):.3f}")
+        check('T7 the car wanders in its lane, not out of it',
+              all(-0.6 <= x <= 0.4 for x in xs) and max(xs) - min(xs) >= 0.15, f"{min(xs)}..{max(xs)} m")
+        check('T7 the speed drifts around 80 km/h',
+              all(75 <= k <= 85 for k in kmh) and max(kmh) - min(kmh) >= 2, f"{min(kmh)}..{max(kmh)} km/h")
+        check('T7 the needle follows the speed',
+              all(abs(s['needle'] - (27 - 1.35 * (s['drive']['kmh'] - 80))) <= 0.1 for s in samples))
+        # The road runs past at the speed on the needle, which is not quite 80 km/h: over six seconds at a time the
+        # metres it covers match the speed it was going, to 0.3 m (80 km/h flat would be out by 1 to 3 m).
+        runs = pg.evaluate("""() => {
+          const out = [];
+          for (let w = 0; w < 20; w++) {
+            const m = __pp.info().metres;
+            let was = __pp.info().drive.kmh, want = 0;
+            for (let k = 0; k < 12; k++) { __pp.step(0.5); const now = __pp.info().drive.kmh; want += (was + now) / 2 / 3.6 * 0.5; was = now; }
+            out.push([__pp.info().metres - m, want]);
+          }
+          return out;
+        }""")
+        off = max(abs(a - b) for a, b in runs)
+        check('T7 the road runs past at the car speed', off <= 0.3,
+              f"within {off:.2f} m of the speed, where 80 km/h flat is {max(abs(a - 400 / 3) for a, b in runs):.1f} m out")
+        # Heading: the car turns at speed / wheelbase * wheel / ratio, 0.45 deg/s for each degree of wheel at 80 km/h.
+        fine = pg.evaluate("""() => {
+          const out = [];
+          for (let n = 0; n < 150; n++) {
+            const a = __pp.info().drive;
+            let turned = 0;
+            for (let k = 0; k < 5; k++) { __pp.step(0.1); turned += __pp.info().drive.wheel * 0.1; }
+            out.push([turned, __pp.info().drive.heading - a.heading]);
+          }
+          return out;
+        }""")
+        slope = sum(w * h for w, h in fine) / sum(w * w for w, h in fine)
+        r = corr([w for w, h in fine], [h for w, h in fine])
+        check('T7 the car turns the way the wheel turns, 0.45 deg/s per degree', 0.40 <= slope <= 0.50 and r > 0.97,
+              f"{slope:.3f}, r {r:.3f}")
+        lean = pg.evaluate("""() => {
+          const out = [];
+          for (let n = 0; n < 400; n++) { __pp.step(0.5); const i = __pp.info(); out.push([i.body[1], i.body[2], i.drive.ay, i.drive.ax]); }
+          return out;
+        }""")
+        r_roll, r_pitch = corr([v[0] for v in lean], [v[2] for v in lean]), corr([v[1] for v in lean], [v[3] for v in lean])
+        check('T7 the body rolls out of a turn and pitches with the speed', r_roll > 0.2 and r_pitch > 0.2,
+              f"roll r {r_roll:.2f}, pitch r {r_pitch:.2f}")
+        gaps = pg.evaluate('__pp.feet()')
+        check('T7 his feet rest on the pedals, not through them', all(-0.002 <= g <= 0.012 for g in gaps.values()),
+              ', '.join(f"{k} {v * 1000:.1f} mm" for k, v in gaps.items()))
         pg.evaluate('__pp.windowTo(0); __pp.step(6)')
         shut = info(pg)['hair']
         pg.evaluate('__pp.windowTo(1); __pp.step(6)')

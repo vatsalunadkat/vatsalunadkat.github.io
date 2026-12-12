@@ -497,15 +497,20 @@ function legs(soup, plan, M, pose) {
   }
 }
 
-// The frame of a foot on the floor: u forward from the ankle, x out to the side, y up.
+// The frame of a foot: u forward from the ankle, x out to the side, y up. The sole lies on the floor, or with
+// `pose.pitch` (radians) it tilts toes-up about the ankle: a heel on the floor, the toes up on a pedal.
 function footFrame(plan, pose, s) {
-  const f = pose.toe.clone().setY(0).normalize();
-  const side = V().crossVectors(f, UP).normalize().multiplyScalar(s);
-  const origin = pose.ankle.clone().addScaledVector(UP, -plan.ankle);
+  const flat = pose.toe.clone().setY(0).normalize();
+  const side = V().crossVectors(flat, UP).normalize().multiplyScalar(s);
+  const pitch = pose.pitch ?? 0;
+  const f = flat.clone().multiplyScalar(Math.cos(pitch)).addScaledVector(UP, Math.sin(pitch));
+  const up = UP.clone().multiplyScalar(Math.cos(pitch)).addScaledVector(flat, -Math.sin(pitch));
+  const origin = pose.ankle.clone().addScaledVector(up, -plan.ankle);
   const k = plan.foot;
   return {
-    at: (x, y, u) => origin.clone().addScaledVector(side, x * k).addScaledVector(UP, y).addScaledVector(f, u * k),
+    at: (x, y, u) => origin.clone().addScaledVector(side, x * k).addScaledVector(up, y).addScaledVector(f, u * k),
     f,
+    up,
     side,
   };
 }
@@ -517,6 +522,18 @@ const FOOT = [
   [-0.064, 0.034, 0.108], [-0.045, 0.047, 0.132], [0.0, 0.051, 0.148], [0.048, 0.05, 0.112],
   [0.095, 0.052, 0.09], [0.145, 0.055, 0.078], [0.188, 0.05, 0.07], [0.214, 0.033, 0.058],
 ];
+
+// A foot tilted toes-up by `pitch` with its heel on the floor: how high the ankle stands, and where the front
+// edge of the sole is, ahead of the ankle and above the floor. (The heel is the back of the shoe, the toe its front.)
+export function footStand(plan, pitch) {
+  const heel = -FOOT[0][0] * plan.foot;
+  const toe = FOOT[FOOT.length - 1][0] * plan.foot;
+  return {
+    height: plan.ankle * Math.cos(pitch) + heel * Math.sin(pitch),
+    reach: toe * Math.cos(pitch) + plan.ankle * Math.sin(pitch),
+    rise: (heel + toe) * Math.sin(pitch),
+  };
+}
 
 function shoeSole(soup, fr, colour, thick = 0.04) {
   const rects = FOOT.map(([u, w]) => {
@@ -582,7 +599,7 @@ function strappedBoot(soup, plan, M, leg, pose, s) {
   };
   soup.loft([over(0.038, 0.001), over(0.043, 0.008), over(0.072, 0.008), over(0.077, 0.001)], C.strap);
   // The small dark square on the outer side near the toe.
-  soup.box(fr.at(0.056, 0.052, 0.128), fr.side.clone().multiplyScalar(0.003), V(0, 0.011, 0), fr.f.clone().multiplyScalar(0.014), C.strap);
+  soup.box(fr.at(0.056, 0.052, 0.128), fr.side.clone().multiplyScalar(0.003), fr.up.clone().multiplyScalar(0.011), fr.f.clone().multiplyScalar(0.014), C.strap);
 }
 
 function sneaker(soup, plan, leg, pose, s) {
@@ -627,6 +644,7 @@ export const GRIPS = {
   relaxed: [[6, 12, 8], [12, 18, 10], [18, 22, 12], [24, 28, 14]],
   wheel: [[34, 24, 10], [36, 26, 10], [38, 28, 10], [42, 30, 10]], // long and straight, draped over the rim
   book: [[4, 6, 5], [3, 6, 5], [3, 6, 5], [5, 7, 5]], // lying flat on the cover
+  knob: [[24, 34, 22], [26, 36, 24], [30, 38, 26], [34, 40, 26]], // draped over a round knob
 };
 // Per finger: x across the palm (+ is the thumb side), the knuckle's y, and its length.
 const FINGERS = [[0.0183, 0.072, 0.082], [0.0062, 0.076, 0.093], [-0.0062, 0.073, 0.088], [-0.0182, 0.067, 0.07]];
@@ -795,7 +813,7 @@ function glasses(soup, plan) {
 
 // ---- A whole figure in a pose. --------------------------------------------------------
 // pose: { torso: Matrix4, head: Vector3 (chin height on the head's axis), headTurn,
-//         legs: { -1|1: { knee, ankle, toe } },
+//         legs: { -1|1: { knee, ankle, toe, pitch? } },   (pitch: the foot's toes-up tilt about the ankle, radians)
 //         arms: { -1|1: { elbow, wrist, finger, palm, grip } } }
 
 const ATLAS = V(0, 0.07, 0.025); // where the head turns on the neck, in head space
@@ -884,8 +902,8 @@ export function buildFigure(plan, pose) {
   const ID = new THREE.Quaternion();
   const eul = new THREE.Euler(0, 0, 0, 'YXZ');
   // Turn the head: the neck takes part of the turn, the head the rest.
-  function turnHead(yaw, pitch, neckShare = 0.4) {
-    eul.set(pitch, yaw, 0);
+  function turnHead(yaw, pitch, neckShare = 0.4, roll = 0) {
+    eul.set(pitch, yaw, roll);
     qTurn.setFromEuler(eul);
     qNeck.slerpQuaternions(ID, qTurn, neckShare);
     neck.quaternion.copy(qNeck);
