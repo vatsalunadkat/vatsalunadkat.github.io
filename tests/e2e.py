@@ -322,6 +322,13 @@ def run(p):
             tip = pg.evaluate("(() => { const t = document.getElementById('tip'); const r = t.getBoundingClientRect(); return [t.hidden, r.left + r.width / 2, r.top]; })()")
             check(f'T5 {label}: the camera switch shows its label beside the pointer',
                   i['hovered'] == 'switch' and not tip[0] and abs(tip[1] - 732) <= 2 and 456 < tip[2] < 516, f"{i['hovered']}, label {tip}")
+            inside = {}
+            for corner, (x, y) in {'top left': (2, 2), 'top right': (1438, 2), 'bottom left': (2, 898), 'bottom right': (1438, 898)}.items():
+                pg.mouse.move(x, y)
+                inside[corner] = pg.evaluate("(() => { const t = document.getElementById('tip'); const r = t.getBoundingClientRect(); return !t.hidden && r.left >= 12 && r.top >= 12 && r.right <= innerWidth - 12 && r.bottom <= innerHeight - 12; })()")
+            check(f'T5 {label}: the label keeps 12 px clear of the window edge with the pointer at every corner', all(inside.values()), str(inside))
+            pg.mouse.move(732, 456)
+            pg.evaluate('__pp.step(1/60)')
             pg.mouse.down(); pg.mouse.up()
             check(f'T5 {label}: a click on it changes the camera', info(pg)['mode'] == 'chase', info(pg)['mode'])
             if info(pg)['mode'] == 'chase':

@@ -31,16 +31,17 @@ body{font:600 16px/1.4 var(--rounded);color:var(--fg)}
 .card h1{margin:0;font-size:24px;line-height:1.2;font-weight:800;text-wrap:balance}
 .card p{margin:0}
 .card .hint{font-size:14px;color:var(--mut)}
+#card-p{text-wrap:balance}
 button{font:800 15px/1.4 var(--rounded);height:48px;padding:0 20px;border-radius:16px;cursor:pointer}
 button:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
 .key{background:var(--key);color:var(--ink);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
 button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--line);box-shadow:none;cursor:default}
 #fps{position:fixed;left:16px;top:16px;padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:600}
 #fps[hidden]{display:none}
-#tip{position:fixed;left:clamp(80px,var(--tx,50%),calc(100% - 80px));top:var(--ty,calc(50% + 28px));transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);
+#tip{position:fixed;left:clamp(96px,var(--tx,50%),calc(100% - 96px));top:min(var(--ty,calc(50% + 28px)),calc(100% - 48px));transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);
   font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none}
 #tip[hidden]{display:none}
-#tip kbd{font:800 12px/1.5 var(--rounded);margin-left:6px;padding:0 6px;border:2px solid var(--edge);border-radius:6px;background:var(--bg)}
+#tip kbd{font:800 12px/1.5 var(--rounded);margin-left:8px;padding:0 4px;border:2px solid var(--edge);border-radius:6px;background:var(--bg)}
 .key:active{transform:translateY(3px);box-shadow:none}
 .plain{background:var(--panel);color:var(--fg);border:2px solid var(--edge)}
 .key:hover:not(:disabled){background:color-mix(in srgb,var(--key) 85%,#fff)}
@@ -61,7 +62,7 @@ button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--li
 <div id="dot" hidden></div>
 <section id="card" class="card" aria-labelledby="card-h">
   <h1 id="card-h">Passenger princess</h1>
-  <p id="card-p">Move the mouse to look around. Click the window crank, the sun visor or the CAM switch.</p>
+  <p id="card-p">Move the mouse to look around. Click the window crank, sun visor or CAM switch.</p>
   <button id="go" class="key" type="button">Look around</button>
   <p class="hint">Esc gives you the pointer back. C switches to the camera behind the car.</p>
 </section>
