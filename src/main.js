@@ -13,7 +13,7 @@ import { buildPost } from './post.js';
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
 const $ = (id) => document.getElementById(id);
-const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), text: $('card-p') };
+const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), text: $('card-p') };
 const canvas = $('c');
 
 let renderer = null;
@@ -140,8 +140,9 @@ function run(renderer) {
   }
 
   // ---- Drawing: the mirrors for the active camera, then the view.
-  const mirrors = interior.mirrors;
-  const mirrorState = { rear: { facing: false, inView: false }, makeup: { facing: false, inView: false } };
+  // The rear-view mirror and the two door mirrors draw whenever they face the camera and are in its view; the makeup mirror also needs its visor down.
+  const mirrors = { ...interior.mirrors, doorL: car.doorMirrors.left, doorR: car.doorMirrors.right };
+  const mirrorState = Object.fromEntries(Object.keys(mirrors).map((name) => [name, { facing: false, inView: false }]));
   const frustum = new THREE.Frustum();
   const pv = new THREE.Matrix4();
   const eye = new THREE.Vector3();
@@ -155,12 +156,11 @@ function run(renderer) {
     cam.updateWorldMatrix(true, false);
     eye.setFromMatrixPosition(cam.matrixWorld);
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-    for (const name of ['rear', 'makeup']) {
-      const m = mirrors[name];
+    for (const [name, m] of Object.entries(mirrors)) {
       const st = mirrorState[name];
       st.facing = m.faces(eye);
       st.inView = frustum.intersectsObject(m.mesh);
-      const open = name === 'rear' || look.visorOpen() > 0.1;
+      const open = name !== 'makeup' || look.visorOpen() > 0.1;
       if (open && st.facing && st.inView) m.render(renderer, scene, eye);
     }
     const before = renderer.info.render.calls;
@@ -169,6 +169,20 @@ function run(renderer) {
     frameCalls = renderer.info.render.calls;
     viewCalls = frameCalls - before;
     viewTris = renderer.info.render.triangles;
+  }
+  const corner = new THREE.Vector3();
+  function onScreen(glass) {
+    const cam = debugCam || look.camera();
+    cam.updateWorldMatrix(true, false);
+    glass.updateWorldMatrix(true, false);
+    const box = new THREE.Box2().makeEmpty();
+    glass.geometry.computeBoundingBox();
+    const { min, max } = glass.geometry.boundingBox;
+    for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) {
+      corner.set(x, y, 0).applyMatrix4(glass.matrixWorld).project(cam);
+      box.expandByPoint(new THREE.Vector2(((corner.x + 1) / 2) * innerWidth, ((1 - corner.y) / 2) * innerHeight));
+    }
+    return [box.min.x, box.min.y, box.max.x, box.max.y].map(Math.round);
   }
   let debugCam = null;
   let viewCalls = 0;
@@ -279,7 +293,7 @@ function run(renderer) {
       const b = forest.bounds();
       return {
         mode: s.mode, looking: s.looking, yaw: r2(THREE.MathUtils.radToDeg(s.yaw)), pitch: r2(THREE.MathUtils.radToDeg(s.pitch)),
-        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, card: !ui.card.hidden,
+        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
         chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
         trees: b.trees, frameTriangles: ri.triangles, calls: viewCalls,
@@ -303,10 +317,8 @@ function run(renderer) {
         hair: r2(passenger.amp()),
         chaseOffset: look.chase.position.clone().sub(car.body.getWorldPosition(new THREE.Vector3())).toArray().map(r2),
         pixelRatio, baked, frameCalls,
-        mirrors: {
-          rear: { renders: mirrors.rear.renders, ...mirrorState.rear },
-          makeup: { renders: mirrors.makeup.renders, ...mirrorState.makeup },
-        },
+        // Each mirror: how many times it has drawn, whether it faces the camera and is in its view, and where it is on the screen (CSS px: left, top, right, bottom).
+        mirrors: Object.fromEntries(Object.entries(mirrors).map(([name, m]) => [name, { renders: m.renders, ...mirrorState[name], rect: onScreen(m.mesh) }])),
       };
     },
   };

@@ -275,7 +275,7 @@ function dialSheet() {
       g.fill();
     });
     cell(2, 1, () => { // the labels under the console switches, four strips
-      ['FAN', 'WIPE', 'FOG', 'AUX'].forEach((s, i) => {
+      ['FAN', 'WIPE', 'FOG', 'CAM'].forEach((s, i) => {
         g.fillStyle = '#bfbcb2';
         g.fillRect(-128, -128 + i * 64 + 6, 256, 52);
         text(s, 0, -128 + i * 64 + 34, 42, '#17181b');
@@ -485,11 +485,19 @@ export function buildInterior(car, env) {
   put(chamfer(0.028, 0.036, 0.022, 0.004), C.red, -0.058, 0.041, 0.017, { jitter: 0.02, edge: true });
   put(cyl(0.02, 0.012, 14), C.black, -0.058, -0.037, 0.012, { quat: axisZ, edge: true });
   put(new THREE.TorusGeometry(0.022, 0.003, 5, 16), C.steel, -0.058, -0.037, 0.008, { metal: true });
-  [[0.002, 0.04], [0.056, 0.04], [0.002, -0.032], [0.056, -0.032]].forEach(([x, y], i) => {
+  const TOGGLES = [[0.002, 0.04], [0.056, 0.04], [0.002, -0.032], [0.056, -0.032]];
+  // The lower right toggle, nearest her, is the camera switch. Its lever is made like the others, in the body's frame and
+  // in the same place in the sequence (the maps are laid on by position and the shades drawn in turn, so that it looks
+  // the same and nothing built after it comes out any different), but on a kit of its own: it hangs on the body further
+  // down as a piece of its own, so that it can light up when she points at it.
+  const SWITCH = 3;
+  const leverKit = kit(rand);
+  TOGGLES.forEach(([x, y], i) => {
     put(cyl(0.0115, 0.007, 8), C.steel, x, y, 0.009, { quat: axisZ, metal: true });
     put(cyl(0.0075, 0.006, 8), C.metal, x, y, 0.014, { quat: axisZ, metal: true });
-    rod(onPanel(x, y, 0.01), onPanel(x, y + 0.01, 0.042), 0.0048, C.metal, { metal: true, sides: 8 });
-    add(ball(0.0066), C.metal, { at: onPanel(x, y + 0.01, 0.042).toArray(), metal: true });
+    const lever = i === SWITCH ? leverKit : cabin;
+    lever.rod(onPanel(x, y, 0.01), onPanel(x, y + 0.01, 0.042), 0.0048, C.metal, { metal: true, sides: 8 });
+    lever.add(ball(0.0066), C.metal, { at: onPanel(x, y + 0.01, 0.042).toArray(), metal: true });
     const tag = decal(new THREE.PlaneGeometry(0.038, 0.0105), 2, 1, i);
     tag.applyQuaternion(lie);
     tag.translate(...onPanel(x - 0.017, y - 0.026, 0.0075).toArray());
@@ -605,6 +613,20 @@ export function buildInterior(car, env) {
   crankHit.layers.set(HIT_LAYER);
   crankHit.userData.part = 'crank';
   crank.add(crankHit);
+
+  // ---- The camera switch: the fourth toggle on the console, its lever with its own metal so that it can light up when she
+  // points at it, and a roomy hit volume around it.
+  const switchMats = { metal: mats.metal.clone() };
+  const switchLever = new THREE.Group();
+  switchLever.userData.live = true;
+  body.add(switchLever);
+  leverKit.build(switchLever, { metal: switchMats.metal, line: mats.line });
+  // A roomy hit volume: 4 cm round the lever's tip, which is the toggles' pitch less a centimetre.
+  const switchHit = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), new THREE.MeshBasicMaterial());
+  switchHit.position.copy(onPanel(TOGGLES[SWITCH][0], TOGGLES[SWITCH][1] + 0.006, 0.036));
+  switchHit.layers.set(HIT_LAYER);
+  switchHit.userData.part = 'switch';
+  switchLever.add(switchHit);
 
   // ---- The back wall: riveted, a window on the engine, two vent slots, the shelf.
   const W = 0.94;
@@ -785,7 +807,7 @@ export function buildInterior(car, env) {
   body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
 
   return {
-    wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit,
+    wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
   };
 }

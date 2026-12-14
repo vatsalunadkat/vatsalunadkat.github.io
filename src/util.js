@@ -7,7 +7,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 // polygons, smooth shading, ambient occlusion. toon: cel shading with outlines. paint: an
 // oil-paint filter over the low-poly scene.
 export const STYLE = (() => {
-  const s = new URLSearchParams(location.search).get('style');
+  const s = new URLSearchParams(globalThis.location?.search ?? '').get('style'); // no page in the node tests
   return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : 'low';
 })();
 export const SMOOTH = STYLE === 'smooth';

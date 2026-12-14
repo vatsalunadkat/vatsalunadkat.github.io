@@ -12,7 +12,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URL = 'file://' + os.path.join(ROOT, 'dist', 'index.html')
+URL = os.environ.get('PP_URL') or 'file://' + os.path.join(ROOT, 'dist', 'index.html')  # PP_URL: another build, for the mutation checks
 args = sys.argv[1:]
 HEADED = '--headed' in args
 SHOTS = args[args.index('--shots') + 1] if '--shots' in args else os.path.join(ROOT, 'tests', 'shots')
@@ -60,6 +60,21 @@ def colours(png, box=None):
     return len({raw[i:i + 3] for i in range(0, len(raw), 3)})
 
 
+def distinct(png, box):
+    """How many different colours a crop holds, at the screen's own resolution (a flat pane has a handful).
+    Not `colours`, which first scales to 160 x 100: on a crop of 45 px that invents blended colours."""
+    im = Image.open(io.BytesIO(png)).convert('RGB').crop(box)
+    raw = im.tobytes()
+    return len({raw[i:i + 3] for i in range(0, len(raw), 3)})
+
+
+def moved(a, b, tol=12):
+    """The share of pixels (0 to 1) that differ by more than `tol` in some colour, between two pictures of one size."""
+    pa, pb = Image.open(io.BytesIO(a)).convert('RGB').tobytes(), Image.open(io.BytesIO(b)).convert('RGB').tobytes()
+    n = len(pa) // 3
+    return sum(1 for i in range(n) if max(abs(pa[3 * i + k] - pb[3 * i + k]) for k in range(3)) > tol) / n
+
+
 def find(pg, part):
     """The yaw and pitch (degrees) at which the centre ray hits `part`, found by a scan through the hooks."""
     for pitch in range(-50, 71, 3):
@@ -68,6 +83,21 @@ def find(pg, part):
             if info(pg)['hovered'] == part:
                 return yaw, pitch
     return None
+
+
+def centre_of(pg, part):
+    """The middle of the part's hit region: `find`'s first hit sits at its edge, so average every direction within 4 degrees of it that also hits."""
+    first = find(pg, part)
+    if not first:
+        return None
+    hits = []
+    for dp in range(-8, 9):
+        for dy in range(-8, 9):
+            yaw, pitch = first[0] + dy * 0.5, first[1] + dp * 0.5
+            pg.evaluate(f'__pp.look({yaw}, {pitch}); __pp.step(1/60)')
+            if info(pg)['hovered'] == part:
+                hits.append((yaw, pitch))
+    return (sum(h[0] for h in hits) / len(hits), sum(h[1] for h in hits) / len(hits))
 
 
 def turn_to(pg, yaw, pitch):
@@ -166,6 +196,42 @@ def run(p):
                     pg.screenshot(path=os.path.join(SHOTS, shot))
                     pg.evaluate(f'__pp.visorTo(0); __pp.step(1/60)')
                 pg.evaluate('__pp.freeze(false)')
+            # The CAM switch on the console: pointing at it lights it and says what it does, and a click changes the camera.
+            pg.evaluate('__pp.look(0, 0)')
+            pg.wait_for_timeout(150)
+            check('T4 no label while she points at nothing', pg.evaluate("document.getElementById('tip').hidden"))
+            pg.evaluate('__pp.freeze(true)')
+            target = centre_of(pg, 'switch')
+            pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+            if not target:
+                check('T4 the camera switch can be found', False)
+            else:
+                pg.mouse.move(720, 450)
+                turn_to(pg, *target)
+                i = info(pg)
+                ring = pg.evaluate("document.getElementById('dot').classList.contains('on')")
+                tip = pg.evaluate("(() => { const t = document.getElementById('tip'); return t.hidden ? null : t.textContent.trim(); })()")
+                check('T4 the camera switch lights, the dot rings and a label says what it does',
+                      i['hovered'] == 'switch' and i['lit'] == ['switch'] and ring and tip is not None and 'Change camera' in tip,
+                      f"{i['hovered']}, lit {i['lit']}, ring {ring}, label {tip!r}, at {target}")
+                pg.screenshot(path=os.path.join(SHOTS, 't4-switch.png'))
+                pg.mouse.down()
+                pg.mouse.up()
+                pg.wait_for_timeout(300)
+                i = info(pg)
+                gone = pg.evaluate("document.getElementById('tip').hidden")
+                check('T4 a real click on the switch changes the camera to behind the car, and the label goes', i['mode'] == 'chase' and gone, f"{i['mode']}, label hidden {gone}")
+                check('T4 nothing stays lit once the camera has moved away from the switch', i['lit'] == [], f"lit {i['lit']}")
+                pg.keyboard.press('c')
+                pg.wait_for_timeout(300)
+                i = info(pg)
+                check('T4 and C brings her back to her seat, still looking at the switch, so it lights again',
+                      i['mode'] == 'fp' and i['hovered'] == 'switch' and i['lit'] == ['switch'], f"{i['mode']}, {i['hovered']}, lit {i['lit']}")
+                pg.evaluate('__pp.look(0, 0)')
+                pg.wait_for_timeout(200)
+                i = info(pg)
+                gone = pg.evaluate("document.getElementById('tip').hidden")
+                check('T4 looking away puts the switch out and hides the label', i['hovered'] is None and i['lit'] == [] and gone, f"{i['hovered']}, lit {i['lit']}, label hidden {gone}")
             pg.keyboard.press('Escape')
             pg.wait_for_timeout(300)
             how = 'Esc'
@@ -244,6 +310,29 @@ def run(p):
             pg.mouse.down(); pg.mouse.up()
             pg.evaluate('__pp.step(3.2)')
             check(f'T5 {label}: a real click on the crank opens the window', info(pg)['window'] == 1, str(target))
+            pg.evaluate('__pp.freeze(false)')
+            # The camera switch with a free pointer: its label sits beside the pointer, and a click changes the camera.
+            pg.mouse.move(720, 450)
+            pg.evaluate('__pp.freeze(true)')
+            spot = centre_of(pg, 'switch') or (0, 0)
+            pg.evaluate(f'__pp.look({spot[0]}, {spot[1]}); __pp.step(1/60)')
+            pg.mouse.move(732, 456)
+            pg.evaluate('__pp.step(1/60)')
+            i = info(pg)
+            tip = pg.evaluate("(() => { const t = document.getElementById('tip'); const r = t.getBoundingClientRect(); return [t.hidden, r.left + r.width / 2, r.top]; })()")
+            check(f'T5 {label}: the camera switch shows its label beside the pointer',
+                  i['hovered'] == 'switch' and not tip[0] and abs(tip[1] - 732) <= 2 and 456 < tip[2] < 516, f"{i['hovered']}, label {tip}")
+            inside = {}
+            for corner, (x, y) in {'top left': (2, 2), 'top right': (1438, 2), 'bottom left': (2, 898), 'bottom right': (1438, 898)}.items():
+                pg.mouse.move(x, y)
+                inside[corner] = pg.evaluate("(() => { const t = document.getElementById('tip'); const r = t.getBoundingClientRect(); return !t.hidden && r.left >= 12 && r.top >= 12 && r.right <= innerWidth - 12 && r.bottom <= innerHeight - 12; })()")
+            check(f'T5 {label}: the label keeps 12 px clear of the window edge with the pointer at every corner', all(inside.values()), str(inside))
+            pg.mouse.move(732, 456)
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down(); pg.mouse.up()
+            check(f'T5 {label}: a click on it changes the camera', info(pg)['mode'] == 'chase', info(pg)['mode'])
+            if info(pg)['mode'] == 'chase':
+                pg.keyboard.press('c')
             pg.evaluate('__pp.freeze(false)')
             pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
             check(f'T5 {label}: Esc brings the card back', info(pg)['card'])
@@ -369,6 +458,50 @@ def run(p):
         m1 = info(pg)['mirrors']
         check('T8 chase: the rear-view mirror renders', m1['rear']['renders'] > m0['rear']['renders'])
         check('T8 chase: the shut makeup mirror stays still', m1['makeup']['renders'] == m0['makeup']['renders'])
+        # The two door mirrors reflect like the rear-view mirror: they draw while looked at, stand still when not, and
+        # show the road and the trees behind the car (a pane that reflects nothing is one flat colour).
+        pg.evaluate("__pp.mode('fp'); __pp.look(47, 2); document.getElementById('card').hidden = true")  # the card shows again with first person, last
+        pg.wait_for_timeout(400)
+        dr0 = info(pg)['mirrors']['doorR']
+        pg.wait_for_timeout(500)
+        dr1 = info(pg)['mirrors']['doorR']
+        check('T8 fp: her door mirror renders while looked at',
+              dr1['renders'] > dr0['renders'] and dr1['inView'] and dr1['facing'], f"{dr0['renders']} -> {dr1['renders']}")
+        x0, y0, x1, y1 = dr1['rect']
+        check('T8 fp: her door mirror is on the screen and a hand across, not a speck', 0 <= x0 and x1 <= 1440 and 0 <= y0 and y1 <= 900 and (x1 - x0) >= 60, f"rect {dr1['rect']}")
+        # The middle of the glass, clear of the bezel: shrunk by a quarter each side.
+        cx0, cy0, cx1, cy1 = x0 + (x1 - x0) // 4, y0 + (y1 - y0) // 4, x1 - (x1 - x0) // 4, y1 - (y1 - y0) // 4
+        clip = {'x': cx0, 'y': cy0, 'width': cx1 - cx0, 'height': cy1 - cy0}
+        pane = pg.screenshot(path=os.path.join(SHOTS, 't8-doormirror.png'), clip=clip)
+        pg.wait_for_timeout(600)
+        later = pg.screenshot(clip=clip)
+        n_colours, share = distinct(pane, (0, 0, cx1 - cx0, cy1 - cy0)), moved(pane, later)
+        check('T8 fp: her door mirror shows the scene behind the car, and it changes as the car drives',
+              n_colours > 40 and share > 0.05, f"{n_colours} colours in {cx1 - cx0} x {cy1 - cy0} px, {share:.0%} of them changed in 0.6 s")
+        pg.evaluate('__pp.look(-67, -5)')
+        pg.wait_for_timeout(400)
+        dl0 = info(pg)['mirrors']['doorL']
+        pg.wait_for_timeout(500)
+        dl1 = info(pg)['mirrors']['doorL']
+        check('T8 fp: his door mirror renders while looked at',
+              dl1['renders'] > dl0['renders'] and dl1['inView'], f"{dl0['renders']} -> {dl1['renders']}")
+        pg.evaluate('__pp.look(0, 40)')
+        pg.wait_for_timeout(400)
+        a = info(pg)['mirrors']
+        pg.wait_for_timeout(500)
+        b = info(pg)['mirrors']
+        check('T8 fp: looking up, away from both, both door mirrors stand still',
+              not a['doorR']['inView'] and not a['doorL']['inView'] and a['doorR']['renders'] == b['doorR']['renders'] and a['doorL']['renders'] == b['doorL']['renders'],
+              f"{a['doorR']} {a['doorL']}")
+        pg.evaluate("__pp.mode('chase')")
+        pg.wait_for_timeout(1500)
+        c0 = info(pg)['mirrors']
+        pg.wait_for_timeout(500)
+        c1 = info(pg)['mirrors']
+        check('T8 chase: the door mirrors in view of the camera render',
+              c1['doorR']['inView'] and c1['doorL']['inView'] and c1['doorR']['renders'] > c0['doorR']['renders'] and c1['doorL']['renders'] > c0['doorL']['renders'],
+              f"{c0['doorR']['renders']} -> {c1['doorR']['renders']}, {c0['doorL']['renders']} -> {c1['doorL']['renders']}")
+        check('T8 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     if wants('T9'):
