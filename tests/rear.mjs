@@ -3,11 +3,12 @@
 // The frame round the fastback window and the four bars up it (src/rear.js), built on the real pane of the
 // owner's car model: the frame must lie along the glass's edge on the cabin side, and every bar must end
 // inside it, whole, so that no bar looks as if it hangs in the air, and along the whole of its length it must
-// lie under the glass, which is not flat. The numbers are in metres, written
-// here in full: they are what the eye sees (a bar is two centimetres across, the frame three).
+// lie under the glass, which is not flat. Nothing of the frame may be out in the open, and the car itself, built
+// here on a canvas that draws nothing, must draw the frame and the rods once, on its body, with no other bar.
+// The numbers are in metres, written here in full: they are what the eye sees (a bar is two centimetres across,
+// the frame three).
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { PARTS, UNIT } from '../src/car-model.js';
 import { BAR_R, FRAME_R, edgeLoop, faceOf, rearFrame } from '../src/rear.js';
@@ -15,8 +16,13 @@ import { BAR_R, FRAME_R, edgeLoop, faceOf, rearFrame } from '../src/rear.js';
 let checks = 0;
 const test = (name, fn) => { fn(); checks++; console.log(`ok   ${name}`); };
 
-const bytes = Buffer.from(PARTS.rearWindow[0], 'base64');
-const pane = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2), (v) => v * UNIT);
+// The points of one of the model's parts, in metres: nine numbers a triangle.
+function positions(name) {
+  const bytes = Buffer.from(PARTS[name][0], 'base64');
+  return Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2), (v) => v * UNIT);
+}
+
+const pane = positions('rearWindow');
 const rear = rearFrame(pane);
 const edge = edgeLoop(pane);
 
@@ -206,10 +212,74 @@ test('the rods are whole: every triangle faces out of its rod, and none of it is
   }
 });
 
-test('the car draws these rods and no other bars', () => {
-  const source = readFileSync(new URL('../src/car.js', import.meta.url), 'utf8');
-  assert.ok(/mesh\(rear\.rods,/.test(source), 'src/car.js adds rear.rods to the body');
-  assert.ok(!/rear\.bars/.test(source), 'and makes no bars of its own from the ends of the bars');
+// ---- What the car draws. The car is built here the way the page builds it, on a canvas that draws nothing (the
+// paint on its textures is no part of this), and read back: these tests look at what the car shows, not at how
+// src/car.js is written. The page merges the car's static meshes afterwards; that is left out here.
+globalThis.location = { search: '' }; // src/util.js reads the page's address when it loads
+const quiet = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'length' ? 0 : quiet()), apply: () => quiet(), set: () => true });
+globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => quiet() }) };
+const { buildCar } = await import('../src/car.js');
+const car = buildCar(null, null);
+car.root.updateMatrixWorld(true);
+const meshes = [];
+car.root.traverse((o) => { if (o.isMesh && o.geometry.attributes.position.count > 0) meshes.push(o); });
+
+// The meshes of the car made of exactly these points (to a micrometre).
+const madeOf = (geometry) => meshes.filter((m) => {
+  const a = m.geometry.attributes.position;
+  const b = geometry.attributes.position;
+  return a.count === b.count && a.array.every((v, i) => Math.abs(v - b.array[i]) < 1e-6);
+});
+
+test('the car draws the frame and the rods once each, solid and in view, on its body where they were made', () => {
+  for (const [name, geometry] of [['frame', rear.frame], ['rods', rear.rods]]) {
+    const drawn = madeOf(geometry);
+    assert.equal(drawn.length, 1, `the car must draw the ${name} once, not ${drawn.length} times`);
+    const m = drawn[0];
+    assert.ok(m.parent === car.body, `the ${name} must be on the body, so that it bounces and sways with it`); // not assert.equal: it would print both scene graphs
+    assert.ok(m.matrix.equals(new THREE.Matrix4()), `the ${name} must be drawn where it was made, not moved, turned or scaled`);
+    for (let o = m; o; o = o.parent) assert.ok(o.visible, `the ${name} must be in view`);
+    assert.ok(!m.material.transparent && m.material.opacity === 1, `the ${name} must be solid, not glass`);
+  }
+});
+
+test('the car draws no other bar: nothing else it draws is a thin straight tube along the line from a bar\'s foot to its top', () => {
+  const rods = madeOf(rear.rods)[0];
+  const at = new THREE.Vector3();
+  for (const m of meshes) {
+    if (m === rods) continue;
+    const p = m.geometry.attributes.position;
+    for (const { foot, top } of rear.bars) {
+      const line = new THREE.Line3(foot, top);
+      let hugs = true;
+      for (let i = 0; i < p.count && hugs; i++) {
+        at.fromBufferAttribute(p, i);
+        m.localToWorld(at);
+        hugs = line.closestPointToPoint(at, true, spot).distanceTo(at) < BAR_R * 1.5;
+      }
+      assert.ok(!hugs, `a mesh of the car is a straight bar from (${foot.toArray().map((x) => x.toFixed(2))}) to (${top.toArray().map((x) => x.toFixed(2))}): it would come out through the glass`);
+    }
+  }
+});
+
+test('no part of the frame is out in the open: along the way the glass faces, the glass or the body\'s own skin is over every point of it', () => {
+  const skin = [];
+  for (const name of Object.keys(PARTS)) {
+    const a = positions(name);
+    for (let i = 0; i < a.length; i += 9) skin.push([0, 3, 6].map((o) => new THREE.Vector3(a[i + o], a[i + o + 1], a[i + o + 2])));
+  }
+  const positionsOfFrame = rear.frame.attributes.position;
+  const closest = new THREE.Vector3();
+  let seen = 0;
+  for (let i = 0; i < positionsOfFrame.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(positionsOfFrame, i);
+    ray.set(v, rear.face);
+    if (skin.some(([a, b, c]) => ray.intersectTriangle(a, b, c, false, spot))) { seen++; continue; }
+    // Nothing is over it: all right only where the frame's path strays out past the pane's own edge, by up to 2 mm.
+    const gap = Math.min(...skin.map((t) => new THREE.Triangle(...t).closestPointToPoint(v, closest).distanceTo(v)));
+    assert.ok(gap < 0.002, `a point of the frame at (${v.toArray().map((x) => x.toFixed(3))}) is in the open: nothing is over it, and the nearest skin is ${(gap * 1000).toFixed(1)} mm away`);
+  }
+  assert.ok(seen > positionsOfFrame.count * 0.9, `${seen} of ${positionsOfFrame.count} points of the frame have the glass or the body over them`);
 });
 
 console.log(`${checks} checks passed`);
