@@ -4,6 +4,7 @@ import { std, mesh, box, limb, placeLimb, wobble, seg, rng } from './util.js';
 import { surfaces, boxUVs, PLAIN, TILE } from './surfaces.js';
 import { UNIT, PARTS, FRONT_WHEEL, REAR_WHEEL } from './car-model.js';
 import { rearFrame, BAR_R } from './rear.js';
+import { doorMirror } from './doormirror.js';
 
 // The car, in car space: +x right (passenger side), +y up, -z forward.
 // The shell is the owner's model, a 1970s mid-engined coupe, cut into painted parts by
@@ -238,23 +239,10 @@ export function buildCar(env, gloss) {
     holder.position.set(BELT_X * v, BELT * v, 0);
   }
 
-  // ---- Door mirrors behind the windscreen pillars, and chrome door handles.
-  const silvered = std('#5c6f84', 0.08, 0.9, { envMap: env });
-  // A rounded rectangle given some depth: the mirror's shell, rim and glass.
-  const lozenge = (w, h, r, d) => {
-    const s = new THREE.Shape();
-    for (const [i, [cx, cy]] of [[1, -1], [1, 1], [-1, 1], [-1, -1]].entries()) {
-      s.absarc(cx * (w / 2 - r), cy * (h / 2 - r), r, ((i - 1) * Math.PI) / 2, (i * Math.PI) / 2);
-    }
-    return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false, curveSegments: 3 });
-  };
+  // ---- Door mirrors behind the windscreen pillars, which reflect (src/doormirror.js), and chrome door handles.
+  const doorMirrors = {};
   for (const side of [-1, 1]) {
-    const foot = new THREE.Vector3(side * 0.86, 0.9, -0.02);
-    const head = new THREE.Vector3(side * 0.99, 0.985, -0.03);
-    placeLimb(limb(black, 0.02, 0.014, body, 6), foot, head);
-    mesh(lozenge(0.15, 0.096, 0.032, 0.055), black, head.x, head.y + 0.015, head.z - 0.028, body);
-    mesh(lozenge(0.14, 0.086, 0.028, 0.007), chrome, head.x, head.y + 0.015, head.z + 0.027, body);
-    mesh(lozenge(0.118, 0.066, 0.02, 0.004), silvered, head.x, head.y + 0.015, head.z + 0.033, body);
+    doorMirrors[side < 0 ? 'left' : 'right'] = doorMirror(body, side, { paint, black }).mirror;
     box(0.016, 0.026, 0.13, chrome, side * 0.903, 0.775, 0.65, body);
   }
 
@@ -307,5 +295,5 @@ export function buildCar(env, gloss) {
 
   const ROOF_Y = 1.3; // the visors and the rear-view mirror hang from here
   const RF = -0.14; // u of the roof's front edge
-  return { root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF };
+  return { root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors };
 }

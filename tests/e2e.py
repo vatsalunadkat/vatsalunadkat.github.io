@@ -12,7 +12,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URL = 'file://' + os.path.join(ROOT, 'dist', 'index.html')
+URL = os.environ.get('PP_URL') or 'file://' + os.path.join(ROOT, 'dist', 'index.html')  # PP_URL: another build, for the mutation checks
 args = sys.argv[1:]
 HEADED = '--headed' in args
 SHOTS = args[args.index('--shots') + 1] if '--shots' in args else os.path.join(ROOT, 'tests', 'shots')
@@ -58,6 +58,21 @@ def colours(png, box=None):
         im = im.crop(box)
     raw = im.resize((160, 100)).tobytes()
     return len({raw[i:i + 3] for i in range(0, len(raw), 3)})
+
+
+def distinct(png, box):
+    """How many different colours a crop holds, at the screen's own resolution (a flat pane has a handful).
+    Not `colours`, which first scales to 160 x 100: on a crop of 45 px that invents blended colours."""
+    im = Image.open(io.BytesIO(png)).convert('RGB').crop(box)
+    raw = im.tobytes()
+    return len({raw[i:i + 3] for i in range(0, len(raw), 3)})
+
+
+def moved(a, b, tol=12):
+    """The share of pixels (0 to 1) that differ by more than `tol` in some colour, between two pictures of one size."""
+    pa, pb = Image.open(io.BytesIO(a)).convert('RGB').tobytes(), Image.open(io.BytesIO(b)).convert('RGB').tobytes()
+    n = len(pa) // 3
+    return sum(1 for i in range(n) if max(abs(pa[3 * i + k] - pb[3 * i + k]) for k in range(3)) > tol) / n
 
 
 def find(pg, part):
@@ -369,6 +384,50 @@ def run(p):
         m1 = info(pg)['mirrors']
         check('T8 chase: the rear-view mirror renders', m1['rear']['renders'] > m0['rear']['renders'])
         check('T8 chase: the shut makeup mirror stays still', m1['makeup']['renders'] == m0['makeup']['renders'])
+        # The two door mirrors reflect like the rear-view mirror: they draw while looked at, stand still when not, and
+        # show the road and the trees behind the car (a pane that reflects nothing is one flat colour).
+        pg.evaluate("__pp.mode('fp'); __pp.look(47, 2); document.getElementById('card').hidden = true")  # the card shows again with first person, last
+        pg.wait_for_timeout(400)
+        dr0 = info(pg)['mirrors']['doorR']
+        pg.wait_for_timeout(500)
+        dr1 = info(pg)['mirrors']['doorR']
+        check('T8 fp: her door mirror renders while looked at',
+              dr1['renders'] > dr0['renders'] and dr1['inView'] and dr1['facing'], f"{dr0['renders']} -> {dr1['renders']}")
+        x0, y0, x1, y1 = dr1['rect']
+        check('T8 fp: her door mirror is on the screen and a hand across, not a speck', 0 <= x0 and x1 <= 1440 and 0 <= y0 and y1 <= 900 and (x1 - x0) >= 60, f"rect {dr1['rect']}")
+        # The middle of the glass, clear of the bezel: shrunk by a quarter each side.
+        cx0, cy0, cx1, cy1 = x0 + (x1 - x0) // 4, y0 + (y1 - y0) // 4, x1 - (x1 - x0) // 4, y1 - (y1 - y0) // 4
+        clip = {'x': cx0, 'y': cy0, 'width': cx1 - cx0, 'height': cy1 - cy0}
+        pane = pg.screenshot(path=os.path.join(SHOTS, 't8-doormirror.png'), clip=clip)
+        pg.wait_for_timeout(600)
+        later = pg.screenshot(clip=clip)
+        n_colours, share = distinct(pane, (0, 0, cx1 - cx0, cy1 - cy0)), moved(pane, later)
+        check('T8 fp: her door mirror shows the scene behind the car, and it changes as the car drives',
+              n_colours > 40 and share > 0.05, f"{n_colours} colours in {cx1 - cx0} x {cy1 - cy0} px, {share:.0%} of them changed in 0.6 s")
+        pg.evaluate('__pp.look(-67, -5)')
+        pg.wait_for_timeout(400)
+        dl0 = info(pg)['mirrors']['doorL']
+        pg.wait_for_timeout(500)
+        dl1 = info(pg)['mirrors']['doorL']
+        check('T8 fp: his door mirror renders while looked at',
+              dl1['renders'] > dl0['renders'] and dl1['inView'], f"{dl0['renders']} -> {dl1['renders']}")
+        pg.evaluate('__pp.look(0, 40)')
+        pg.wait_for_timeout(400)
+        a = info(pg)['mirrors']
+        pg.wait_for_timeout(500)
+        b = info(pg)['mirrors']
+        check('T8 fp: looking up, away from both, both door mirrors stand still',
+              not a['doorR']['inView'] and not a['doorL']['inView'] and a['doorR']['renders'] == b['doorR']['renders'] and a['doorL']['renders'] == b['doorL']['renders'],
+              f"{a['doorR']} {a['doorL']}")
+        pg.evaluate("__pp.mode('chase')")
+        pg.wait_for_timeout(1500)
+        c0 = info(pg)['mirrors']
+        pg.wait_for_timeout(500)
+        c1 = info(pg)['mirrors']
+        check('T8 chase: the door mirrors in view of the camera render',
+              c1['doorR']['inView'] and c1['doorL']['inView'] and c1['doorR']['renders'] > c0['doorR']['renders'] and c1['doorL']['renders'] > c0['doorL']['renders'],
+              f"{c0['doorR']['renders']} -> {c1['doorR']['renders']}, {c0['doorL']['renders']} -> {c1['doorL']['renders']}")
+        check('T8 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     if wants('T9'):
