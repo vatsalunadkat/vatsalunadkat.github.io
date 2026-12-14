@@ -49,6 +49,14 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
     lockBlockedUntil: 0, pending: false, fps: false,
   };
 
+  // The label that names the camera switch: under the dot while the pointer is locked, beside the pointer while it is free.
+  const cursor = { x: 0, y: 0 };
+  function placeTip() {
+    const free = s.looking === 'drag';
+    ui.tip.style.setProperty('--tx', free ? `${cursor.x}px` : '');
+    ui.tip.style.setProperty('--ty', free ? `${cursor.y + 30}px` : '');
+  }
+
   // ---- The card, the dot and the corner button follow the state after every change.
   function refresh() {
     const card = s.mode === 'fp' && s.looking === 'idle';
@@ -56,6 +64,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
     ui.dot.hidden = !(s.mode === 'fp' && s.looking === 'locked');
     ui.dot.classList.toggle('on', s.looking === 'locked' && !!s.hovered);
     ui.cam.textContent = s.mode === 'fp' ? 'Behind the car' : 'Passenger seat';
+    ui.tip.hidden = s.hovered !== 'switch';
+    if (!ui.tip.hidden) placeTip();
     canvas.style.cursor = s.mode === 'fp' && s.looking === 'drag' && s.hovered ? 'pointer' : '';
   }
 
@@ -108,6 +118,9 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
   let drag = null;
   canvas.addEventListener('mousemove', (e) => {
     pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    cursor.x = e.clientX;
+    cursor.y = e.clientY;
+    if (!ui.tip.hidden) placeTip();
     if (s.mode !== 'fp') return;
     if (s.looking === 'locked') turn(e.movementX, e.movementY);
     else if (s.looking === 'drag' && drag) {
@@ -147,6 +160,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
       chaseAim();
       chase.position.copy(aim);
     }
+    tint(s.hovered, false);
     s.hovered = null;
     refresh();
   }
@@ -155,19 +169,25 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit];
+  const targets = [interior.crankHit, interior.visorHit, interior.switchHit];
   const CENTRE = new THREE.Vector2(0, 0);
 
   function act() {
     if (s.hovered === 'crank') s.winTarget = s.winTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
+    else if (s.hovered === 'switch') setMode('chase');
   }
 
+  // What lights up for each part when she points at it.
+  const glow = {
+    crank: [interior.crankMats.arm, interior.crankMats.knob],
+    visor: [interior.visorMats.passenger],
+    switch: [interior.switchMats.metal],
+  };
   function tint(part, on) {
-    const c = on ? HOVER : BLACK;
-    if (part === 'crank') { interior.crankMats.arm.emissive.copy(c); interior.crankMats.knob.emissive.copy(c); }
-    if (part === 'visor') interior.visorMats.passenger.emissive.copy(c);
+    for (const m of glow[part] ?? []) m.emissive.copy(on ? HOVER : BLACK);
   }
+  const lit = () => Object.keys(glow).filter((part) => glow[part].some((m) => m.emissive.r > 0.01));
 
   function hover() {
     let hit = null;
@@ -220,6 +240,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
     eyes, chase, state: s, update, resize, refresh, setMode,
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),
+    lit,
     look(yawDeg, pitchDeg) {
       s.yaw = clamp(deg(yawDeg), -YAW_MAX, YAW_MAX);
       s.pitch = clamp(deg(pitchDeg), PITCH_MIN, PITCH_MAX);

@@ -85,6 +85,21 @@ def find(pg, part):
     return None
 
 
+def centre_of(pg, part):
+    """The middle of the part's hit region: `find`'s first hit sits at its edge, so average every direction within 4 degrees of it that also hits."""
+    first = find(pg, part)
+    if not first:
+        return None
+    hits = []
+    for dp in range(-8, 9):
+        for dy in range(-8, 9):
+            yaw, pitch = first[0] + dy * 0.5, first[1] + dp * 0.5
+            pg.evaluate(f'__pp.look({yaw}, {pitch}); __pp.step(1/60)')
+            if info(pg)['hovered'] == part:
+                hits.append((yaw, pitch))
+    return (sum(h[0] for h in hits) / len(hits), sum(h[1] for h in hits) / len(hits))
+
+
 def turn_to(pg, yaw, pitch):
     """Reach a look direction by real mouse movement (0.0022 rad per pixel)."""
     i = info(pg)
@@ -181,6 +196,42 @@ def run(p):
                     pg.screenshot(path=os.path.join(SHOTS, shot))
                     pg.evaluate(f'__pp.visorTo(0); __pp.step(1/60)')
                 pg.evaluate('__pp.freeze(false)')
+            # The CAM switch on the console: pointing at it lights it and says what it does, and a click changes the camera.
+            pg.evaluate('__pp.look(0, 0)')
+            pg.wait_for_timeout(150)
+            check('T4 no label while she points at nothing', pg.evaluate("document.getElementById('tip').hidden"))
+            pg.evaluate('__pp.freeze(true)')
+            target = centre_of(pg, 'switch')
+            pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+            if not target:
+                check('T4 the camera switch can be found', False)
+            else:
+                pg.mouse.move(720, 450)
+                turn_to(pg, *target)
+                i = info(pg)
+                ring = pg.evaluate("document.getElementById('dot').classList.contains('on')")
+                tip = pg.evaluate("(() => { const t = document.getElementById('tip'); return t.hidden ? null : t.textContent.trim(); })()")
+                check('T4 the camera switch lights, the dot rings and a label says what it does',
+                      i['hovered'] == 'switch' and i['lit'] == ['switch'] and ring and tip is not None and 'Change camera' in tip,
+                      f"{i['hovered']}, lit {i['lit']}, ring {ring}, label {tip!r}, at {target}")
+                pg.screenshot(path=os.path.join(SHOTS, 't4-switch.png'))
+                pg.mouse.down()
+                pg.mouse.up()
+                pg.wait_for_timeout(300)
+                i = info(pg)
+                gone = pg.evaluate("document.getElementById('tip').hidden")
+                check('T4 a real click on the switch changes the camera to behind the car, and the label goes', i['mode'] == 'chase' and gone, f"{i['mode']}, label hidden {gone}")
+                check('T4 nothing stays lit once the camera has moved away from the switch', i['lit'] == [], f"lit {i['lit']}")
+                pg.keyboard.press('c')
+                pg.wait_for_timeout(300)
+                i = info(pg)
+                check('T4 and C brings her back to her seat, still looking at the switch, so it lights again',
+                      i['mode'] == 'fp' and i['hovered'] == 'switch' and i['lit'] == ['switch'], f"{i['mode']}, {i['hovered']}, lit {i['lit']}")
+                pg.evaluate('__pp.look(0, 0)')
+                pg.wait_for_timeout(200)
+                i = info(pg)
+                gone = pg.evaluate("document.getElementById('tip').hidden")
+                check('T4 looking away puts the switch out and hides the label', i['hovered'] is None and i['lit'] == [] and gone, f"{i['hovered']}, lit {i['lit']}, label hidden {gone}")
             pg.keyboard.press('Escape')
             pg.wait_for_timeout(300)
             how = 'Esc'
@@ -259,6 +310,22 @@ def run(p):
             pg.mouse.down(); pg.mouse.up()
             pg.evaluate('__pp.step(3.2)')
             check(f'T5 {label}: a real click on the crank opens the window', info(pg)['window'] == 1, str(target))
+            pg.evaluate('__pp.freeze(false)')
+            # The camera switch with a free pointer: its label sits beside the pointer, and a click changes the camera.
+            pg.mouse.move(720, 450)
+            pg.evaluate('__pp.freeze(true)')
+            spot = centre_of(pg, 'switch') or (0, 0)
+            pg.evaluate(f'__pp.look({spot[0]}, {spot[1]}); __pp.step(1/60)')
+            pg.mouse.move(732, 456)
+            pg.evaluate('__pp.step(1/60)')
+            i = info(pg)
+            tip = pg.evaluate("(() => { const t = document.getElementById('tip'); const r = t.getBoundingClientRect(); return [t.hidden, r.left + r.width / 2, r.top]; })()")
+            check(f'T5 {label}: the camera switch shows its label beside the pointer',
+                  i['hovered'] == 'switch' and not tip[0] and abs(tip[1] - 732) <= 2 and 456 < tip[2] < 516, f"{i['hovered']}, label {tip}")
+            pg.mouse.down(); pg.mouse.up()
+            check(f'T5 {label}: a click on it changes the camera', info(pg)['mode'] == 'chase', info(pg)['mode'])
+            if info(pg)['mode'] == 'chase':
+                pg.keyboard.press('c')
             pg.evaluate('__pp.freeze(false)')
             pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
             check(f'T5 {label}: Esc brings the card back', info(pg)['card'])

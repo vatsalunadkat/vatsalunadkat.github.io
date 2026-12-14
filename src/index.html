@@ -11,8 +11,8 @@
 /* VOICE: calm, sunny, nothing on screen but the drive.
    IDEA: the passenger seat of an old car on a long summer road.
    PICTURE: the whole window is the three.js scene.
-   COLOUR and TYPE: cream, deep violet ink and one sunny yellow, in Nunito, on the card and the camera button only.
-   LAYOUT: a full-window canvas; one card in the middle at load; one button bottom right. */
+   COLOUR and TYPE: cream, deep violet ink and one sunny yellow, in Nunito, on the card, the camera button and the label that names the camera switch.
+   LAYOUT: a full-window canvas; one card in the middle at load; one button bottom right; a pill under the dot while she points at the camera switch. */
 /*FONT*/
 :root{color-scheme:light dark;
   --bg:light-dark(#fbf7f2,#15122a);--panel:light-dark(#ffffff,#211c39);--fg:light-dark(#2a2238,#f3eeff);
@@ -37,6 +37,10 @@ button:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
 button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--line);box-shadow:none;cursor:default}
 #fps{position:fixed;left:16px;top:16px;padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:600}
 #fps[hidden]{display:none}
+#tip{position:fixed;left:clamp(80px,var(--tx,50%),calc(100% - 80px));top:var(--ty,calc(50% + 28px));transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);
+  font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none}
+#tip[hidden]{display:none}
+#tip kbd{font:800 12px/1.5 var(--rounded);margin-left:6px;padding:0 6px;border:2px solid var(--edge);border-radius:6px;background:var(--bg)}
 .key:active{transform:translateY(3px);box-shadow:none}
 .plain{background:var(--panel);color:var(--fg);border:2px solid var(--edge)}
 .key:hover:not(:disabled){background:color-mix(in srgb,var(--key) 85%,#fff)}
@@ -57,12 +61,13 @@ button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--li
 <div id="dot" hidden></div>
 <section id="card" class="card" aria-labelledby="card-h">
   <h1 id="card-h">Passenger princess</h1>
-  <p id="card-p">Move the mouse to look around. Click the window crank or the sun visor.</p>
+  <p id="card-p">Move the mouse to look around. Click the window crank, the sun visor or the CAM switch.</p>
   <button id="go" class="key" type="button">Look around</button>
   <p class="hint">Esc gives you the pointer back. C switches to the camera behind the car.</p>
 </section>
 <button id="cam" class="plain" type="button">Behind the car</button>
 <div id="fps" hidden aria-live="off">0 fps</div>
+<div id="tip" hidden>Change camera <kbd>C</kbd></div>
 <script>/*BUNDLE*/</script>
 </body>
 </html>

@@ -13,7 +13,7 @@ import { buildPost } from './post.js';
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
 const $ = (id) => document.getElementById(id);
-const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), text: $('card-p') };
+const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), text: $('card-p') };
 const canvas = $('c');
 
 let renderer = null;
@@ -293,7 +293,7 @@ function run(renderer) {
       const b = forest.bounds();
       return {
         mode: s.mode, looking: s.looking, yaw: r2(THREE.MathUtils.radToDeg(s.yaw)), pitch: r2(THREE.MathUtils.radToDeg(s.pitch)),
-        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, card: !ui.card.hidden,
+        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
         chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
         trees: b.trees, frameTriangles: ri.triangles, calls: viewCalls,
