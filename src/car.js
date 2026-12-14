@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { std, mesh, box, limb, placeLimb, wobble, seg, rng } from './util.js';
 import { surfaces, boxUVs, PLAIN, TILE } from './surfaces.js';
 import { UNIT, PARTS, FRONT_WHEEL, REAR_WHEEL } from './car-model.js';
+import { rearFrame, BAR_R } from './rear.js';
 
 // The car, in car space: +x right (passenger side), +y up, -z forward.
 // The shell is the owner's model, a 1970s mid-engined coupe, cut into painted parts by
@@ -275,19 +276,12 @@ export function buildCar(env, gloss) {
     placeLimb(limb(black, 0.006, 0.006, body, 4), a, b);
   }
 
-  // ---- Four bars up the inside of the rear window, splayed, as in the owner's pictures.
-  const rearPane = new THREE.Mesh(shapes.rearWindow, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-  const underRear = (x, z) => {
-    ray.set(new THREE.Vector3(x, 0.8, z), new THREE.Vector3(0, 1, 0));
-    const hit = ray.intersectObject(rearPane)[0];
-    return hit ? hit.point.clone().add(new THREE.Vector3(0, -0.014, -0.008)) : null;
-  };
+  // ---- A dark frame round the rear window and four bars up the inside of it, splayed, as in the owner's pictures:
+  // the frame lies along the glass's own edge and every bar ends inside it, so that nothing hangs loose (src/rear.js).
+  const rear = rearFrame(shapes.rearWindow.attributes.position.array);
+  mesh(rear.frame, black, 0, 0, 0, body);
   const barMetal = std('#4a4e57', 0.35, 0.8, { envMap: env });
-  for (const x of [-0.29, -0.097, 0.097, 0.29]) {
-    const foot = underRear(x * 1.12, 1.44);
-    const head = underRear(x * 0.86, 0.828);
-    if (foot && head) placeLimb(limb(barMetal, 0.01, 0.01, body, 6), foot, head);
-  }
+  for (const { top, foot } of rear.bars) placeLimb(limb(barMetal, BAR_R, BAR_R, body, 6), foot, top);
 
   // ---- Wheels: they stay on the road while the body moves.
   const wheels = [];
