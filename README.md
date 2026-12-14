@@ -16,7 +16,7 @@ npm run build        # writes dist/index.html and dist/favicon.png
 uv run --with playwright --with pillow python tests/e2e.py   # needs Google Chrome
 node tests/tiles.mjs   # no browser: a shape on a repeating canvas tile comes out the same in every copy
 node tests/drive.mjs   # no browser: the driving model (wheel, heading, lane, speed) is consistent and steady at any frame rate
-node tests/rear.mjs   # no browser: the rear window's frame follows the glass's edge and every bar ends inside it
+node tests/rear.mjs   # no browser: the rear window's frame follows the glass's edge, every bar ends inside it and stays under the glass along its whole length
 node tests/doormirror.mjs   # no browser: each door mirror's pod, bezel and pane are whole, and each seat sees straight back in its near mirror
 ```
 

@@ -2,11 +2,17 @@ import * as THREE from 'three';
 
 // The frame round the fastback window and the four bars up the inside of it, built from the glass's
 // own edge: the frame lies along that edge, and every bar ends inside the frame, so nothing floats.
+// The glass is not flat (it dips between the roof and the middle of the window), so each bar is the
+// shortest path under the glass from its foot to its top, instead of running straight, where it would
+// come out through the glass.
 
 export const FRAME_R = 0.016; // the frame's radius
 export const BAR_R = 0.01; // a bar's radius: smaller than the frame's, so that a bar's end is lost in it
 const SHIFT = FRAME_R + 0.001; // how far under the glass the frame's middle lies: all of it is on the cabin side
 const SIDES = 6;
+const BAR_SIDES = 6;
+const BAR_STEP = 0.015; // how far apart (m) the rings along a bar are: a bar may bend at any of them
+const OUTSIDE = 0.3; // how far outside the glass (m) the search for it starts
 const THIN = 0.002; // how far (m) the frame's path may stray from the glass's edge: invisible on a tube three centimetres across
 
 // The edge of a triangle soup (nine numbers a triangle) as one closed loop of points in order:
@@ -152,6 +158,92 @@ function sweep(loop, face) {
   return g;
 }
 
+// A pane's triangles, from the flat list of nine numbers a triangle.
+function trianglesOf(p) {
+  const out = [];
+  for (let i = 0; i < p.length; i += 9) out.push([0, 3, 6].map((o) => new THREE.Vector3(p[i + o], p[i + o + 1], p[i + o + 2])));
+  return out;
+}
+
+// How far (m) the glass is above a point, the way the glass faces; negative where the point is above the glass, null
+// where there is no glass over it or under it. Seen from OUTSIDE the glass, the first triangle the ray meets is the glass.
+function glassAbove(glass, point, face) {
+  const out = point.clone().addScaledVector(face, OUTSIDE);
+  const ray = new THREE.Ray(out, face.clone().negate());
+  const hit = new THREE.Vector3();
+  let first = Infinity;
+  for (const [a, b, c] of glass) if (ray.intersectTriangle(a, b, c, false, hit)) first = Math.min(first, out.distanceTo(hit));
+  return first === Infinity ? null : OUTSIDE - first;
+}
+
+// A bar's path, from its foot to its top: the shortest way between its two ends that stays SHIFT under the glass, the
+// same depth as the frame's middle line, as a string pulled tight under the glass would lie: straight, except where the
+// glass dips and the bar has to bend to stay under it. The glass is not flat (it dips between the roof and the middle of
+// the window), and a bar straight from end to end would come out through it there.
+function follow(foot, top, glass, face) {
+  const n = Math.max(2, Math.round(foot.distanceTo(top) / BAR_STEP));
+  const chord = (i) => foot.clone().lerp(top, i / n);
+  const high = []; // how far the glass is above the straight line from the foot to the top, ring by ring
+  for (let i = 0; i <= n; i++) high.push(i === 0 || i === n ? SHIFT : (glassAbove(glass, chord(i), face) ?? SHIFT));
+  // The lowest convex line under all those heights (a monotone chain): the string, touching the glass where it must.
+  const touch = [];
+  for (let i = 0; i <= n; i++) {
+    while (touch.length >= 2) {
+      const a = touch[touch.length - 2];
+      const b = touch[touch.length - 1];
+      if ((high[b] - high[a]) * (i - a) < (high[i] - high[a]) * (b - a)) break;
+      touch.pop();
+    }
+    touch.push(i);
+  }
+  const level = new Array(n + 1);
+  for (let k = 0; k < touch.length - 1; k++) {
+    const [a, b] = [touch[k], touch[k + 1]];
+    for (let i = a; i <= b; i++) level[i] = high[a] + ((high[b] - high[a]) * (i - a)) / (b - a);
+  }
+  return level.map((l, i) => chord(i).addScaledVector(face, l - SHIFT));
+}
+
+// The bars as tubes of BAR_SIDES sides and radius BAR_R, one along each path, in one geometry. A ring is turned to the
+// bend it is on and made taller across it, so that the bar keeps its thickness; the ends are open, inside the frame.
+function tubes(paths, face) {
+  const position = [];
+  const index = [];
+  for (const path of paths) {
+    const base = position.length / 3;
+    const last = path.length - 1;
+    for (let i = 0; i <= last; i++) {
+      const before = path[i].clone().sub(path[Math.max(0, i - 1)]);
+      const after = path[Math.min(last, i + 1)].clone().sub(path[i]);
+      if (i === 0) before.copy(after);
+      if (i === last) after.copy(before);
+      before.normalize();
+      after.normalize();
+      const t = before.clone().add(after).normalize();
+      const side = new THREE.Vector3().crossVectors(t, face).normalize();
+      const lift = new THREE.Vector3().crossVectors(side, t);
+      const miter = 1 / Math.max(0.4, t.dot(before));
+      for (let k = 0; k < BAR_SIDES; k++) {
+        const a = (k * 2 * Math.PI) / BAR_SIDES;
+        const q = path[i].clone().addScaledVector(side, Math.cos(a) * BAR_R).addScaledVector(lift, Math.sin(a) * BAR_R * miter);
+        position.push(q.x, q.y, q.z);
+      }
+    }
+    for (let i = 0; i < last; i++) {
+      for (let k = 0; k < BAR_SIDES; k++) {
+        const a = base + i * BAR_SIDES + k;
+        const b = base + i * BAR_SIDES + ((k + 1) % BAR_SIDES);
+        index.push(a, a + BAR_SIDES, b, b, a + BAR_SIDES, b + BAR_SIDES);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
 // Where the loop crosses the plane x = x0: the crossing nearest the front of the car (the top of the
 // window) and the one nearest the back (its foot).
 function across(loop, x0) {
@@ -167,17 +259,18 @@ function across(loop, x0) {
   return { top: hits[0], foot: hits[hits.length - 1] };
 }
 
-// The frame (a geometry) and the bars (an end each at the top and at the foot of the window), from
-// the pane's triangles. The bars fan out toward the foot, as in the owner's pictures.
+// The frame and the bars (each a geometry), from the pane's triangles; and for each bar its ends, an end at the top
+// and one at the foot of the window, and its path between them. The bars fan out toward the foot, as in the owner's pictures.
 export function rearFrame(p, { tops = [-0.3, -0.1, 0.1, 0.3], foots = [-0.39, -0.13, 0.13, 0.39] } = {}) {
   const face = faceOf(p);
+  const glass = trianglesOf(p);
   const edge = unfold(thin(edgeLoop(p), THIN));
   const loop = edge.map((q) => q.clone().addScaledVector(face, -SHIFT));
   const bars = [];
   for (let i = 0; i < tops.length; i++) {
     const top = across(loop, tops[i])?.top;
     const foot = across(loop, foots[i])?.foot;
-    if (top && foot) bars.push({ top, foot });
+    if (top && foot) bars.push({ top, foot, path: follow(foot, top, glass, face) });
   }
-  return { frame: sweep(loop, face), loop, face, bars };
+  return { frame: sweep(loop, face), rods: tubes(bars.map((b) => b.path), face), loop, face, bars };
 }

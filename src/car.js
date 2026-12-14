@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { std, mesh, box, limb, placeLimb, wobble, seg, rng } from './util.js';
 import { surfaces, boxUVs, PLAIN, TILE } from './surfaces.js';
 import { UNIT, PARTS, FRONT_WHEEL, REAR_WHEEL } from './car-model.js';
-import { rearFrame, BAR_R } from './rear.js';
+import { rearFrame } from './rear.js';
 import { doorMirror } from './doormirror.js';
 
 // The car, in car space: +x right (passenger side), +y up, -z forward.
@@ -265,11 +265,12 @@ export function buildCar(env, gloss) {
   }
 
   // ---- A dark frame round the rear window and four bars up the inside of it, splayed, as in the owner's pictures:
-  // the frame lies along the glass's own edge and every bar ends inside it, so that nothing hangs loose (src/rear.js).
+  // the frame lies along the glass's own edge and every bar ends inside it, so that nothing hangs loose, and each
+  // bar is the shortest path under the glass between its ends, so that none comes out through it (src/rear.js).
   const rear = rearFrame(shapes.rearWindow.attributes.position.array);
   mesh(rear.frame, black, 0, 0, 0, body);
   const barMetal = std('#4a4e57', 0.35, 0.8, { envMap: env });
-  for (const { top, foot } of rear.bars) placeLimb(limb(barMetal, BAR_R, BAR_R, body, 6), foot, top);
+  mesh(rear.rods, barMetal, 0, 0, 0, body);
 
   // ---- Wheels: they stay on the road while the body moves.
   const wheels = [];
