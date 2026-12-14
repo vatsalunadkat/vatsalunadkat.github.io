@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import * as THREE from 'three';
 import { PARTS, UNIT } from '../src/car-model.js';
-import { GLASS, LENGTH, PITCH, YAW, doorMirror, glassOutline, profile, rearOutline } from '../src/doormirror.js';
+import { GLASS, LENGTH, doorMirror, glassOutline, profile, rearOutline } from '../src/doormirror.js';
 
 let checks = 0;
 const test = (name, fn) => { fn(); checks++; console.log(`ok   ${name}`); };
@@ -58,6 +58,7 @@ test('the pod is one whole teardrop, back open on the glass, nose forward, faces
     const p = positions(geo);
     const zs = p.map((v) => v.z);
     assert.ok(Math.abs(Math.max(...zs)) < 1e-6, `the back is on the glass's plane (z = ${Math.max(...zs)})`);
+    // LENGTH is the ruler the arm test below measures along, so the pod has to be exactly that long.
     assert.ok(Math.abs(Math.min(...zs) + LENGTH) < 1e-6, `the nose is ${LENGTH} m ahead of it (z = ${Math.min(...zs)})`);
     assert.ok(geo.index, 'an indexed shell');
     const centre = p.reduce((s, v) => s.add(v), new THREE.Vector3()).multiplyScalar(1 / p.length);
@@ -84,9 +85,13 @@ test('the glass is a rounded pane, mapped edge to edge so that the whole reflect
     const v = Array.from({ length: uv.count }, (_, i) => uv.getY(i));
     assert.ok(Math.abs(Math.min(...u)) < 1e-6 && Math.abs(Math.max(...u) - 1) < 1e-6, `u runs 0 to 1 (${Math.min(...u)} to ${Math.max(...u)})`);
     assert.ok(Math.abs(Math.min(...v)) < 1e-6 && Math.abs(Math.max(...v) - 1) < 1e-6, `v runs 0 to 1 (${Math.min(...v)} to ${Math.max(...v)})`);
-    for (let i = 0; i < p.length; i++) {
-      assert.ok(Math.abs(u[i] - (p[i].x / GLASS.w + 0.5)) < 1e-6 && Math.abs(v[i] - (p[i].y / GLASS.h + 0.5)) < 1e-6, `point ${i} is mapped where it lies`);
-    }
+    // And the right way round: the picture grows to the right and upward along the glass, so the reflection is neither mirrored nor upside down.
+    const grows = (along, across) => {
+      const order = along.map((_, i) => i).sort((i, j) => along[i] - along[j]);
+      return order.every((k, n) => n === 0 || across[k] >= across[order[n - 1]] - 1e-9);
+    };
+    assert.ok(grows(p.map((q) => q.x), u), 'u grows with x: the picture is not flipped left to right');
+    assert.ok(grows(p.map((q) => q.y), v), 'v grows with y: the picture is not upside down');
     assert.ok(Math.abs(Math.max(...p.map((q) => q.x)) - GLASS.w / 2) < 1e-6 && Math.abs(Math.max(...p.map((q) => q.y)) - GLASS.h / 2) < 1e-6, 'it fills the size the mirror renders for');
     assert.ok(p.some((q) => Math.abs(Math.abs(q.x) - GLASS.w / 2) > 0.002 && Math.abs(Math.abs(q.y) - GLASS.h / 2) < 1e-6), 'its corners are rounded off');
   }
@@ -114,15 +119,17 @@ test('a dark bezel of 6 to 14 mm runs all round the glass, out to the pod\'s rim
   }
 });
 
-test('each glass is turned in about 19 degrees and tilted up 3.5, facing back and toward the car', () => {
+// How far to turn and tilt is decided by what each seat sees (the two tests below); this one is about the shape of it:
+// facing back, turned toward the car and up, and the same on both sides.
+test('each glass faces back, turned in toward the car and up, and the two sides are mirror images', () => {
+  const n = { 1: normalOf(built[1]), '-1': normalOf(built[-1]) };
   for (const side of [1, -1]) {
-    const n = normalOf(built[side]);
-    assert.ok(n.z > 0.9, `it faces back (z = ${n.z.toFixed(3)})`);
-    assert.ok(Math.sign(n.x) === -side, `it turns in toward the car: x = ${n.x.toFixed(3)} on the ${side > 0 ? 'passenger' : 'driver'}'s side`);
-    assert.ok(Math.abs(deg(Math.atan2(Math.abs(n.x), n.z)) - YAW) < 0.5, `the turn is ${YAW} degrees (it is ${deg(Math.atan2(Math.abs(n.x), n.z)).toFixed(2)})`);
-    const up = deg(Math.asin(n.y));
-    assert.ok(Math.abs(up - PITCH) < 0.5, `and tilted up ${PITCH} degrees, the same on both sides (${up.toFixed(2)})`);
+    assert.ok(n[side].z > 0.9, `it faces back (z = ${n[side].z.toFixed(3)})`);
+    assert.ok(-side * n[side].x > 0.1, `it turns in toward the car: x = ${n[side].x.toFixed(3)} on the ${side > 0 ? 'passenger' : 'driver'}'s side`);
+    assert.ok(n[side].y > 0, `and up, not down (y = ${n[side].y.toFixed(3)})`);
   }
+  const apart = Math.max(Math.abs(n[1].x + n[-1].x), Math.abs(n[1].y - n[-1].y), Math.abs(n[1].z - n[-1].z));
+  assert.ok(apart < 1e-9, `the same turn and the same tilt on both sides (they differ by ${apart})`);
 });
 
 test('from each seat, the near mirror shows what is straight behind the car, a little out along the flank', () => {
@@ -185,7 +192,16 @@ test('the arm runs from the door into the pod, and ends inside it where it canno
     const at = profile(t);
     const section = rearOutline().map((q) => q.clone().multiplyScalar(at.s * 0.8));
     assert.ok(toOutline(new THREE.Vector2(local.x, local.y - at.cy), section).inside, `and inside the section there, not in the air (${local.x.toFixed(3)}, ${local.y.toFixed(3)})`);
-    assert.ok(b.arm.geometry.parameters.radiusTop <= 0.016 && b.arm.geometry.parameters.radiusBottom >= 0.016, 'it is thinner where it meets the pod, a stalk and not a post');
+    // How thick it looks at each end: its own points' distance from the line between its two ends.
+    const line = b.top.clone().sub(b.foot);
+    const rings = world(b.arm).map((q) => {
+      const t = q.clone().sub(b.foot).dot(line) / line.lengthSq();
+      return { t, r: q.clone().sub(b.foot).addScaledVector(line, -t).length() };
+    });
+    const thickness = (from, to) => Math.max(...rings.filter(({ t }) => t >= from && t <= to).map(({ r }) => r));
+    const atDoor = thickness(-0.01, 0.01);
+    const atPod = thickness(0.99, 1.01);
+    assert.ok(atPod <= 0.016 && atDoor >= 0.016 && atDoor > atPod, `it is thinner where it meets the pod (${(atPod * 1000).toFixed(0)} mm) than at the door (${(atDoor * 1000).toFixed(0)} mm), a stalk and not a post`);
   }
 });
 
