@@ -817,10 +817,13 @@ def run(p):
         pg.click('#go')
         pg.wait_for_timeout(400)
         pg.evaluate('__pp.freeze(true)')
-        target = find(pg, 'glovebox')
+        found = find(pg, 'glovebox')
+        g0 = pg.evaluate('__pp.glove()')
+        mid = [(a + b) / 2 for a, b in zip(g0['lid']['min'], g0['lid']['max'])]
+        target = pg.evaluate(f'__pp.aimAt({mid[0]}, {mid[1]}, {mid[2]})')  # the middle of the shut lid, where a person aims
         pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
-        check('T14 the glove box can be found by pointing', bool(target), str(target))
-        if target:
+        check('T14 the glove box can be found by pointing', bool(found), str(found))
+        if found:
             pg.mouse.move(720, 450)
             turn_to(pg, *target)
             i = info(pg)
@@ -832,6 +835,7 @@ def run(p):
             pg.mouse.up()
             pg.evaluate('__pp.step(0.7)')
             wide = pg.evaluate('__pp.glove()')
+            still = info(pg)['hovered']
             pg.screenshot(path=os.path.join(SHOTS, 't14-glovebox-open.png'))
             pg.mouse.down()
             pg.mouse.up()
@@ -839,6 +843,7 @@ def run(p):
             again = pg.evaluate('__pp.glove()')
             check('T14 a real click opens the lid all the way, another closes it', shut['open'] == 0 and wide['open'] == 1 and again['open'] == 0,
                   f"{shut['open']}, {wide['open']}, {again['open']}")
+            check('T14 and while it lies open the dot is still on it, so a second click at the same spot closes it', still == 'glovebox', str(still))
             # The lid's own vertices, against its hinge: up is y and toward her is z.
             foot = lambda g: g['lid']['min'][1] - g['hinge'][1]
             tall = lambda g: g['lid']['max'][1] - g['lid']['min'][1]

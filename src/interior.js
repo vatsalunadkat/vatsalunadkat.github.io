@@ -864,12 +864,14 @@ export function buildInterior(car, env) {
   lidMesh.position.copy(hingeAt).negate(); // the pieces are drawn where they sit shut: this puts the hinge at the group's origin
   glove.add(lidMesh);
   lidKit.build(lidMesh, { paint: gloveMats.paint, metal: gloveMats.metal, line: mats.line });
-  const gloveHit = new THREE.Mesh(new THREE.BoxGeometry(LID_W + 0.04, lidH + 0.03, 0.05), new THREE.MeshBasicMaterial());
+  // The hit volume stays where it is and reaches from the face out past the open lid's tip (a lid that carried it away would
+  // leave the dot above a thin slab, so that a second click at the same spot missed).
+  const gloveHit = new THREE.Mesh(new THREE.BoxGeometry(LID_W + 0.04, lidH + 0.03, 0.115), new THREE.MeshBasicMaterial());
   gloveHit.quaternion.copy(FQ);
-  gloveHit.position.copy(faceUp).multiplyScalar(lidH / 2);
+  gloveHit.position.copy(onFace(BX, BY, 0.0575));
   gloveHit.layers.set(HIT_LAYER);
   gloveHit.userData.part = 'glovebox';
-  glove.add(gloveHit);
+  body.add(gloveHit);
 
   // A round vent at the end of the face, with its vanes.
   const VX = 0.545;

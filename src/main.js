@@ -277,6 +277,13 @@ async function run(renderer) {
     windowTo: (v) => look.windowTo(v),
     visorTo: (v) => look.visorTo(v),
     gloveTo: (v) => look.gloveTo(v),
+    // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
+    aimAt(x, y, z) {
+      car.body.updateWorldMatrix(true, true);
+      look.eyes.updateWorldMatrix(true, false);
+      const d = new THREE.Vector3(x, y, z).sub(car.body.worldToLocal(look.eyes.getWorldPosition(new THREE.Vector3())));
+      return [THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)), THREE.MathUtils.radToDeg(Math.atan2(d.y, Math.hypot(d.x, d.z)))];
+    },
     // The glove box lid: how far it is open (0 to 1), where its hinge is, and the box round every drawn vertex of the lid, in car-body space (m).
     glove() {
       car.body.updateWorldMatrix(true, true);
