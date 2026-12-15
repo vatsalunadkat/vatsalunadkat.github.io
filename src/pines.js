@@ -44,8 +44,8 @@ function trunk(h, r0, r1, rand, rings) {
   return g;
 }
 
-function stub(x, y, z, len, rand) {
-  const g = new THREE.CylinderGeometry(0.025, 0.05, len, seg(4, 2), 1, true);
+export function stub(x, y, z, len, rand) {
+  const g = new THREE.CylinderGeometry(0, 0.05, len, seg(4, 2), 1, true); // a point at the tip, so the open end shows no hole
   g.translate(0, len / 2, 0);
   g.rotateZ(-1.1 - rand() * 0.4);
   g.rotateY(rand() * Math.PI * 2);
@@ -125,15 +125,17 @@ const CHUNK = 60;
 const BEHIND = 660;
 const AHEAD = 660;
 const COUNT = (BEHIND + AHEAD) / CHUNK; // 22 chunks
-const NEAR_BAND = 40; // metres from the gravel: these trees cast shadows
+const NEAR_BAND = 30; // metres from the gravel: these trees have the full shape and cast shadows (one falls about 15 m)
 const FAR_EDGE = 300;
 // The undergrowth grows within REACH metres of the gravel, in patches: CLUMPS a side to a chunk, each of
-// one kind with a stray of another. Past PLANT_RANGE metres from the car a plant is less than a pixel, so
-// chunks that far off are left bare.
+// one kind with a stray of another. A plant shrinks to nothing between PLANT_FADE[0] and PLANT_FADE[1] metres
+// from the eye (a few pixels across by then), so none appears or vanishes; a chunk whose nearest plant is
+// past the end of the fade is not drawn at all, which PLANT_RANGE (the distance of its centre) lets happen.
 const REACH = 22;
 const CLUMPS = 26;
 const PLANT_ROOM = 160; // instances of one kind in a chunk, at most
-const PLANT_RANGE = 220;
+export const PLANT_FADE = [110, 180];
+export const PLANT_RANGE = 220;
 
 export function buildForest(scene) {
   const mat = lam('#ffffff', { vertexColors: true });
@@ -141,9 +143,21 @@ export function buildForest(scene) {
   // Two shapes of each kind, so neighbours do not look cloned.
   const geos = { near: kinds.map((k, i) => [pine(k, 101 + i), pine(k, 211 + i)]), far: kinds.map((k, i) => [pine(k, 301 + i, true), pine(k, 401 + i, true)]) };
   const edge = ROAD_W / 2 + GRAVEL; // from the road's centre to the moss
-  // The undergrowth takes a third material: its leaves are seen from both sides.
-  const plantMat = lam('#ffffff', { vertexColors: true, side: THREE.DoubleSide });
+  // The undergrowth takes a third material: its leaves are seen from both sides, and each plant shrinks to its own
+  // base with its distance from the eye (the instance's origin, in view space, so in each mirror too).
+  const plantMat = lam('#ffffff', { vertexColors: true, side: THREE.DoubleSide }).clone();
+  plantMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      transformed *= 1.0 - smoothstep(${PLANT_FADE[0].toFixed(1)}, ${PLANT_FADE[1].toFixed(1)}, length((modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz));`);
+  };
   const plantGeos = PLANTS.map((k, i) => plant(k, 501 + i));
+  // How far each shape reaches from its own origin along the ground.
+  const reach = plantGeos.map((g) => {
+    const p = g.attributes.position;
+    let r = 0;
+    for (let i = 0; i < p.count; i++) r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i)));
+    return r;
+  });
   const shade = new THREE.Color(); // the brightness of one plant
 
   const chunks = [];
@@ -224,14 +238,16 @@ export function buildForest(scene) {
     const rand = rng(9000 + chunk.index * 6151);
     const dummy = new THREE.Object3D();
     for (const m of chunk.plants) m.count = 0;
-    const put = (ki, x, z) => {
+    const put = (ki, side, d, z) => {
       const m = chunk.plants[ki];
       if (m.count >= PLANT_ROOM) return;
-      const big = rand() ** 2;
-      const s = ki === 2 ? 0.6 + big * 1.1 : 0.75 + rand() * 0.6;
-      dummy.position.set(x, ki === 2 ? 0 : -0.01, -z);
+      const s = 0.75 + rand() * 0.6;
+      const sx = s * (0.85 + rand() * 0.3), sz = s * (0.85 + rand() * 0.3);
+      // It stands clear of the gravel: turned any way, no part of it comes within 10 cm of the moss's edge.
+      const clear = Math.max(d, reach[ki] * Math.max(sx, sz) + 0.1);
+      dummy.position.set(ROAD_X + side * (edge + clear), -0.01, -z);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      dummy.scale.set(s * (0.85 + rand() * 0.3), s * (ki === 2 ? 0.8 + rand() * 0.4 : 0.85 + rand() * 0.3), s * (0.85 + rand() * 0.3));
+      dummy.scale.set(sx, s * (0.85 + rand() * 0.3), sz);
       dummy.updateMatrix();
       m.setMatrixAt(m.count, dummy.matrix);
       m.setColorAt(m.count, shade.setScalar(0.82 + rand() * 0.36));
@@ -244,12 +260,12 @@ export function buildForest(scene) {
         const cd = 0.5 + (REACH - 0.5) * rand() ** 1.5; // more of it near the road, where the light is
         const r = rand();
         const kind = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
-        const n = kind === 2 ? 1 + Math.floor(rand() * 2) : 3 + Math.floor(rand() * 3);
+        const n = kind === 2 ? 2 + Math.floor(rand() * 2) : 3 + Math.floor(rand() * 3);
         for (let j = 0; j <= n; j++) {
           const ki = j === n ? (kind + 1 + Math.floor(rand() * 2)) % 3 : kind; // the last is a stray
           const d = THREE.MathUtils.clamp(cd + spread() * 1.4, 0.5, REACH);
           const z = (((cz + spread() * 1.8) % CHUNK) + CHUNK) % CHUNK;
-          put(ki, ROAD_X + side * (edge + d), z);
+          put(ki, side, d, z);
         }
       }
     }

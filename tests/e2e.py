@@ -1,4 +1,4 @@
-"""End-to-end tests T1 and T3-T10, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -511,7 +511,7 @@ def run(p):
         check('T8 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
-    if wants('T10'):
+    if wants('T11'):
         # The forest: undergrowth on the floor, and foliage that hides the sky. Four cameras low by the road, looking up
         # or along it, at ten places along 400 m of it (the page starts a little differently each time, and one place
         # alone swings the share by 5%; forty views do not).
@@ -519,7 +519,7 @@ def run(p):
         ctx, pg, logs = open_page(browser)
         pg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(1)")
         i = info(pg)
-        check('T10 the forest has undergrowth, counted apart from its trees',
+        check('T11 the forest has undergrowth, counted apart from its trees',
               i['chunks'].get('plants', 0) > 3000 and i['chunks']['trees'] > 5000 and i['trees'] == i['chunks']['trees'],
               f"{i['chunks'].get('plants', 0)} plants, {i['chunks']['trees']} trees")
         cams = ['__pp.cam(6, 1.2, 2, 14, 12, -22, 60)', '__pp.cam(5, 1.4, 2, 12, 3, -30, 60)',
@@ -532,9 +532,9 @@ def run(p):
                 pg.wait_for_timeout(120)
                 shares.append(sky_share(pg.screenshot()))
         mean = sum(shares) / len(shares)
-        check('T10 the foliage hides the sky: under 27.5% of the views is open sky', mean < 0.275, f'{mean:.3f} over {len(shares)} views')
+        check('T11 the foliage hides the sky: under 27.5% of the views is open sky', mean < 0.275, f'{mean:.3f} over {len(shares)} views')
         pg.evaluate('__pp.cam()')
-        check('T10 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        check('T11 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     if wants('T9'):
@@ -549,6 +549,17 @@ def run(p):
                   f"frame calls {i['frameCalls']}, frame triangles {i['frameTriangles']}", flush=True)
             check(f'T9 {label}: draw calls within 400', i['calls'] <= 400, str(i['calls']))
             check(f'T9 {label}: at least 55 fps', fps >= 55, f"{fps:.1f}")
+            # The spec's budget is 1.5 million triangles in one view. What the view holds depends on where the
+            # chunks of forest happen to stand, so look at eight places along one chunk's length (8 x 8.2 m > 60 m).
+            worst = 0
+            pg.evaluate('__pp.freeze(true)')
+            for _ in range(8):
+                pg.evaluate('__pp.skip(0.37)')
+                pg.wait_for_timeout(150)
+                worst = max(worst, info(pg)['viewTriangles'])
+            pg.evaluate('__pp.freeze(false)')
+            print(f"     T9 {label}: at most {worst / 1e6:.2f} million triangles in the view", flush=True)
+            check(f'T9 {label}: at most 1.5 million triangles in the view, wherever the chunks stand', worst <= 1.5e6, f"{worst / 1e6:.2f} million")
         ctx.close()
 
     browser.close()

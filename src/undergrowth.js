@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng, SMOOTH } from './util.js';
 import { colourFaces, blob, finish } from './foliage.js';
 
-// What grows on the forest floor: bilberry heath with tufts of grass, ferns, and mossy boulders. Each kind is
+// What grows on the forest floor: bilberry heath with tufts of grass, ferns, and tussocks of grass on moss. Each kind is
 // one clump, built once from a seed; the forest plants it many times, turned and sized at random.
 
 const BILBERRY = [new THREE.Color('#3b6a2b'), new THREE.Color('#457a30'), new THREE.Color('#33602a'), new THREE.Color('#6b7f2e')];
@@ -11,7 +11,6 @@ const BERRY = new THREE.Color('#2a3563');
 const GRASS = [new THREE.Color('#8fa64a'), new THREE.Color('#a3b45a'), new THREE.Color('#6f9040')];
 const FERN_BASE = new THREE.Color('#2f5e2c');
 const FERN_TIP = new THREE.Color('#72ab46');
-const STONE = [new THREE.Color('#86837b'), new THREE.Color('#6f6d68'), new THREE.Color('#7b786f')];
 const MOSS = new THREE.Color('#5d8240');
 
 // Blobs for plants are small, so they are cut coarsely; the smooth look gets a little more.
@@ -38,15 +37,15 @@ function shrub(parts, x, z, scale, rand) {
 }
 
 // A tuft of grass: thin blades from one spot, each leaning its own way.
-function tuft(parts, x, z, rand) {
+function tuft(parts, x, z, rand, size = 1) {
   const pos = [];
   for (let i = 0, n = 8 + Math.floor(rand() * 5); i < n; i++) {
     const a = rand() * Math.PI * 2;
-    const bx = x + (rand() - 0.5) * 0.18;
-    const bz = z + (rand() - 0.5) * 0.18;
-    const h = 0.22 + rand() * 0.2;
-    const w = 0.022 + rand() * 0.015;
-    const lean = 0.05 + rand() * 0.14;
+    const bx = x + (rand() - 0.5) * 0.18 * size;
+    const bz = z + (rand() - 0.5) * 0.18 * size;
+    const h = (0.22 + rand() * 0.2) * size;
+    const w = (0.022 + rand() * 0.015) * size;
+    const lean = (0.05 + rand() * 0.14) * size;
     const dx = Math.cos(a), dz = Math.sin(a);
     pos.push(bx - dz * w, 0, bz + dx * w, bx + dz * w, 0, bz - dx * w, bx + dx * lean, h, bz + dz * lean);
   }
@@ -97,19 +96,18 @@ function rosette(parts, x, z, scale, rand) {
   }
 }
 
-// A boulder, gray, with moss on its top and where the sun lies on it.
-function rock(c, up, r) {
-  c.copy(STONE[Math.floor(r() * STONE.length)]).multiplyScalar(0.85 + r() * 0.3);
-  if (up > 0.05 + r() * 0.5) c.lerp(MOSS, 0.5 + r() * 0.45);
+// A low cushion of moss, lighter where the sun lies on it.
+function moss(c, up, r) {
+  c.copy(MOSS).multiplyScalar(0.8 + r() * 0.35).lerp(BILBERRY_TOP, Math.max(0, up) * 0.3);
 }
 
-function boulder(parts, x, z, size, rand, detail) {
-  const ry = size * (0.45 + rand() * 0.15);
+function cushion(parts, x, z, size, rand) {
+  const ry = size * (0.28 + rand() * 0.08);
   // Sunk a third into the ground.
-  parts.push(blob(x, ry * 0.4, z, size, ry, size * (0.75 + rand() * 0.3), rand, SMOOTH ? detail - 2 : detail, rock));
+  parts.push(blob(x, ry * 0.4, z, size, ry, size * (0.8 + rand() * 0.25), rand, COARSE, moss));
 }
 
-export const PLANTS = ['heath', 'fern', 'stone'];
+export const PLANTS = ['heath', 'fern', 'tussock'];
 
 // The clump of one kind, from a seed.
 export function plant(kind, seed) {
@@ -125,9 +123,12 @@ export function plant(kind, seed) {
     rosette(parts, 0.5, 0.25, 0.9, rand);
     tuft(parts, -0.45, -0.3, rand);
   } else {
-    boulder(parts, 0, 0, 0.55, rand, 1);
-    boulder(parts, 0.7, 0.2, 0.28, rand, 0);
-    tuft(parts, 0.3, 0.55, rand);
+    cushion(parts, 0, 0, 0.42, rand);
+    cushion(parts, 0.55, 0.15, 0.3, rand);
+    tuft(parts, 0, 0, rand, 1.7);
+    tuft(parts, 0.45, 0.3, rand, 1.4);
+    tuft(parts, -0.35, 0.3, rand, 1.5);
+    tuft(parts, 0.15, -0.4, rand, 1.3);
   }
   return finish(parts);
 }

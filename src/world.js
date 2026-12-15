@@ -755,7 +755,7 @@ function drawGravel(rand) {
 
 // The forest floor, one tile of 9 m on 1024 px (about 114 px a metre): moss in soft patches, a litter of pine
 // needles and twigs, lichen, bilberry leaves and the odd cone. Every shape is drawn again where it crosses an edge.
-function drawMoss(rand) {
+export function drawMoss(rand) {
   return (ctx, w, h) => {
     const at = (x, y, r, draw) => wrapped(rand, w, h, x, y, r, draw);
     const pick = (list) => list[Math.floor(rand() * list.length)];
@@ -804,17 +804,18 @@ function drawMoss(rand) {
     ctx.lineCap = 'round';
     for (let i = 0; i < 150; i++) {
       ctx.strokeStyle = rand() < 0.7 ? 'rgba(88,68,46,0.9)' : 'rgba(120,96,64,0.9)';
-      ctx.lineWidth = 1.3 + rand() * 1.2;
+      const width = 1.3 + rand() * 1.2;
       const x = rand() * w, y = rand() * h, len = 26 + rand() * 50, a = rand() * Math.PI, bend = (rand() - 0.5) * 0.7;
       const shoot = rand() < 0.4 ? [0.3 + rand() * 0.4, (rand() < 0.5 ? -1 : 1) * (0.6 + rand() * 0.5)] : null;
       at(x, y, len + 4, (px, py) => {
+        ctx.lineWidth = width; // set in each copy: the shoot below narrows it
         const mx = px + Math.cos(a + bend) * len * 0.5, my = py + Math.sin(a + bend) * len * 0.5;
         ctx.beginPath();
         ctx.moveTo(px, py);
         ctx.quadraticCurveTo(mx, my, px + Math.cos(a) * len, py + Math.sin(a) * len);
         ctx.stroke();
         if (shoot) {
-          ctx.lineWidth *= 0.7;
+          ctx.lineWidth = width * 0.7;
           ctx.beginPath();
           ctx.moveTo(mx, my);
           ctx.lineTo(mx + Math.cos(a + shoot[1]) * len * shoot[0], my + Math.sin(a + shoot[1]) * len * shoot[0]);

@@ -164,11 +164,12 @@ function run(renderer) {
       if (open && st.facing && st.inView) m.render(renderer, scene, eye);
     }
     const before = renderer.info.render.calls;
+    const trisBefore = renderer.info.render.triangles;
     if (post) post.render(cam);
     else renderer.render(scene, cam);
     frameCalls = renderer.info.render.calls;
     viewCalls = frameCalls - before;
-    viewTris = renderer.info.render.triangles;
+    viewTris = renderer.info.render.triangles - trisBefore; // the view alone: no shadow map, no mirrors
   }
   const corner = new THREE.Vector3();
   function onScreen(glass) {
@@ -296,7 +297,7 @@ function run(renderer) {
         window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
         chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
-        trees: b.trees, frameTriangles: ri.triangles, calls: viewCalls,
+        trees: b.trees, frameTriangles: ri.triangles, viewTriangles: viewTris, calls: viewCalls,
         wheel: r2(car.wheelAngle()), steer: r2(THREE.MathUtils.radToDeg(interior.wheel.rotation.z)),
         textureOffsets: world.textureOffsets().map((v) => Math.round(v * 1e4) / 1e4),
         // The body's bounce (mm), roll and pitch (degrees).

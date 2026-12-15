@@ -15,8 +15,9 @@ const SMOOTH = process.argv.includes('smooth');
 globalThis.location = { search: SMOOTH ? '?style=smooth' : '' }; // src/util.js reads the page's address when it loads
 const quiet = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'length' ? 0 : quiet()), apply: () => quiet(), set: () => true });
 globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => quiet() }) };
-const { pine, buildForest } = await import('../src/pines.js');
+const { pine, stub, buildForest, PLANT_RANGE, PLANT_FADE } = await import('../src/pines.js');
 const { ROAD_X, ROAD_W, GRAVEL } = await import('../src/world.js');
+const { rng } = await import('../src/util.js');
 
 let checks = 0;
 const test = (name, fn) => { fn(); checks++; console.log(`ok   ${name}`); };
@@ -88,10 +89,17 @@ function planted() {
 function instances(list) {
   const out = [];
   const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-  for (const mesh of list) for (let i = 0; i < mesh.count; i++) {
-    mesh.getMatrixAt(i, m);
-    m.decompose(p, q, s);
-    out.push({ kind: mesh.userData.kind, band: mesh.userData.band, x: p.x, y: p.y, z: p.z, s: (s.x + s.y + s.z) / 3 });
+  for (const mesh of list) {
+    // How far the shape reaches from its own origin along the ground, before the instance's size is applied.
+    const g = mesh.geometry.attributes.position;
+    let reach = 0;
+    for (let i = 0; i < g.count; i++) reach = Math.max(reach, Math.hypot(g.getX(i), g.getZ(i)));
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      m.decompose(p, q, s);
+      // Turned any way, it reaches at most `reach` times its larger size along the ground.
+      out.push({ kind: mesh.userData.kind, band: mesh.userData.band, x: p.x, y: p.y, z: p.z, s: (s.x + s.y + s.z) / 3, reach: reach * Math.max(s.x, s.z) });
+    }
   }
   return out;
 }
@@ -135,6 +143,17 @@ if (SMOOTH) {
     });
   }
 
+  test('a dead branch ends in a point: its open tip shows no hole to the sky', () => {
+    for (const seed of [1, 2, 3]) {
+      const g = stub(0, 0, 0, 1, rng(seed));
+      const p = g.attributes.position;
+      const tip = [];
+      for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getY(i), p.getZ(i)) > 0.9) tip.push([p.getX(i), p.getY(i), p.getZ(i)]);
+      assert.ok(tip.length > 0, 'no vertices at the far end');
+      for (const v of tip) assert.ok(Math.hypot(v[0] - tip[0][0], v[1] - tip[0][1], v[2] - tip[0][2]) < 1e-6, `the tip is a ring ${r2(Math.hypot(v[0] - tip[0][0], v[2] - tip[0][2]))} m wide, not a point`);
+    }
+  });
+
   // ---- The planted forest.
   const f = planted();
   const bounds = f.forest.bounds();
@@ -148,10 +167,35 @@ if (SMOOTH) {
     assert.ok(trees.every((t) => t.band === 'near' || t.band === 'far'), 'a plant is counted as a tree');
   });
 
-  test('every kind of plant is there: heath, fern and stone, each between a twentieth and three fifths of the plants', () => {
-    for (const kind of ['heath', 'fern', 'stone']) {
+  test('every kind of plant is there: heath, fern and tussock, each between a twentieth and three fifths of the plants', () => {
+    for (const kind of ['heath', 'fern', 'tussock']) {
       const share = plants.filter((p) => p.kind === kind).length / plants.length;
       assert.ok(share > 0.05 && share < 0.6, `${kind} is ${Math.round(share * 100)}% of the plants`);
+    }
+  });
+
+  test('no rocks: the spec allows none, so every plant is green (berries are the only blue) and no kind is gray', () => {
+    const seen = new Set();
+    for (const g of f.chunks) for (const m of g.children.filter((o) => o.isInstancedMesh && o.userData.band === 'floor')) {
+      if (seen.has(m.userData.kind)) continue;
+      seen.add(m.userData.kind);
+      const c = m.geometry.attributes.color;
+      let other = 0, gray = 0;
+      for (let i = 0; i < c.count; i++) {
+        const [r, gr, b] = [c.getX(i), c.getY(i), c.getZ(i)];
+        if (gr < r || gr < b) other++;
+        if (Math.max(r, gr, b) - Math.min(r, gr, b) < 0.03) gray++;
+      }
+      assert.ok(other / c.count < 0.12, `${m.userData.kind}: ${Math.round((100 * other) / c.count)}% of it is not green`);
+      assert.equal(gray, 0, `${m.userData.kind} has gray parts`);
+    }
+    assert.equal(seen.size, 3);
+  });
+
+  test('no plant, turned any way, reaches the gravel or the road: it stands clear of the outer edge by its own reach', () => {
+    for (const p of plants) {
+      const clear = Math.abs(p.x - ROAD_X) - ROOM - p.reach; // from the nearest it can reach to the gravel's outer edge
+      assert.ok(clear >= 0.1 - 1e-6, `a ${p.kind} reaches ${r2(-clear)} m over the gravel's edge`);
     }
   });
 
@@ -185,6 +229,19 @@ if (SMOOTH) {
         }
       }
     }
+  });
+
+  test(`plants fade out by shrinking to nothing between ${PLANT_FADE[0]} and ${PLANT_FADE[1]} m, before any chunk is dropped (${PLANT_RANGE} m), so nothing pops`, () => {
+    // A chunk is dropped when its centre is PLANT_RANGE off; its nearest plant is then half a chunk nearer.
+    assert.ok(PLANT_FADE[1] + 30 <= PLANT_RANGE, `a chunk is dropped while its nearest plants are still ${PLANT_RANGE - 30} m off, ${PLANT_FADE[1]} m is where they are gone`);
+    assert.ok(PLANT_FADE[0] < PLANT_FADE[1] && PLANT_FADE[0] >= 60, 'the fade does not start between 60 m and where it ends');
+    const mat = plants.length && f.chunks[0].children.find((o) => o.isInstancedMesh && o.userData.band === 'floor').material;
+    const shader = { vertexShader: '#include <begin_vertex>\n#include <project_vertex>', uniforms: {} };
+    mat.onBeforeCompile(shader);
+    const at = shader.vertexShader.indexOf('transformed *=');
+    assert.ok(at > shader.vertexShader.indexOf('#include <begin_vertex>') && at < shader.vertexShader.indexOf('#include <project_vertex>'), 'the shrink does not sit between begin_vertex and project_vertex');
+    assert.ok(shader.vertexShader.includes(`smoothstep(${PLANT_FADE[0].toFixed(1)}, ${PLANT_FADE[1].toFixed(1)}`), 'the shrink does not use the fade range');
+    assert.ok(shader.vertexShader.includes('instanceMatrix'), 'the shrink is not measured at each instance');
   });
 
   test('the same chunk grows the same: scrolled in one jump or in many steps, the trees and plants come out equal', () => {
