@@ -30,9 +30,7 @@ async function main() {
     renderer = null;
   }
   if (!renderer || !renderer.capabilities.isWebGL2) {
-    ui.text.textContent = 'This page needs WebGL, and this browser has it turned off.';
-    ui.go.hidden = true;
-    ui.cam.hidden = true;
+    loading.fail('This page needs WebGL, and this browser has it turned off.', { reload: false });
     return;
   }
   await run(renderer);
@@ -126,7 +124,7 @@ async function run(renderer) {
   await loading.step('Seating the people', 0.55);
   const driver = buildDriver(car.body, interior);
   const passenger = buildPassenger(car.body);
-  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui });
+  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, ready: loading.ready });
   const baked = bakeStatic(car.body);
   const post = buildPost(renderer, scene, STYLE, look.eyes);
   const drive = buildDrive(SPEED);
@@ -259,13 +257,14 @@ async function run(renderer) {
     requestAnimationFrame(frame);
   }
   // The first frame is drawn behind the loader, where the shaders are compiled, so that the scene is there when the
-  // button turns on; compiling off the main thread keeps the bar moving meanwhile.
+  // button turns on. The compile runs off the main thread, and the bar moves on before the frame that finishes it.
   await loading.step('Getting ready', 0.6);
   try {
     await renderer.compileAsync(scene, look.camera());
   } catch {
     // the first frame compiles what is left
   }
+  await loading.step('Getting ready', 0.9);
   render();
   requestAnimationFrame(frame);
 

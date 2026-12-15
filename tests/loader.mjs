@@ -19,7 +19,7 @@ function page() {
   const clicks = [];
   return {
     go: {
-      textContent: 'Loading', disabled: true,
+      textContent: 'Loading', disabled: true, hidden: false,
       style: { setProperty: (k, v) => vars.set(k, v) },
       removeAttribute: (k) => attrs.delete(k),
       addEventListener: (type, fn) => clicks.push(fn),
@@ -78,6 +78,33 @@ await test('a failed build says so on the card, and the button reloads the page'
   assert.equal(ui.clicks.length, 1);
   ui.clicks[0]();
   assert.equal(reloads, 1);
+});
+
+await test('the scene answers keys and clicks only once it is up: not while building, not after a failure', async () => {
+  const ui = page();
+  const loading = buildLoader(ui);
+  assert.equal(loading.ready(), false, 'ready before anything was built');
+  await loading.step('Getting ready', 0.9);
+  assert.equal(loading.ready(), false, 'ready while still building');
+  loading.finish();
+  assert.equal(loading.ready(), true);
+  const failed = buildLoader(page());
+  failed.fail('The scene could not be built. Reload the page to try again.');
+  assert.equal(failed.ready(), false, 'ready after a failure');
+});
+
+await test('a browser that cannot draw gets its message, with no button and no keys to explain', async () => {
+  const ui = page();
+  const loading = buildLoader(ui);
+  await loading.step('Painting the sky', 0);
+  loading.fail('This page needs WebGL, and this browser has it turned off.', { reload: false });
+  assert.equal(ui.text.textContent, 'This page needs WebGL, and this browser has it turned off.');
+  assert.equal(ui.go.hidden, true);
+  assert.equal(ui.hint.hidden, true);
+  assert.equal(ui.card.hidden, false);
+  assert.equal(ui.attrs.has('aria-busy'), false);
+  assert.equal(ui.clicks.length, 0, 'a reload was wired to a button that is not there');
+  assert.equal(loading.ready(), false);
 });
 
 await test('paint waits for a frame and a task after it, so what changed has been drawn', async () => {
