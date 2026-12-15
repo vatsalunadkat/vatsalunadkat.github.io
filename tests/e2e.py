@@ -1,8 +1,9 @@
-"""End-to-end tests T1, T3-T9, T11 and T12, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T13, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
 """
+import colorsys
 import io
 import math
 import os
@@ -57,6 +58,23 @@ def sky_share(png):
     raw = Image.open(io.BytesIO(png)).convert('RGB').crop((0, 0, 1440, 500)).resize((360, 125)).tobytes()
     px = [raw[i:i + 3] for i in range(0, len(raw), 3)]
     return sum(1 for r, g, b in px if b > r + 40 and b > g + 10 and b > 140) / len(px)
+
+
+def cover_shares(png):
+    """How much of the picture each of the three book covers fills (percent): teal, mustard and maroon, by hue.
+    The saturation and brightness floors leave out skin, trousers, shadow and grey."""
+    im = Image.open(io.BytesIO(png)).convert('RGB').resize((500, 350))
+    raw = im.tobytes()
+    bands = {'teal': (197, 20), 'mustard': (40, 15), 'maroon': (332, 15)}
+    count = dict.fromkeys(bands, 0)
+    for i in range(0, len(raw), 3):
+        h, sat, v = colorsys.rgb_to_hsv(raw[i] / 255, raw[i + 1] / 255, raw[i + 2] / 255)
+        if sat < 0.35 or v < 0.2:
+            continue
+        for name, (centre, width) in bands.items():
+            if min(abs(h * 360 - centre), 360 - abs(h * 360 - centre)) <= width:
+                count[name] += 1
+    return {name: 100 * n / (im.width * im.height) for name, n in count.items()}
 
 
 def colours(png, box=None):
@@ -738,6 +756,36 @@ def run(p):
         pressed = pg.evaluate("getComputedStyle(document.getElementById('go')).transform")
         pg.mouse.up()
         check('T12 a button that is still loading does not press down', pressed in ('none', 'matrix(1, 0, 0, 1, 0, 0)'), pressed)
+        ctx.close()
+
+    if wants('T13'):
+        # The two people. His left hand holds the wheel at nine o'clock, a quarter turn from the top toward his
+        # window, and goes with it as it turns; she holds three books on her lap, her hands on the top cover.
+        ctx, pg, logs = open_page(browser)
+        pg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(2)")
+        rest = pg.evaluate('__pp.hands()')
+        angles = [rest['left']]
+        wheel = []
+        for _ in range(8):
+            pg.evaluate('__pp.step(5)')
+            angles.append(pg.evaluate('__pp.hands()')['left'])
+            wheel.append(info(pg)['drive']['wheel'])
+        check('T13 his left hand holds the wheel at nine o\'clock', abs(rest['left'] - 90) <= 5, f"{rest['left']:.1f} degrees from the top, toward his window")
+        check('T13 and it stays there as the wheel turns', max(wheel) - min(wheel) >= 1 and all(abs(a - 90) <= 5 for a in angles),
+              f"{min(angles):.1f}..{max(angles):.1f} degrees while the wheel went {min(wheel):.1f}..{max(wheel):.1f}")
+        books = rest['books']
+        check('T13 she holds three books on her lap', books['count'] == 3, str(books['count']))
+        check('T13 and both hands lie on the top cover: none goes in, none floats (-2 to +6 mm)',
+              all(-0.002 <= g <= 0.006 for g in books['gap'].values()), str({k: round(v * 1000, 1) for k, v in books['gap'].items()}))
+        check('T13 and the pile rests on her: it sinks into her by under 3 mm', books.get('sink', 1) < 0.003, f"{books.get('sink', 1) * 1000:.1f} mm")
+        pg.evaluate("__pp.mode('fp'); __pp.cam(0.38, 1.3, 0.5, 0.38, 0.65, 0.28, 38); document.getElementById('card').hidden = true; __pp.step(1/60)")
+        pg.wait_for_timeout(200)
+        shares = cover_shares(pg.screenshot())
+        pg.screenshot(path=os.path.join(SHOTS, 'T13-pile.png'))
+        pg.evaluate('__pp.cam()')
+        check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
+              ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
+        check('T13 no console errors or warnings (both hands reach what they hold)', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()
