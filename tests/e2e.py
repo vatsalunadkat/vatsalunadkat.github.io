@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T13, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T14, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -75,6 +75,32 @@ def cover_shares(png):
             if min(abs(h * 360 - centre), 360 - abs(h * 360 - centre)) <= width:
                 count[name] += 1
     return {name: 100 * n / (im.width * im.height) for name, n in count.items()}
+
+
+def bright_patches(png, floor=150, wide=25):
+    """How many separate bright patches (chrome) a horizontal band across the middle of the picture holds, each at least `wide`
+    px across (a screw is narrower): a run of bright columns, with dark ones between it and the next."""
+    im = Image.open(io.BytesIO(png)).convert('L')
+    w, h = im.size
+    band = im.crop((0, h // 2 - h // 14, w, h // 2 + h // 14))
+    px = band.tobytes()
+    bw, bh = band.size
+    lit = [any(px[y * bw + x] >= floor for y in range(bh)) for x in range(bw)]
+    runs, start = 0, None
+    for x in range(bw + 1):
+        on = x < bw and lit[x]
+        if on and start is None:
+            start = x
+        if not on and start is not None:
+            runs += (x - start) >= wide
+            start = None
+    return runs
+
+
+def red_pixels(png, box):
+    """How many pixels of a crop are plain red (the pointer on a knob)."""
+    raw = Image.open(io.BytesIO(png)).convert('RGB').crop(box).tobytes()
+    return sum(1 for i in range(0, len(raw), 3) if raw[i] >= 180 and raw[i + 1] <= 80 and raw[i + 2] <= 80)
 
 
 def colours(png, box=None):
@@ -782,6 +808,60 @@ def run(p):
         check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
               ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
         check('T13 no console errors or warnings (both hands reach what they hold)', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T14'):
+        # Her side of the dash, as in the owner's pictures 6 and 8: a lid in a raised frame that opens (the glove box), and a
+        # row of five toggles under the gauges.
+        ctx, pg, logs = open_page(browser)
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        pg.evaluate('__pp.freeze(true)')
+        target = find(pg, 'glovebox')
+        pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+        check('T14 the glove box can be found by pointing', bool(target), str(target))
+        if target:
+            pg.mouse.move(720, 450)
+            turn_to(pg, *target)
+            i = info(pg)
+            ring = pg.evaluate("document.getElementById('dot').classList.contains('on')")
+            check('T14 pointing at the lid lights it and the dot rings', i['hovered'] == 'glovebox' and i['lit'] == ['glovebox'] and ring, f"{i['hovered']}, lit {i['lit']}")
+            pg.evaluate('__pp.freeze(true)')
+            shut = pg.evaluate('__pp.glove()')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(0.7)')
+            wide = pg.evaluate('__pp.glove()')
+            pg.screenshot(path=os.path.join(SHOTS, 't14-glovebox-open.png'))
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(0.7)')
+            again = pg.evaluate('__pp.glove()')
+            check('T14 a real click opens the lid all the way, another closes it', shut['open'] == 0 and wide['open'] == 1 and again['open'] == 0,
+                  f"{shut['open']}, {wide['open']}, {again['open']}")
+            # The lid's own vertices, against its hinge: up is y and toward her is z.
+            foot = lambda g: g['lid']['min'][1] - g['hinge'][1]
+            tall = lambda g: g['lid']['max'][1] - g['lid']['min'][1]
+            out = lambda g: g['lid']['max'][2] - g['hinge'][2]
+            check('T14 shut, the lid stands on its hinge: its foot at the hinge, 8 cm tall, flat to the dash',
+                  abs(foot(shut)) <= 0.006 and 0.075 <= tall(shut) <= 0.09 and out(shut) < 0.02,
+                  f"foot {foot(shut) * 1000:.1f} mm from the hinge, {tall(shut) * 1000:.0f} mm tall, {out(shut) * 1000:.0f} mm out")
+            check('T14 open, it has swung down on that hinge toward her, as a shelf (6 cm or more out, no higher than 4 cm above the hinge, none of it below it by more than 2 cm)',
+                  out(wide) >= 0.06 and wide['lid']['max'][1] - wide['hinge'][1] <= 0.04 and foot(wide) >= -0.02,
+                  f"{out(wide) * 1000:.0f} mm out, {(wide['lid']['max'][1] - wide['hinge'][1]) * 1000:.0f} mm up, foot {foot(wide) * 1000:.0f} mm")
+            check('T14 and shut again it is back where it was', abs(foot(again) - foot(shut)) < 0.001 and abs(out(again) - out(shut)) < 0.001, str(again['lid']))
+        # The row under the gauges: four toggles and a knob with a red pointer. Seen from above the gear lever's ball, with the
+        # people out of the way, the toggles' chrome tips are four separate wide bright patches along the plate (a screw is narrow),
+        # and the pointer is the only red above the console's rocker.
+        pg.evaluate("__pp.people(false); __pp.mode('fp'); __pp.cam(-0.005, 0.95, 0.15, -0.005, 0.7, -0.25, 24); document.getElementById('card').hidden = true; __pp.step(1/60)")
+        pg.wait_for_timeout(200)
+        row = pg.screenshot()
+        pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
+        pg.evaluate('__pp.cam(); __pp.people(true)')
+        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
+        check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
+        check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
+        check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

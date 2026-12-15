@@ -276,6 +276,25 @@ async function run(renderer) {
     mode: (m) => look.setMode(m),
     windowTo: (v) => look.windowTo(v),
     visorTo: (v) => look.visorTo(v),
+    gloveTo: (v) => look.gloveTo(v),
+    // The glove box lid: how far it is open (0 to 1), where its hinge is, and the box round every drawn vertex of the lid, in car-body space (m).
+    glove() {
+      car.body.updateWorldMatrix(true, true);
+      const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      const v = new THREE.Vector3();
+      interior.glove.traverse((o) => {
+        if (!o.isMesh || o.layers.mask === 8) return; // the hit volume is not the lid
+        const p = o.geometry.attributes.position;
+        for (let n = 0; n < p.count; n++) {
+          car.body.worldToLocal(v.fromBufferAttribute(p, n).applyMatrix4(o.matrixWorld));
+          lo.min(v);
+          hi.max(v);
+        }
+      });
+      const m = (a) => a.toArray().map((x) => Math.round(x * 1e4) / 1e4);
+      return { open: r2(look.gloveOpen()), hinge: m(car.body.worldToLocal(interior.glove.getWorldPosition(new THREE.Vector3()))), lid: { min: m(lo), max: m(hi) } };
+    },
     freeze: (b) => { frozen = !!b; },
     step: (seconds) => { for (let n = Math.round(seconds * 60); n > 0; n--) simulate(1 / 60); render(); },
     skip: (seconds) => { const d = SPEED * seconds; metres += d; world.scroll(d, seconds); forest.scroll(d); },
@@ -334,7 +353,7 @@ async function run(renderer) {
       const b = forest.bounds();
       return {
         mode: s.mode, looking: s.looking, yaw: r2(THREE.MathUtils.radToDeg(s.yaw)), pitch: r2(THREE.MathUtils.radToDeg(s.pitch)),
-        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
+        window: r2(s.win), visor: r2(look.visorOpen()), glove: r2(look.gloveOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
         chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
         trees: b.trees, frameTriangles: ri.triangles, viewTriangles: viewTris, shadowTriangles: shadowTris, calls: viewCalls,

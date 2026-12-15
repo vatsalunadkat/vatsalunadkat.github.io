@@ -46,7 +46,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
 
   const s = {
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
-    win: 0, winTarget: 0, visorT: 0, visorTarget: 0, hovered: null,
+    win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false,
   };
 
@@ -170,12 +170,13 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit, interior.switchHit];
+  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit];
   const CENTRE = new THREE.Vector2(0, 0);
 
   function act() {
     if (s.hovered === 'crank') s.winTarget = s.winTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
+    else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'switch') setMode('chase');
   }
 
@@ -183,6 +184,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   const glow = {
     crank: [interior.crankMats.arm, interior.crankMats.knob],
     visor: [interior.visorMats.passenger],
+    glovebox: [interior.gloveMats.paint, interior.gloveMats.metal],
     switch: [interior.switchMats.metal],
   };
   function tint(part, on) {
@@ -221,6 +223,9 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     const vs = dt / 0.6;
     s.visorT = s.visorT < s.visorTarget ? Math.min(s.visorTarget, s.visorT + vs) : Math.max(s.visorTarget, s.visorT - vs);
     interior.visors.passenger.rotation.x = deg(108) * easeInOut(s.visorT);
+    // The glove box lid: the same 0.6 s, swinging down on its hinge at the foot of the opening until it lies open as a shelf.
+    s.gloveT = s.gloveT < s.gloveTarget ? Math.min(s.gloveTarget, s.gloveT + vs) : Math.max(s.gloveTarget, s.gloveT - vs);
+    interior.glove.rotation.x = deg(82) * easeInOut(s.gloveT);
     // The chase cam trails its aim.
     chaseAim();
     const k = 1 - Math.exp(-4 * dt);
@@ -241,6 +246,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     eyes, chase, state: s, update, resize, refresh, setMode,
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),
+    gloveOpen: () => easeInOut(s.gloveT),
     lit,
     look(yawDeg, pitchDeg) {
       s.yaw = clamp(deg(yawDeg), -YAW_MAX, YAW_MAX);
@@ -248,6 +254,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     },
     windowTo(v) { s.win = s.winTarget = clamp(v, 0, 1); },
     visorTo(v) { s.visorT = s.visorTarget = clamp(v, 0, 1); },
+    gloveTo(v) { s.gloveT = s.gloveTarget = clamp(v, 0, 1); },
     act,
     damp,
   };
