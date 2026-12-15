@@ -9,26 +9,39 @@ import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
 import { bakeStatic, STYLE } from './util.js';
 import { buildPost } from './post.js';
+import { buildLoader, paint } from './loader.js';
 
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
 const $ = (id) => document.getElementById(id);
-const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), text: $('card-p') };
+const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), text: $('card-p'), hint: $('card-hint') };
 const canvas = $('c');
+const loading = buildLoader(ui);
 
-let renderer = null;
-try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-} catch {
-  renderer = null;
+// The card is drawn first, then the heavy work starts: a build that is one long task would keep the page blank until it
+// was done. pp:build and pp:ready mark the two ends in the browser's performance timeline.
+async function main() {
+  await paint();
+  performance.mark('pp:build');
+  let renderer = null;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  } catch {
+    renderer = null;
+  }
+  if (!renderer || !renderer.capabilities.isWebGL2) {
+    ui.text.textContent = 'This page needs WebGL, and this browser has it turned off.';
+    ui.go.hidden = true;
+    ui.cam.hidden = true;
+    return;
+  }
+  await run(renderer);
+  performance.mark('pp:ready');
 }
-if (!renderer || !renderer.capabilities.isWebGL2) {
-  ui.text.textContent = 'This page needs WebGL, and this browser has it turned off.';
-  ui.go.hidden = true;
-  ui.cam.hidden = true;
-} else {
-  run(renderer);
-}
+main().catch((err) => {
+  console.error(err);
+  loading.fail('The scene could not be built. Reload the page to try again.');
+});
 
 // A small sky-and-ground scene for the glass and chrome to reflect.
 function envMap(r) {
@@ -81,7 +94,7 @@ function glossMap(r) {
   return tex;
 }
 
-function run(renderer) {
+async function run(renderer) {
   const DPR_CAP = Math.min(window.devicePixelRatio || 1, 1.5);
   let pixelRatio = DPR_CAP;
   renderer.setPixelRatio(pixelRatio);
@@ -99,12 +112,18 @@ function run(renderer) {
   };
 
   const scene = new THREE.Scene();
+  await loading.step('Painting the sky', 0);
   const env = envMap(renderer);
+  await loading.step('Laying the road', 0.04);
   const world = buildWorld(scene);
+  await loading.step('Planting the forest', 0.15);
   const forest = buildForest(scene);
+  await loading.step('Building the car', 0.17);
   const car = buildCar(env, glossMap(renderer));
   scene.add(car.root);
+  await loading.step('Fitting the interior', 0.42);
   const interior = buildInterior(car, env);
+  await loading.step('Seating the people', 0.55);
   const driver = buildDriver(car.body, interior);
   const passenger = buildPassenger(car.body);
   const look = buildLook({ canvas, body: car.body, scene, interior, car, ui });
@@ -239,6 +258,15 @@ function run(renderer) {
     measure(now);
     requestAnimationFrame(frame);
   }
+  // The first frame is drawn behind the loader, where the shaders are compiled, so that the scene is there when the
+  // button turns on; compiling off the main thread keeps the bar moving meanwhile.
+  await loading.step('Getting ready', 0.6);
+  try {
+    await renderer.compileAsync(scene, look.camera());
+  } catch {
+    // the first frame compiles what is left
+  }
+  render();
   requestAnimationFrame(frame);
 
   // ---- Debug hooks for the tests.
@@ -334,4 +362,5 @@ function run(renderer) {
       };
     },
   };
+  loading.finish();
 }
