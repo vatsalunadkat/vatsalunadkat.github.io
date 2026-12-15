@@ -282,7 +282,15 @@ async function run(renderer) {
     // The instrument pod as built: each dial's sheet cell, centre x and radius, the red lamp, and where the two live needles turn.
     pod: () => ({
       gauges: interior.pod.gauges.map((g) => ({ dial: g.dial, x: r4(g.x), r: r4(g.r) })),
-      lamp: interior.pod.lamp && { x: r4(interior.pod.lamp.x), y: r4(interior.pod.lamp.y) },
+      lamp: (() => {
+        const l = interior.pod.lamp;
+        if (!l) return null;
+        car.body.updateWorldMatrix(true, true);
+        const p = car.body.worldToLocal(l.getWorldPosition(new THREE.Vector3()));
+        let root = l, shown = true;
+        for (let o = l; o; o = o.parent) { root = o; if (!o.visible) shown = false; }
+        return { x: r4(p.x), y: r4(p.y), color: l.material.color.getHex(), drawn: shown && root.isScene === true };
+      })(),
       needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
     }),
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.

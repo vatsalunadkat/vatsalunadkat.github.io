@@ -820,7 +820,7 @@ export function buildInterior(car, env) {
   // Five toggles on a dark plate under the gauges, the last a knob with a red pointer.
   const PX = -0.005;
   const PY = 0.7;
-  onDash(cabin, chamfer(0.26, 0.074, 0.008, 0.002), C.black, PX, PY, 0.004, { edge: true });
+  onDash(cabin, chamfer(0.276, 0.074, 0.008, 0.002), C.black, PX, PY, 0.004, { edge: true });
   for (const x of [PX - 0.1, PX - 0.05, PX, PX + 0.05]) {
     onDash(cabin, cyl(0.0105, 0.007, 10), C.steel, x, PY, 0.011, { round: true, metal: true });
     onDash(cabin, cyl(0.0075, 0.006, 8), C.metal, x, PY, 0.017, { round: true, metal: true });
@@ -830,7 +830,7 @@ export function buildInterior(car, env) {
   onDash(cabin, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
   cabin.add(new THREE.TorusGeometry(0.0205, 0.0025, 5, 18), C.steel, { at: onFace(PX + 0.1, PY, 0.008).toArray(), quat: FQ, metal: true });
   onDash(cabin, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
-  for (const x of [PX - 0.1245, PX + 0.1245]) onDash(cabin, cyl(0.0045, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
+  for (const x of [PX - 0.1315, PX + 0.1315]) onDash(cabin, cyl(0.003, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
 
   // The glove box: a raised frame round a black pocket, and the lid, a piece of its own (live) hinged at the pocket's floor.
   const BX = 0.3;
@@ -884,9 +884,13 @@ export function buildInterior(car, env) {
   for (const dy of [-0.011, 0, 0.011]) onDash(cabin, chamfer(0.042, 0.004, 0.005, 0.001), C.gun, VX, VY + dy, 0.0125, { metal: true });
 
   // The pod's two small round parts in picture 6: a red lamp up beside the oil gauge, and a blank black button between the big dials.
-  pod.lamp = { x: -0.199, y: 0.902 };
-  cabin.add(cyl(0.0135, 0.01, 14), C.black, { at: [pod.lamp.x, pod.lamp.y, GZ + 0.003], rot: [90, 0, 0] });
-  cabin.add(cyl(0.0105, 0.008, 14), C.stitch, { at: [pod.lamp.x, pod.lamp.y, GZ + 0.005], rot: [90, 0, 0] });
+  const LAMP = { x: -0.199, y: 0.902 };
+  cabin.add(cyl(0.0135, 0.01, 14), C.black, { at: [LAMP.x, LAMP.y, GZ + 0.003], rot: [90, 0, 0] });
+  // The lens is a piece of its own (live, so that it is not baked into the cabin) in a lit red, so that the tests measure the lamp as drawn.
+  const lens = mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.008, 14), std('#e0301f', 0.35, 0, { emissive: '#7a1008' }), LAMP.x, LAMP.y, GZ + 0.005, body);
+  lens.rotation.x = deg(90);
+  lens.userData.live = true;
+  pod.lamp = lens;
   cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
   cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
   cabin.build(body, mats);

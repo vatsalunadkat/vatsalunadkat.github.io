@@ -893,8 +893,10 @@ def run(p):
         check('T15 the needles turn at the speedometer and at the rev counter',
               abs(pod['needles']['speed'] - speed['x']) <= 0.001 and abs(pod['needles']['revs'] - revs['x']) <= 0.001, str(pod['needles']))
         lamp = pod['lamp']
-        check('T15 a red lamp sits up beside the last gauge, clear of the rev counter',
-              bool(lamp) and lamp['x'] >= revs['x'] + revs['r'] and lamp['x'] <= by_x[3]['x'] and lamp['y'] >= 0.88, str(lamp))
+        c = lamp['color'] if lamp else 0
+        check('T15 a red lamp is drawn up beside the last gauge, clear of the rev counter (read from the lamp as built, not from a number)',
+              bool(lamp) and lamp['drawn'] and (c >> 16) & 255 >= 3 * max((c >> 8) & 255, c & 255)
+              and lamp['x'] >= revs['x'] + revs['r'] and lamp['x'] <= by_x[3]['x'] and lamp['y'] >= 0.88, str(lamp))
         check('T15 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
