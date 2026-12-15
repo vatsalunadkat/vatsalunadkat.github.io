@@ -761,24 +761,19 @@ def run(p):
 
     if wants('T13'):
         # The two people. His left hand holds the wheel at nine o'clock, a quarter turn from the top toward his
-        # window, and goes with it as it turns; she holds three books on her lap, her hands on the top cover.
+        # window (that it goes with the wheel as it turns is T7's); she holds three books on her lap, her hands
+        # on the top cover.
         ctx, pg, logs = open_page(browser)
         pg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(2)")
         rest = pg.evaluate('__pp.hands()')
-        angles = [rest['left']]
-        wheel = []
-        for _ in range(8):
-            pg.evaluate('__pp.step(5)')
-            angles.append(pg.evaluate('__pp.hands()')['left'])
-            wheel.append(info(pg)['drive']['wheel'])
         check('T13 his left hand holds the wheel at nine o\'clock', abs(rest['left'] - 90) <= 5, f"{rest['left']:.1f} degrees from the top, toward his window")
-        check('T13 and it stays there as the wheel turns', max(wheel) - min(wheel) >= 1 and all(abs(a - 90) <= 5 for a in angles),
-              f"{min(angles):.1f}..{max(angles):.1f} degrees while the wheel went {min(wheel):.1f}..{max(wheel):.1f}")
         books = rest['books']
         check('T13 she holds three books on her lap', books['count'] == 3, str(books['count']))
         check('T13 and both hands lie on the top cover: none goes in, none floats (-2 to +6 mm)',
               all(-0.002 <= g <= 0.006 for g in books['gap'].values()), str({k: round(v * 1000, 1) for k, v in books['gap'].items()}))
-        check('T13 and the pile rests on her: it sinks into her by under 3 mm', books.get('sink', 1) < 0.003, f"{books.get('sink', 1) * 1000:.1f} mm")
+        check('T13 and the pile rests on her: under 3 mm of it in her lap, and no more than 6 mm of it above it',
+              books.get('sink', 1) < 0.003 and books.get('float', 1) <= 0.006,
+              f"{books.get('sink', 1) * 1000:.1f} mm in, {books.get('float', 1) * 1000:.1f} mm above")
         pg.evaluate("__pp.mode('fp'); __pp.cam(0.38, 1.3, 0.5, 0.38, 0.65, 0.28, 38); document.getElementById('card').hidden = true; __pp.step(1/60)")
         pg.wait_for_timeout(200)
         shares = cover_shares(pg.screenshot())

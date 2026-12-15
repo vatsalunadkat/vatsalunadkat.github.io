@@ -285,12 +285,15 @@ export function buildPassenger(body) {
     // A book counts while its cover is still there to see: baked into the cabin, it is gone from the pile.
     return { count: book.children.filter((leaf) => leaf.children[0]?.isMesh).length, gap };
   }
-  // For the tests: how far the underside of the pile sinks into her, in metres (0 when it rests on her or above).
-  // Her arms and hands are left out: they lie on the pile, not under it.
+  // For the tests: how the pile lies on her, in metres. `sink` is how far its underside goes into her (0 when it rests on
+  // her or above); `float` is how far the nearest point of the underside that is not in her hangs above her (0 when
+  // one touches). A pile that rests on her has both near 0. Her arms and hands are left out: they lie on the pile,
+  // not under it.
   const ray = new THREE.Raycaster();
   const up = V(0, 1, 0);
+  const down = V(0, -1, 0);
   const under = V();
-  function pileSink() {
+  function pileFit() {
     const lying = new Set();
     for (const s of [-1, 1]) for (const part of Object.values(p.arms[s])) if (part?.isMesh) lying.add(part);
     const meshes = [];
@@ -299,7 +302,8 @@ export function buildPassenger(body) {
     meshes.forEach((m) => { m.material.side = THREE.DoubleSide; }); // a ray counts the faces it crosses, front or back
     book.updateWorldMatrix(true, true);
     const [w, h, d] = BOOKS[0];
-    let worst = 0;
+    let sink = 0;
+    let float = Infinity;
     for (let ix = 0; ix <= 4; ix++) {
       for (let iz = 0; iz <= 6; iz++) {
         under.set((ix / 4 - 0.5) * w, -h / 2, (iz / 6 - 0.5) * d).applyMatrix4(book.children[0].matrixWorld);
@@ -308,11 +312,18 @@ export function buildPassenger(body) {
         for (const hit of ray.intersectObjects(meshes, false)) {
           if (!crossings.some((c) => Math.abs(c - hit.distance) < 1e-5)) crossings.push(hit.distance); // a shared edge is one
         }
-        if (crossings.length % 2 === 1) worst = Math.max(worst, Math.min(...crossings)); // inside: the way out is up
+        if (crossings.length % 2 === 1) { // inside: the way out is up
+          sink = Math.max(sink, Math.min(...crossings));
+          float = 0;
+        } else {
+          ray.set(under, down);
+          const below = ray.intersectObjects(meshes, false)[0];
+          if (below) float = Math.min(float, below.distance);
+        }
       }
     }
     meshes.forEach((m, i) => { m.material.side = sides[i]; });
-    return worst;
+    return { sink, float };
   }
-  return { person: p, update, amp: () => amp, book, handsOnBooks, pileSink };
+  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit };
 }

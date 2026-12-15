@@ -286,7 +286,7 @@ async function run(renderer) {
     // How far his left hand has slipped on the steering wheel's ring since he took it (m).
     grip: () => driver.gripSlip(),
     // Where his left hand sits on the wheel (degrees from the top toward his side; 90 is nine o'clock), and what she holds.
-    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), sink: passenger.pileSink() } }),
+    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), ...passenger.pileFit() } }),
     // Triangles in the scene's models, counting each tree once per planted copy.
     polys() {
       const out = { forest: 0, car: 0, world: 0 };
