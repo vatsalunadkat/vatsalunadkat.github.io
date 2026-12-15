@@ -1,4 +1,4 @@
-"""End-to-end tests T1 and T3-T9, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1 and T3-T10, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -50,6 +50,13 @@ def corr(a, b):
 
 def info(pg):
     return pg.evaluate('__pp.info()')
+
+
+def sky_share(png):
+    """The share of the top 500 px of a 1440 px wide picture that is open blue sky."""
+    raw = Image.open(io.BytesIO(png)).convert('RGB').crop((0, 0, 1440, 500)).resize((360, 125)).tobytes()
+    px = [raw[i:i + 3] for i in range(0, len(raw), 3)]
+    return sum(1 for r, g, b in px if b > r + 40 and b > g + 10 and b > 140) / len(px)
 
 
 def colours(png, box=None):
@@ -502,6 +509,32 @@ def run(p):
               c1['doorR']['inView'] and c1['doorL']['inView'] and c1['doorR']['renders'] > c0['doorR']['renders'] and c1['doorL']['renders'] > c0['doorL']['renders'],
               f"{c0['doorR']['renders']} -> {c1['doorR']['renders']}, {c0['doorL']['renders']} -> {c1['doorL']['renders']}")
         check('T8 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T10'):
+        # The forest: undergrowth on the floor, and foliage that hides the sky. Four cameras low by the road, looking up
+        # or along it, at ten places along 400 m of it (the page starts a little differently each time, and one place
+        # alone swings the share by 5%; forty views do not).
+        # The old forest (flat discs a tree) lets 30.6% of these views through, the new one 24.4%.
+        ctx, pg, logs = open_page(browser)
+        pg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(1)")
+        i = info(pg)
+        check('T10 the forest has undergrowth, counted apart from its trees',
+              i['chunks'].get('plants', 0) > 3000 and i['chunks']['trees'] > 5000 and i['trees'] == i['chunks']['trees'],
+              f"{i['chunks'].get('plants', 0)} plants, {i['chunks']['trees']} trees")
+        cams = ['__pp.cam(6, 1.2, 2, 14, 12, -22, 60)', '__pp.cam(5, 1.4, 2, 12, 3, -30, 60)',
+                '__pp.cam(0.4, 1.3, 1, 0.4, 3.5, -60, 50)', '__pp.cam(-3, 1.2, 2, -14, 12, -22, 60)']
+        shares = []
+        for _ in range(10):
+            pg.evaluate('__pp.skip(1.7); __pp.step(1/60)')
+            for cam in cams:
+                pg.evaluate(cam + "; document.getElementById('card').hidden = true; __pp.step(1/60)")
+                pg.wait_for_timeout(120)
+                shares.append(sky_share(pg.screenshot()))
+        mean = sum(shares) / len(shares)
+        check('T10 the foliage hides the sky: under 27.5% of the views is open sky', mean < 0.275, f'{mean:.3f} over {len(shares)} views')
+        pg.evaluate('__pp.cam()')
+        check('T10 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     if wants('T9'):

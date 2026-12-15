@@ -159,7 +159,7 @@ export function buildWorld(scene) {
 
   // The moss: a big plane under everything.
   const GROUND = 2600;
-  const mossTex = canvasTexture(512, 512, drawMoss(rand), { repeat: [GROUND / 9, GROUND / 9] });
+  const mossTex = canvasTexture(1024, 1024, drawMoss(rand), { repeat: [GROUND / 9, GROUND / 9] });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND, GROUND), new THREE.MeshLambertMaterial({ map: mossTex, depthWrite: false }));
   ground.renderOrder = -3;
   ground.rotation.x = -Math.PI / 2;
@@ -753,28 +753,118 @@ function drawGravel(rand) {
   };
 }
 
+// The forest floor, one tile of 9 m on 1024 px (about 114 px a metre): moss in soft patches, a litter of pine
+// needles and twigs, lichen, bilberry leaves and the odd cone. Every shape is drawn again where it crosses an edge.
 function drawMoss(rand) {
   return (ctx, w, h) => {
-    ctx.fillStyle = '#5f7a39';
+    const at = (x, y, r, draw) => wrapped(rand, w, h, x, y, r, draw);
+    const pick = (list) => list[Math.floor(rand() * list.length)];
+    ctx.fillStyle = '#5a7236';
     ctx.fillRect(0, 0, w, h);
-    const blobs = ['#6f8a42', '#526d31', '#7d9148', '#8a8a4a', '#4b6430', '#6b7f3e'];
-    for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = blobs[Math.floor(rand() * blobs.length)];
-      ctx.globalAlpha = 0.35 + rand() * 0.4;
-      const x = rand() * w;
-      const y = rand() * h;
-      const r = 4 + rand() * 18;
-      const ry = r * (0.6 + rand() * 0.4);
+    // Patches: moss, darker hollows, and the browner ground where the needles lie thick.
+    const patches = ['#6b8540', '#4b632e', '#78884a', '#7d7646', '#44592b', '#66793a', '#6f6a3e', '#5d6b34'];
+    for (let i = 0; i < 380; i++) {
+      ctx.fillStyle = pick(patches);
+      ctx.globalAlpha = 0.3 + rand() * 0.35;
+      const x = rand() * w, y = rand() * h;
+      const r = 8 + rand() * 30;
+      const ry = r * (0.5 + rand() * 0.5);
       const rot = rand() * 3;
-      // Draw wrapped so the tile repeats without seams.
-      for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
+      at(x, y, r, (px, py) => {
         ctx.beginPath();
-        ctx.ellipse(x + dx, y + dy, r, ry, rot, 0, Math.PI * 2);
+        ctx.ellipse(px, py, r, ry, rot, 0, Math.PI * 2);
         ctx.fill();
-      }
+      });
     }
     ctx.globalAlpha = 1;
-    // Pine needles and twigs.
-    speckle(ctx, w, h, 2500, ['#8a6a3e', '#a07a48', '#3f5227'], rand, 1.6);
+    // Shadowed gaps between the leaves.
+    for (let i = 0; i < 700; i++) {
+      ctx.fillStyle = 'rgba(34,48,22,0.45)';
+      const x = rand() * w, y = rand() * h, r = 1.5 + rand() * 3;
+      at(x, y, r, (px, py) => {
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    // Needle litter: thin short strokes in every direction.
+    const litter = ['rgba(139,107,62,0.8)', 'rgba(160,124,74,0.8)', 'rgba(110,84,48,0.8)', 'rgba(176,138,82,0.75)', 'rgba(92,100,52,0.8)'];
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 9000; i++) {
+      ctx.strokeStyle = pick(litter);
+      const x = rand() * w, y = rand() * h, len = 6 + rand() * 9, a = rand() * Math.PI;
+      at(x, y, len, (px, py) => {
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
+        ctx.stroke();
+      });
+    }
+    // Twigs: longer, thicker, a little bent, some with a side shoot.
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 150; i++) {
+      ctx.strokeStyle = rand() < 0.7 ? 'rgba(88,68,46,0.9)' : 'rgba(120,96,64,0.9)';
+      ctx.lineWidth = 1.3 + rand() * 1.2;
+      const x = rand() * w, y = rand() * h, len = 26 + rand() * 50, a = rand() * Math.PI, bend = (rand() - 0.5) * 0.7;
+      const shoot = rand() < 0.4 ? [0.3 + rand() * 0.4, (rand() < 0.5 ? -1 : 1) * (0.6 + rand() * 0.5)] : null;
+      at(x, y, len + 4, (px, py) => {
+        const mx = px + Math.cos(a + bend) * len * 0.5, my = py + Math.sin(a + bend) * len * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.quadraticCurveTo(mx, my, px + Math.cos(a) * len, py + Math.sin(a) * len);
+        ctx.stroke();
+        if (shoot) {
+          ctx.lineWidth *= 0.7;
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(mx + Math.cos(a + shoot[1]) * len * shoot[0], my + Math.sin(a + shoot[1]) * len * shoot[0]);
+          ctx.stroke();
+        }
+      });
+    }
+    ctx.lineCap = 'butt';
+    // Lichen: pale specks in small colonies.
+    for (let k = 0; k < 60; k++) {
+      const cx = rand() * w, cy = rand() * h;
+      for (let i = 0, n = 5 + Math.floor(rand() * 8); i < n; i++) {
+        ctx.fillStyle = pick(['rgba(185,199,154,0.75)', 'rgba(165,185,138,0.75)', 'rgba(205,210,170,0.7)']);
+        const x = cx + (rand() - 0.5) * 30, y = cy + (rand() - 0.5) * 30, r = 1.4 + rand() * 2.4;
+        at(x, y, r, (px, py) => {
+          ctx.beginPath();
+          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+    }
+    // Bilberry leaves in sprigs.
+    for (let k = 0; k < 110; k++) {
+      const cx = rand() * w, cy = rand() * h;
+      for (let i = 0, n = 5 + Math.floor(rand() * 7); i < n; i++) {
+        ctx.fillStyle = pick(['rgba(111,160,67,0.9)', 'rgba(134,180,76,0.9)', 'rgba(86,130,54,0.9)']);
+        const x = cx + (rand() - 0.5) * 36, y = cy + (rand() - 0.5) * 36, r = 2.6 + rand() * 2.6, rot = rand() * 3;
+        at(x, y, r, (px, py) => {
+          ctx.beginPath();
+          ctx.ellipse(px, py, r, r * 0.5, rot, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+    }
+    // The odd pine cone: brown, with darker scales.
+    for (let i = 0; i < 22; i++) {
+      const x = rand() * w, y = rand() * h, r = 6 + rand() * 4, rot = rand() * 3;
+      at(x, y, r * 1.6, (px, py) => {
+        ctx.fillStyle = '#6b4a2b';
+        ctx.beginPath();
+        ctx.ellipse(px, py, r * 1.5, r, rot, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(52,34,18,0.7)';
+        ctx.lineWidth = 1;
+        for (let t = -1; t <= 1; t++) {
+          ctx.beginPath();
+          ctx.ellipse(px + Math.cos(rot) * t * r * 0.7, py + Math.sin(rot) * t * r * 0.7, r * 0.45, r * 0.95, rot, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      });
+    }
   };
 }
