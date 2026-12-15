@@ -13,7 +13,8 @@ const HOVER = new THREE.Color('#5a3d00');
 const BLACK = new THREE.Color(0, 0, 0);
 
 // The two cameras, the looking state machine and everything the player can click.
-export function buildLook({ canvas, body, scene, interior, car, ui }) {
+// ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
+export function buildLook({ canvas, body, scene, interior, car, ui, ready = () => true }) {
   // ---- The eyes: a neck pivot in the body, pitch on a child joint, the eye ahead of it.
   const neck = new THREE.Group();
   neck.position.set(0.38, 1.0, 0.62);
@@ -131,7 +132,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
     }
   });
   canvas.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !ready()) return;
     if (s.looking === 'locked') { if (s.mode === 'fp') act(); return; }
     if (s.looking === 'drag') drag = { x: e.clientX, y: e.clientY, moved: 0 };
   });
@@ -140,14 +141,14 @@ export function buildLook({ canvas, body, scene, interior, car, ui }) {
     drag = null;
   });
   canvas.addEventListener('click', () => {
-    if (s.mode === 'fp' && s.looking === 'idle') start();
+    if (ready() && s.mode === 'fp' && s.looking === 'idle') start();
   });
-  ui.go.addEventListener('click', () => start());
-  ui.cam.addEventListener('click', () => setMode(s.mode === 'fp' ? 'chase' : 'fp'));
+  ui.go.addEventListener('click', () => { if (ready()) start(); });
+  ui.cam.addEventListener('click', () => { if (ready()) setMode(s.mode === 'fp' ? 'chase' : 'fp'); });
 
   // ---- Keys.
   window.addEventListener('keydown', (e) => {
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!ready() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'KeyC') setMode(s.mode === 'fp' ? 'chase' : 'fp');
     else if (e.code === 'KeyF') { s.fps = !s.fps; ui.fps.hidden = !s.fps; }
     else if (e.code === 'Escape' && s.looking === 'drag') { s.looking = 'idle'; drag = null; refresh(); }

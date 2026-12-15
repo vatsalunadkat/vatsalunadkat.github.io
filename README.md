@@ -18,6 +18,7 @@ node tests/tiles.mjs   # no browser: a shape on a repeating canvas tile comes ou
 node tests/drive.mjs   # no browser: the driving model (wheel, heading, lane, speed) is consistent and steady at any frame rate
 node tests/rear.mjs   # no browser: the rear window's frame follows the glass's edge, every bar ends inside it and stays under the glass along its whole length, and the built car draws them once, on its body, with no other bar
 node tests/doormirror.mjs   # no browser: each door mirror's pod, bezel and pane are whole, and each seat sees straight back in its near mirror
+node tests/loader.mjs   # no browser: the start button counts the build and only moves forward, turns into Look around when the scene is up, and a failed build says so and offers a reload
 node tests/forest.mjs   # no browser: each pine's foliage, measured off its own triangles, is full and starts low; the undergrowth stands off the road, near it more than far, drawn only within sight; the same chunk grows the same
 ```
 

@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9, T11 and T12, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -573,6 +573,171 @@ def run(p):
         check('T9 the view\'s triangles leave the shadow map out, even when no mirror draws it first',
               i['shadowTriangles'] > 0 and i['viewTriangles'] + i['shadowTriangles'] == i['frameTriangles'],
               f"view {i['viewTriangles']} + shadow map {i['shadowTriangles']} against frame {i['frameTriangles']}")
+        ctx.close()
+
+    if wants('T12'):
+        # The loader. The scene takes a moment to build (at 4 x slower than this machine, about a second), so the page
+        # shows its card first, the button counts the build, and the scene cannot be touched until it is there.
+        watch = """
+          window.__seen = [];
+          setInterval(() => {
+            const g = document.getElementById('go');
+            if (!g) return;
+            const row = [g.textContent, g.getAttribute('aria-busy') === 'true', g.disabled, parseFloat(g.style.getPropertyValue('--p') || '0'),
+                         document.getElementById('cam').hidden, (document.elementFromPoint(30, 30) || {}).id || ''];
+            const last = window.__seen[window.__seen.length - 1];
+            if (!last || last.join() !== row.join()) window.__seen.push(row);
+          }, 4);
+        """
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script(watch)
+        pg = ctx.new_page()
+        logs = []
+        pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
+        pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
+        ctx.new_cdp_session(pg).send('Emulation.setCPUThrottlingRate', {'rate': 4})
+        pg.goto(URL)
+        pg.wait_for_function('window.__pp', timeout=30000)
+        pg.wait_for_timeout(500)
+        seen = pg.evaluate('window.__seen')
+        paint = pg.evaluate("performance.getEntriesByName('first-contentful-paint')[0].startTime")
+        ready = pg.evaluate("performance.getEntriesByName('pp:ready')[0].startTime")
+        loading = [r for r in seen if r[1]]
+        labels = [r[0] for r in loading]
+        ps = [r[3] for r in seen]
+        print(f"     T12 seen: {' > '.join(dict.fromkeys(r[0] for r in seen))}; first paint {paint:.0f} ms, ready {ready:.0f} ms", flush=True)
+        check('T12 the card is drawn well before the scene is built', paint < ready / 2, f"first paint {paint:.0f} ms, ready {ready:.0f} ms")
+        stages = ['Painting the sky', 'Laying the road', 'Planting the forest', 'Building the car', 'Fitting the interior', 'Seating the people', 'Getting ready']
+        check('T12 the button names each stage of the build, in order, while it is busy',
+              [l for l in dict.fromkeys(labels) if l in stages] == stages, ', '.join(dict.fromkeys(labels)))
+        check('T12 while busy the button is disabled and the camera button is hidden', all(r[2] and r[4] for r in loading), str(loading[:2]))
+        check('T12 the bar only moves forward, from the start to full', ps == sorted(ps) and ps[0] < 0.1 and ps[-1] == 1, str(ps))
+        check('T12 while busy a click on the scene would land on the page, not the canvas',
+              all(r[5] != 'c' for r in loading) and seen[-1][5] == 'c', str([r[5] for r in seen]))
+        last = seen[-1]
+        check('T12 when the scene is up the button says Look around, is on, and the camera button shows',
+              last[0] == 'Look around' and not last[1] and not last[2] and not last[4], str(last))
+        check('T12 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # A build that fails says so and offers a reload, instead of staying at "Loading" for ever.
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script("""
+          const gc = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return type === '2d' ? null : gc.call(this, type, ...rest); };
+        """)
+        pg = ctx.new_page()
+        logs = []
+        pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type == 'error' else None)
+        pg.goto(URL)
+        try:
+            pg.wait_for_function("document.getElementById('go').textContent === 'Reload page'", timeout=8000)
+            said = True
+        except Exception:
+            said = False
+        go = pg.evaluate("(() => { const g = document.getElementById('go'); return [g.disabled, g.hasAttribute('aria-busy')]; })()")
+        text = pg.inner_text('#card-p')
+        check('T12 a build that fails says so on the card', said and 'could not be built' in text and pg.is_visible('#card'), f"{text}; button {pg.inner_text('#go')!r}")
+        check('T12 and its button is on, and offers a reload', go == [False, False] and pg.is_visible('#go'), str(go))
+        check('T12 and the camera button stays hidden', pg.evaluate("document.getElementById('cam').hidden"))
+        check('T12 and the card no longer explains keys for a scene that is not there', not pg.is_visible('#card-hint'))
+        check('T12 and the failure is in the console, with its cause', any("fillStyle" in l for l in logs), logs[0].split(chr(10))[0] if logs else 'nothing logged')
+        pg.evaluate('window.__marker = 1')
+        pg.click('#go', timeout=3000) if said else None
+        try:
+            pg.wait_for_function('!window.__marker', timeout=10000)
+            reloaded = True
+        except Exception:
+            reloaded = False
+        check('T12 the reload button reloads the page', reloaded)
+        ctx.close()
+
+        # A failure after the controls exist (the first frame cannot be drawn) leaves the card up and the scene dead to
+        # keys and clicks, which are sent in one go inside the page, as no real click can reach a canvas that is covered.
+        PRESS = """async () => {
+          const g = document.getElementById('go');
+          const busy = g.hasAttribute('aria-busy');
+          window.dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyC', bubbles: true}));
+          document.getElementById('c').dispatchEvent(new MouseEvent('click', {bubbles: true}));
+          await new Promise((resolve) => setTimeout(resolve, 300));  // a click that is let through asks for the pointer, and the answer comes after a moment
+          return {cardHidden: document.getElementById('card').hidden, label: g.textContent, busy, text: document.getElementById('card-p').textContent};
+        }"""
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script("""
+          window.__armed = false;
+          for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+            const f = WebGL2RenderingContext.prototype[name];
+            WebGL2RenderingContext.prototype[name] = function (...a) { if (window.__armed) throw new Error('draw failed'); return f.apply(this, a); };
+          }
+          setInterval(() => { const g = document.getElementById('go'); if (g && g.textContent === 'Getting ready') window.__armed = true; }, 2);
+        """)
+        pg = ctx.new_page()
+        logs = []
+        pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type == 'error' else None)
+        pg.goto(URL)
+        try:
+            pg.wait_for_function("document.getElementById('go').textContent === 'Reload page'", timeout=20000)
+            said = True
+        except Exception:
+            said = False
+        after = pg.evaluate(PRESS)
+        check('T12 a first frame that cannot be drawn says so on the card', said and 'could not be built' in after['text'], f"{after['text']}; button {after['label']!r}")
+        check('T12 and then keys and clicks on the scene leave that card up', said and not after['cardHidden'], str(after))
+        ctx.close()
+
+        # In the last stage the scene's controls exist but the scene is not up: a key or a click does nothing yet.
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script('window.requestAnimationFrame = () => 0;')
+        pg = ctx.new_page()
+        pg.goto(URL, wait_until='commit')
+        pg.wait_for_function("document.getElementById('go') && document.getElementById('go').textContent === 'Getting ready'", timeout=20000, polling=5)
+        during = pg.evaluate(PRESS)
+        check('T12 while the last stage runs, keys and clicks on the scene leave the loader up', during['busy'] and not during['cardHidden'], str(during))
+        ctx.close()
+
+        # The bar gets near the end before the button turns on, instead of stopping at the last stage and vanishing.
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script('window.requestAnimationFrame = () => 0;')
+        pg = ctx.new_page()
+        pg.goto(URL, wait_until='commit')
+        try:
+            pg.wait_for_function("document.getElementById('go') && document.getElementById('go').hasAttribute('aria-busy') && parseFloat(document.getElementById('go').style.getPropertyValue('--p')) >= 0.85", timeout=10000, polling=5)
+            reached = True
+        except Exception:
+            reached = False
+        check('T12 the bar is nearly full while the button is still busy, so it does not stop short and vanish', reached)
+        ctx.close()
+
+        # A browser with no WebGL gets its one line, no loader left behind, and no keys explained.
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script("""
+          const gc = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : gc.call(this, type, ...rest); };
+        """)
+        pg = ctx.new_page()
+        pg.goto(URL)
+        try:
+            pg.wait_for_function("document.getElementById('card-p').textContent.includes('needs WebGL')", timeout=8000)
+            said = True
+        except Exception:
+            said = False
+        state = pg.evaluate("(() => { const g = document.getElementById('go'); return [g.hidden, g.hasAttribute('aria-busy')]; })()")
+        check('T12 a browser with no WebGL is told so on the card', said and pg.is_visible('#card'), pg.inner_text('#card-p'))
+        check('T12 and it has no button, no loader and no keys explained', said and state == [True, False] and not pg.is_visible('#card-hint') and not pg.is_visible('#go'), str(state))
+        ctx.close()
+
+        # In slow motion (no frames, so every stage waits out its 250 ms timer) the disabled button can be pressed.
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script('window.requestAnimationFrame = () => 0;')
+        pg = ctx.new_page()
+        pg.goto(URL, wait_until='commit')
+        pg.wait_for_function("document.getElementById('go') && document.getElementById('go').textContent === 'Fitting the interior'", timeout=20000, polling=10)
+        box = pg.locator('#go').bounding_box()
+        pg.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+        pg.mouse.down()
+        pressed = pg.evaluate("getComputedStyle(document.getElementById('go')).transform")
+        pg.mouse.up()
+        check('T12 a button that is still loading does not press down', pressed in ('none', 'matrix(1, 0, 0, 1, 0, 0)'), pressed)
         ctx.close()
 
     browser.close()
