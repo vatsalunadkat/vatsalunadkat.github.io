@@ -1,8 +1,9 @@
-"""End-to-end tests T1, T3-T9, T11 and T12, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T15, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
 """
+import colorsys
 import io
 import math
 import os
@@ -57,6 +58,49 @@ def sky_share(png):
     raw = Image.open(io.BytesIO(png)).convert('RGB').crop((0, 0, 1440, 500)).resize((360, 125)).tobytes()
     px = [raw[i:i + 3] for i in range(0, len(raw), 3)]
     return sum(1 for r, g, b in px if b > r + 40 and b > g + 10 and b > 140) / len(px)
+
+
+def cover_shares(png):
+    """How much of the picture each of the three book covers fills (percent): teal, mustard and maroon, by hue.
+    The saturation and brightness floors leave out skin, trousers, shadow and grey."""
+    im = Image.open(io.BytesIO(png)).convert('RGB').resize((500, 350))
+    raw = im.tobytes()
+    bands = {'teal': (197, 20), 'mustard': (40, 15), 'maroon': (332, 15)}
+    count = dict.fromkeys(bands, 0)
+    for i in range(0, len(raw), 3):
+        h, sat, v = colorsys.rgb_to_hsv(raw[i] / 255, raw[i + 1] / 255, raw[i + 2] / 255)
+        if sat < 0.35 or v < 0.2:
+            continue
+        for name, (centre, width) in bands.items():
+            if min(abs(h * 360 - centre), 360 - abs(h * 360 - centre)) <= width:
+                count[name] += 1
+    return {name: 100 * n / (im.width * im.height) for name, n in count.items()}
+
+
+def bright_patches(png, floor=150, wide=25):
+    """How many separate bright patches (chrome) a horizontal band across the middle of the picture holds, each at least `wide`
+    px across (a screw is narrower): a run of bright columns, with dark ones between it and the next."""
+    im = Image.open(io.BytesIO(png)).convert('L')
+    w, h = im.size
+    band = im.crop((0, h // 2 - h // 14, w, h // 2 + h // 14))
+    px = band.tobytes()
+    bw, bh = band.size
+    lit = [any(px[y * bw + x] >= floor for y in range(bh)) for x in range(bw)]
+    runs, start = 0, None
+    for x in range(bw + 1):
+        on = x < bw and lit[x]
+        if on and start is None:
+            start = x
+        if not on and start is not None:
+            runs += (x - start) >= wide
+            start = None
+    return runs
+
+
+def red_pixels(png, box):
+    """How many pixels of a crop are plain red (the pointer on a knob)."""
+    raw = Image.open(io.BytesIO(png)).convert('RGB').crop(box).tobytes()
+    return sum(1 for i in range(0, len(raw), 3) if raw[i] >= 180 and raw[i + 1] <= 80 and raw[i + 2] <= 80)
 
 
 def colours(png, box=None):
@@ -368,10 +412,11 @@ def run(p):
               max(map(abs, steers)) <= 8 and max(steers) - min(steers) >= 2, f"{min(steers)}..{max(steers)} deg")
         check('T7 the wheel on screen is the wheel the car steers by',
               all(abs(s['steer'] + s['drive']['wheel']) <= 0.02 for s in samples))
-        hand = [s['driver']['hand'][0] for s in samples]
+        # At nine o'clock the ring moves up and down as it turns (across, it hardly moves), so the hand is read in y.
+        hand = [s['driver']['hand'][1] for s in samples]
         check('T7 his left hand goes with the wheel',
               max(map(abs, hand)) >= 3 and corr(hand, [s['drive']['wheel'] for s in samples]) > 0.95,
-              f"{min(hand)}..{max(hand)} mm across, r {corr(hand, [s['drive']['wheel'] for s in samples]):.3f}")
+              f"{min(hand)}..{max(hand)} mm up and down, r {corr(hand, [s['drive']['wheel'] for s in samples]):.3f}")
         # The hand does not only slide: it turns with the ring, so no point of it moves against the rim (under 1.5 mm).
         check('T7 his left hand turns with the wheel and stays where it was on the ring', max(slips) <= 0.0015,
               f"slips {max(slips) * 1000:.2f} mm over a wheel travel of {min(steers)}..{max(steers)} deg")
@@ -738,6 +783,121 @@ def run(p):
         pressed = pg.evaluate("getComputedStyle(document.getElementById('go')).transform")
         pg.mouse.up()
         check('T12 a button that is still loading does not press down', pressed in ('none', 'matrix(1, 0, 0, 1, 0, 0)'), pressed)
+        ctx.close()
+
+    if wants('T13'):
+        # The two people. His left hand holds the wheel at nine o'clock, a quarter turn from the top toward his
+        # window (that it goes with the wheel as it turns is T7's); she holds three books on her lap, her hands
+        # on the top cover.
+        ctx, pg, logs = open_page(browser)
+        pg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(2)")
+        rest = pg.evaluate('__pp.hands()')
+        check('T13 his left hand holds the wheel at nine o\'clock', abs(rest['left'] - 90) <= 5, f"{rest['left']:.1f} degrees from the top, toward his window")
+        books = rest['books']
+        check('T13 she holds three books on her lap', books['count'] == 3, str(books['count']))
+        check('T13 and both hands lie on the top cover: none goes in, none floats (-2 to +6 mm)',
+              all(-0.002 <= g <= 0.006 for g in books['gap'].values()), str({k: round(v * 1000, 1) for k, v in books['gap'].items()}))
+        check('T13 and the pile rests on her: under 3 mm of it in her lap, and no more than 6 mm of it above it',
+              books.get('sink', 1) < 0.003 and books.get('float', 1) <= 0.006,
+              f"{books.get('sink', 1) * 1000:.1f} mm in, {books.get('float', 1) * 1000:.1f} mm above")
+        pg.evaluate("__pp.mode('fp'); __pp.cam(0.38, 1.3, 0.5, 0.38, 0.65, 0.28, 38); document.getElementById('card').hidden = true; __pp.step(1/60)")
+        pg.wait_for_timeout(200)
+        shares = cover_shares(pg.screenshot())
+        pg.screenshot(path=os.path.join(SHOTS, 'T13-pile.png'))
+        pg.evaluate('__pp.cam()')
+        check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
+              ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
+        check('T13 no console errors or warnings (both hands reach what they hold)', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T14'):
+        # Her side of the dash, as in the owner's pictures 6 and 8: a lid in a raised frame that opens (the glove box), and a
+        # row of five toggles under the gauges.
+        ctx, pg, logs = open_page(browser)
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        pg.evaluate('__pp.freeze(true)')
+        rest = pg.evaluate('__pp.glow()')  # on a fresh page, before anything is pointed at
+        found = find(pg, 'glovebox')
+        g0 = pg.evaluate('__pp.glove()')
+        mid = [(a + b) / 2 for a, b in zip(g0['lid']['min'], g0['lid']['max'])]
+        target = pg.evaluate(f'__pp.aimAt({mid[0]}, {mid[1]}, {mid[2]})')  # the middle of the shut lid, where a person aims
+        pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+        check('T14 the glove box can be found by pointing', bool(found), str(found))
+        if found:
+            pg.mouse.move(720, 450)
+            turn_to(pg, *target)
+            i = info(pg)
+            ring = pg.evaluate("document.getElementById('dot').classList.contains('on')")
+            check('T14 pointing at the lid lights it and the dot rings', i['hovered'] == 'glovebox' and i['lit'] == ['glovebox'] and ring, f"{i['hovered']}, lit {i['lit']}")
+            pg.evaluate('__pp.freeze(true)')
+            shut = pg.evaluate('__pp.glove()')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(0.7)')
+            wide = pg.evaluate('__pp.glove()')
+            still = info(pg)['hovered']
+            pg.screenshot(path=os.path.join(SHOTS, 't14-glovebox-open.png'))
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(0.7)')
+            again = pg.evaluate('__pp.glove()')
+            check('T14 a real click opens the lid all the way, another closes it', shut['open'] == 0 and wide['open'] == 1 and again['open'] == 0,
+                  f"{shut['open']}, {wide['open']}, {again['open']}")
+            check('T14 and while it lies open the dot is still on it, so a second click at the same spot closes it', still == 'glovebox', str(still))
+            away = pg.evaluate('__pp.look(0, 0); __pp.step(0.05); __pp.glow()')
+            check('T14 pointing away puts every glowing part back to the shade it had before, not to black (the lid is cabin paint, which is not black)',
+                  info(pg)['hovered'] is None and away == rest and any(v for vs in rest.values() for v in vs), f'before {rest}, after {away}')
+            # The lid's own vertices, against its hinge: up is y and toward her is z.
+            foot = lambda g: g['lid']['min'][1] - g['hinge'][1]
+            tall = lambda g: g['lid']['max'][1] - g['lid']['min'][1]
+            out = lambda g: g['lid']['max'][2] - g['hinge'][2]
+            check('T14 shut, the lid stands on its hinge: its foot at the hinge, 8 cm tall, flat to the dash',
+                  abs(foot(shut)) <= 0.006 and 0.075 <= tall(shut) <= 0.09 and out(shut) < 0.02,
+                  f"foot {foot(shut) * 1000:.1f} mm from the hinge, {tall(shut) * 1000:.0f} mm tall, {out(shut) * 1000:.0f} mm out")
+            check('T14 open, it has swung down on that hinge toward her, as a shelf (6 cm or more out, no higher than 4 cm above the hinge, none of it below it by more than 2 cm)',
+                  out(wide) >= 0.06 and wide['lid']['max'][1] - wide['hinge'][1] <= 0.04 and foot(wide) >= -0.02,
+                  f"{out(wide) * 1000:.0f} mm out, {(wide['lid']['max'][1] - wide['hinge'][1]) * 1000:.0f} mm up, foot {foot(wide) * 1000:.0f} mm")
+            check('T14 and shut again it is back where it was', abs(foot(again) - foot(shut)) < 0.001 and abs(out(again) - out(shut)) < 0.001, str(again['lid']))
+        # The row under the gauges: four toggles and a knob with a red pointer. Seen from above the gear lever's ball, with the
+        # people out of the way, the toggles' chrome tips are four separate wide bright patches along the plate (a screw is narrow),
+        # and the pointer is the only red above the console's rocker.
+        pg.evaluate("__pp.people(false); __pp.mode('fp'); __pp.cam(-0.005, 0.95, 0.15, -0.005, 0.7, -0.25, 24); document.getElementById('card').hidden = true; __pp.step(1/60)")
+        pg.wait_for_timeout(200)
+        row = pg.screenshot()
+        pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
+        pg.evaluate('__pp.cam(); __pp.people(true)')
+        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
+        check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
+        check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
+        check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T15'):
+        # The instrument pod, as in the owner's picture 6: a small gauge, the speedometer, the rev counter (the two as big as
+        # each other), a small gauge, and a red lamp up beside the last gauge. The live needles turn at their own dials.
+        ctx, pg, logs = open_page(browser)
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        pod = pg.evaluate('__pp.pod()')
+        by_x = sorted(pod['gauges'], key=lambda g: g['x'])
+        order = [g['dial'] for g in by_x]
+        check('T15 the pod runs small gauge, speedometer, rev counter, small gauge, left to right', order == [2, 0, 1, 3], str(order))
+        speed, revs = by_x[1], by_x[2]
+        small = max(by_x[0]['r'], by_x[3]['r'])
+        check('T15 the speedometer and the rev counter are as big as each other, and bigger than the small gauges',
+              abs(speed['r'] - revs['r']) <= 0.1 * speed['r'] and min(speed['r'], revs['r']) >= 1.4 * small,
+              f"radii {speed['r']}, {revs['r']}, small {small}")
+        gaps = [b['x'] - b['r'] - (a['x'] + a['r']) for a, b in zip(by_x, by_x[1:])]
+        check('T15 no two dials touch (each is clear of the next by at least 16 mm, so their black bezels stay apart)', all(g >= 0.016 for g in gaps), f'gaps {gaps}')
+        check('T15 the needles turn at the speedometer and at the rev counter',
+              abs(pod['needles']['speed'] - speed['x']) <= 0.001 and abs(pod['needles']['revs'] - revs['x']) <= 0.001, str(pod['needles']))
+        lamp = pod['lamp']
+        c = lamp['color'] if lamp else 0
+        check('T15 a red lamp is drawn up beside the last gauge, clear of the rev counter (read from the lamp as built, not from a number)',
+              bool(lamp) and lamp['drawn'] and (c >> 16) & 255 >= 3 * max((c >> 8) & 255, c & 255)
+              and lamp['x'] >= revs['x'] + revs['r'] and lamp['x'] <= by_x[3]['x'] and lamp['y'] >= 0.88, str(lamp))
+        check('T15 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

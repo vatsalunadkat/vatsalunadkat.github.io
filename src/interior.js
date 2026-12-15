@@ -10,11 +10,12 @@ export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 // The cabin of the owner's pictures (ref/interior/): charcoal paper-craft panels, brushed
 // metal, red stitching. +x right (her side), +y up, -z forward; he drives on the left.
 // The pictures differ among themselves. The dashboard and the console follow 2-from-behind-passenger.jpg (the
-// owner's ruling of 2026-12-12): the instrument pod with its four gauges, the wheel, the two vents and the plain
-// face on her side, and the console switches. Two small parts stay as they were, because picture 2 hides them
-// behind the wheel and the pod: the switch panel by his knee and the defroster slot. 8-straight-ahead.jpg sets
-// the layout of the rest of the cabin, and a control that only another picture shows is added where that
-// picture has it.
+// owner's ruling of 2026-12-12): the instrument pod, whose dials the owner's later message (picture 6) put in this order: a small gauge, the speedometer, the rev counter, a small gauge, a red lamp; the wheel, the two vents on the dash top,
+// and the console switches. Two small parts stay as they were, because picture 2 hides them behind the wheel and
+// the pod: the switch panel by his knee and the defroster slot. 8-straight-ahead.jpg sets the layout of the rest
+// of the cabin, and a control that only another picture shows is added where that picture has it: the owner later asked
+// for the face on her side to be as in 6-top-down.jpg and 8-straight-ahead.jpg, so it carries a row of four toggles and a
+// knob under the gauges, the glove box (a lid in a raised frame, hinged at its foot) and a round vent.
 const C = {
   shell: '#34312e', panel: '#3e3a37', light: '#4d4945', dark: '#201e1d', black: '#151312',
   metal: '#c6c3bd', steel: '#928e87', gun: '#524e48', red: '#d42a1f', stitch: '#e8392b',
@@ -402,7 +403,9 @@ export function buildInterior(car, env) {
   // A round gauge: dial from the sheet, a thick black bezel, and a fixed needle unless it is live.
   const GZ = -0.2365; // the plane of the dial faces
   const GY = 0.845; // and the line of their centres
+  const pod = { gauges: [], lamp: null }; // what the pod holds, for the tests: each dial's sheet cell (0 speed, 1 revs, 2 temperature, 3 oil), centre and radius
   function gauge(x, r, col, row, needle) {
+    pod.gauges.push({ dial: col, x, r });
     const tube = Math.max(0.0035, r * 0.07);
     dials.push(decal(new THREE.CircleGeometry(r, 32), col, row).translate(x, GY, GZ));
     add(new THREE.TorusGeometry(r + tube * 0.9, tube, 6, 32), C.black, { at: [x, GY, GZ + 0.001] });
@@ -413,7 +416,7 @@ export function buildInterior(car, env) {
     add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, GY, GZ + 0.006], rot: [90, 0, 0] });
   }
   const needles = {};
-  for (const [name, x, r, col] of [['speed', -0.35, 0.075, 0], ['revs', -0.206, 0.049, 1]]) {
+  for (const [name, x, r, col] of [['speed', -0.465, 0.062, 0], ['revs', -0.3, 0.062, 1]]) {
     gauge(x, r, col, 0);
     const n = new THREE.Group();
     n.position.set(x, GY, -0.229);
@@ -432,11 +435,11 @@ export function buildInterior(car, env) {
     needles.revs.rotation.z = deg(225 - 0.38 * (kmh / 80) * 270 - 90);
   };
   setSpeed(80);
-  // The two small gauges left of it: temperature and oil pressure.
-  gauge(-0.585, 0.037, 2, 0, 100); // a warm engine: the middle of the scale
-  gauge(-0.48, 0.037, 3, 0, 150);
+  // The two small gauges flank the pair, as in picture 6: temperature at the left end, oil pressure at the right.
+  gauge(-0.59, 0.037, 2, 0, 100); // a warm engine: the middle of the scale
+  gauge(-0.168, 0.037, 3, 0, 150);
 
-  // ---- Her side: a plain face under the dash top, as in 2-from-behind-passenger.jpg (no glovebox lid, round vent or knob).
+  // ---- Her side of the dash face: see the block before `cabin.build` (it is built last, so that nothing built before it takes other shades).
 
   // ---- The dash top: her side slopes to her and carries two louvred vents beside the pod.
   const slopeY = (z) => 0.945 - (z + 0.45) * 0.404;
@@ -800,6 +803,96 @@ export function buildInterior(car, env) {
   rear.mesh.position.z = 0.0048;
   rv.add(rear.mesh);
 
+  // ---- The dash face on her side, as in 6-top-down.jpg and 8-straight-ahead.jpg: a row of five toggles under the gauges, the
+  // glove box (a lid in a raised frame, hinged at its foot) and a round vent. Built last: the shades are drawn in turn, so
+  // that everything built before it comes out as it did.
+  // The face leans back from the driver: 0.014 m over 0.2 m. These put a part on it: `x` across, `y` up the face, `w` out of it.
+  const FA = Math.atan(0.07);
+  const faceUp = V(0, Math.cos(FA), -Math.sin(FA));
+  const faceOut = V(0, Math.sin(FA), Math.cos(FA));
+  const FQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-FA, 0, 0));
+  const ALONG = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(90), 0, 0)); // a cylinder's axis out of the face
+  const onFace = (x, y, w = 0) => V(x, 0.65, -0.244).addScaledVector(faceUp, (y - 0.65) / Math.cos(FA)).addScaledVector(faceOut, w);
+  const spin = (a) => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, deg(a)));
+  const faceQ = (round, turn) => FQ.clone().multiply(round ? ALONG : spin(turn || 0));
+  const onDash = (into, geo, color, x, y, w, { round = false, turn = 0, ...opts } = {}) => into.add(geo, color, { ...opts, at: onFace(x, y, w).toArray(), quat: faceQ(round, turn) });
+
+  // Five toggles on a dark plate under the gauges, the last a knob with a red pointer.
+  const PX = -0.005;
+  const PY = 0.7;
+  onDash(cabin, chamfer(0.276, 0.074, 0.008, 0.002), C.black, PX, PY, 0.004, { edge: true });
+  for (const x of [PX - 0.1, PX - 0.05, PX, PX + 0.05]) {
+    onDash(cabin, cyl(0.0105, 0.007, 10), C.steel, x, PY, 0.011, { round: true, metal: true });
+    onDash(cabin, cyl(0.0075, 0.006, 8), C.metal, x, PY, 0.017, { round: true, metal: true });
+    cabin.rod(onFace(x, PY, 0.013), onFace(x, PY + 0.008, 0.041), 0.0045, C.metal, { metal: true, sides: 8 });
+    cabin.add(ball(0.0063), C.metal, { at: onFace(x, PY + 0.008, 0.041).toArray(), metal: true });
+  }
+  onDash(cabin, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
+  cabin.add(new THREE.TorusGeometry(0.0205, 0.0025, 5, 18), C.steel, { at: onFace(PX + 0.1, PY, 0.008).toArray(), quat: FQ, metal: true });
+  onDash(cabin, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
+  for (const x of [PX - 0.1315, PX + 0.1315]) onDash(cabin, cyl(0.003, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
+
+  // The glove box: a raised frame round a black pocket, and the lid, a piece of its own (live) hinged at the pocket's floor.
+  const BX = 0.3;
+  const BY = 0.7425;
+  const LID_W = 0.27;
+  const LID_H = 0.085;
+  const BAR = 0.024;
+  const DEEP = 0.026; // how far the frame stands out of the face; the lid's front is flush with it
+  const sill = BY - LID_H / 2;
+  const lintel = BY + LID_H / 2;
+  for (const y of [lintel + BAR / 2, sill - BAR / 2]) onDash(cabin, chamfer(LID_W + 2 * BAR, BAR, DEEP, 0.004), C.panel, BX, y, DEEP / 2, { edge: true });
+  for (const s of [-1, 1]) onDash(cabin, chamfer(BAR, LID_H, DEEP, 0.004), C.panel, BX + s * (LID_W / 2 + BAR / 2), BY, DEEP / 2, { edge: true });
+  onDash(cabin, chamfer(LID_W, LID_H, 0.004, 0.001), C.black, BX, BY, 0.002);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    onDash(cabin, cyl(0.0045, 0.004, 8), C.steel, BX + sx * (LID_W / 2 + BAR / 2), BY + sy * (LID_H / 2 + BAR / 2), DEEP + 0.001, { round: true, metal: true });
+  }
+
+  const gloveMats = { paint: mats.paint.clone(), metal: mats.metal.clone() };
+  const hingeAt = onFace(BX, sill + 0.002, DEEP - 0.007);
+  const glove = new THREE.Group(); // its origin is the hinge line: x across, at the lid's foot
+  glove.position.copy(hingeAt);
+  glove.userData.live = true;
+  body.add(glove);
+  const lidKit = kit(rand);
+  const lidH = LID_H - 0.004;
+  const lidAt = (x, y, w) => onFace(x, y, DEEP - 0.007 + w).toArray();
+  lidKit.add(chamfer(LID_W - 0.006, lidH, 0.014, 0.004), C.panel, { at: lidAt(BX, sill + 0.002 + lidH / 2, 0), quat: FQ, edge: true });
+  lidKit.add(chamfer(0.05, 0.011, 0.01, 0.003), C.metal, { at: lidAt(BX, lintel - 0.016, 0.01), quat: FQ, metal: true, edge: true }); // the latch
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    lidKit.add(cyl(0.0042, 0.004, 8), C.steel, { at: lidAt(BX + sx * (LID_W / 2 - 0.016), BY + sy * (LID_H / 2 - 0.014), 0.008), quat: FQ.clone().multiply(ALONG), metal: true });
+  }
+  const lidMesh = new THREE.Group();
+  lidMesh.position.copy(hingeAt).negate(); // the pieces are drawn where they sit shut: this puts the hinge at the group's origin
+  glove.add(lidMesh);
+  lidKit.build(lidMesh, { paint: gloveMats.paint, metal: gloveMats.metal, line: mats.line });
+  // The hit volume stays where it is and reaches from the face out past the open lid's tip (a lid that carried it away would
+  // leave the dot above a thin slab, so that a second click at the same spot missed).
+  const gloveHit = new THREE.Mesh(new THREE.BoxGeometry(LID_W + 0.04, lidH + 0.03, 0.115), new THREE.MeshBasicMaterial());
+  gloveHit.quaternion.copy(FQ);
+  gloveHit.position.copy(onFace(BX, BY, 0.0575));
+  gloveHit.layers.set(HIT_LAYER);
+  gloveHit.userData.part = 'glovebox';
+  body.add(gloveHit);
+
+  // A round vent at the end of the face, with its vanes.
+  const VX = 0.545;
+  const VY = 0.745;
+  onDash(cabin, cyl(0.031, 0.01, 20), C.panel, VX, VY, 0.005, { round: true, edge: true });
+  onDash(cabin, cyl(0.025, 0.006, 20), C.black, VX, VY, 0.0095, { round: true });
+  cabin.add(new THREE.TorusGeometry(0.0285, 0.003, 5, 20), C.steel, { at: onFace(VX, VY, 0.009).toArray(), quat: FQ, metal: true });
+  for (const dy of [-0.011, 0, 0.011]) onDash(cabin, chamfer(0.042, 0.004, 0.005, 0.001), C.gun, VX, VY + dy, 0.0125, { metal: true });
+
+  // The pod's two small round parts in picture 6: a red lamp up beside the oil gauge, and a blank black button between the big dials.
+  const LAMP = { x: -0.199, y: 0.902 };
+  cabin.add(cyl(0.0135, 0.01, 14), C.black, { at: [LAMP.x, LAMP.y, GZ + 0.003], rot: [90, 0, 0] });
+  // The lens is a piece of its own (live, so that it is not baked into the cabin) in a lit red, so that the tests measure the lamp as drawn.
+  const lens = mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.008, 14), std('#e0301f', 0.35, 0, { emissive: '#7a1008' }), LAMP.x, LAMP.y, GZ + 0.005, body);
+  lens.rotation.x = deg(90);
+  lens.userData.live = true;
+  pod.lamp = lens;
+  cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
+  cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
   cabin.build(body, mats);
   const scratched = paint.clone();
   scratched.map = maps.marred;
@@ -809,5 +902,6 @@ export function buildInterior(car, env) {
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
+    glove, gloveHit, gloveMats, pod,
   };
 }

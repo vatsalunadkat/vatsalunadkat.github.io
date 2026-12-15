@@ -6,6 +6,9 @@ import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from '.
 import { harnessAnchors } from './interior.js';
 
 const FLOOR = 0.27;
+// His left hand sits where the nine on a clock face would be, a quarter turn from the top toward his side. The
+// middle of the hand, which the tests read, comes out one degree short of the place the knuckles take.
+const NINE_OCLOCK = 91;
 
 // A torso sitting on `hip`: reclined into the seat back, leaning (+ is toward the left).
 const seatedTorso = (hip, recline, lean) => new THREE.Matrix4().compose(
@@ -51,7 +54,7 @@ export function buildDriver(body, interior) {
   const inv = new THREE.Matrix4();
   const toBody = new THREE.Matrix4();
   const rot = new THREE.Quaternion();
-  const at = deg(28); // the hand's place on the ring, from the top toward his side
+  const at = deg(NINE_OCLOCK); // the hand's place on the ring, from the top toward his side
   const left = {
     shoulder: shoulderOf(HIM, torso, -1), pole: V(-0.45, -0.85, 0.25).normalize(),
     elbow: V(), wrist: V(), finger: V(), palm: V(),
@@ -138,6 +141,16 @@ export function buildDriver(body, interior) {
     return worst;
   }
 
+  // For the tests: where his left hand sits on the ring, in degrees from the top toward his side (90 is nine
+  // o'clock), read at the middle of the hand in the wheel's own space.
+  function handAngle() {
+    const now = handOnWheel();
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < now.length; i += 3) { x += now[i]; y += now[i + 1]; }
+    return THREE.MathUtils.radToDeg(Math.atan2(-x, y));
+  }
+
   // For the tests: how far his left wrist has moved from where the hand was built, as drawn (metres).
   const moved = V();
   function handMoved() {
@@ -179,31 +192,47 @@ export function buildDriver(body, interior) {
     readWheel();
     p.setArm(-1, left.elbow, left.wrist, turn);
   }
-  return { person: p, update, state, feetGap, gripSlip, handMoved };
+  return { person: p, update, state, feetGap, gripSlip, handMoved, handAngle };
 }
 
-// ---- The passenger: relaxed, a book on her lap; her head follows the player's look. ----
+// ---- The passenger: relaxed, a pile of books on her lap; her head follows the player's look. ----
 
 export function buildPassenger(body) {
   const x0 = 0.38;
   const torso = seatedTorso(V(x0, 0.5, 0.5), 15, -2);
 
-  // A closed paperback held in both hands on her lap.
+  // A pile of books on her lap, held in both hands. Each: [width, thickness, depth, cover colour, across, along,
+  // turn in degrees]. The pile is built from the lap up, and the last one is the paperback she held before: it sits
+  // square on the pile, and her hands lie on its cover.
+  const BOOKS = [
+    [0.18, 0.036, 0.245, '#2f5b6e', 0.004, 0.006, -7],
+    [0.165, 0.028, 0.225, '#c28a2c', -0.006, -0.003, 5],
+    [0.15, 0.024, 0.21, '#7a2f52', 0, 0, 0],
+  ];
   const book = new THREE.Group();
-  book.position.set(x0, 0.64, 0.29);
-  book.rotation.set(deg(18), deg(4), 0);
+  book.position.set(x0, 0.632, 0.29); // the underside of the pile, resting on her thighs
+  book.rotation.set(deg(12), deg(4), 0); // the thighs rise a little toward her knees: a pile this big sinks in at 18
+  book.userData.live = true; // the people are not part of the static cabin, and the cabin without them has no books
   body.add(book);
-  box(0.15, 0.024, 0.21, std('#7a2f52', 0.8), 0, 0, 0, book);
-  box(0.14, 0.02, 0.2, std('#efe6d0', 0.9), 0.006, 0, 0, book);
+  let coverTop = 0; // the top of the pile, in its own space
+  for (const [w, h, d, colour, across, along, turn] of BOOKS) {
+    const leaf = new THREE.Group();
+    leaf.position.set(across, coverTop + h / 2, along);
+    leaf.rotation.y = deg(turn);
+    book.add(leaf);
+    box(w, h, d, std(colour, 0.8), 0, 0, 0, leaf);
+    box(w - 0.01, h - 0.004, d - 0.01, std('#efe6d0', 0.9), 0.006, 0, 0, leaf); // the pages, a little in from the cover
+    coverTop += h;
+  }
   book.updateWorldMatrix(false, false);
 
-  // Her hands lie on the cover: placed in the book's own space, so they tilt with it.
+  // Her hands lie on the top cover: placed in the pile's own space, so they tilt with it.
   const onBook = (v) => v.applyQuaternion(book.quaternion);
   const yaw = deg(8);
   const roll = deg(4);
   const arms = {};
   for (const s of [-1, 1]) {
-    const target = V(s * 0.079, 0.0305, 0.096).applyMatrix4(book.matrix);
+    const target = V(s * 0.079, coverTop + 0.0185, 0.096).applyMatrix4(book.matrix);
     const elbow = V();
     const wrist = V();
     solveIK(shoulderOf(HER, torso, s), target, 0.26, 0.23, V(s * 0.65, -0.3, 0.7).normalize(), elbow, wrist);
@@ -237,5 +266,64 @@ export function buildPassenger(body) {
       lock.rotation.z = k * amp * 0.4 * wobble(t * 2.3, i * 1.37 + 4);
     });
   }
-  return { person: p, update, amp: () => amp, book };
+  // For the tests: how many books she holds, and how far each hand lies above the top cover (metres; negative is
+  // through it), the lowest point of the hand read in the top book's own space.
+  const toTop = new THREE.Matrix4();
+  const at = V();
+  function handsOnBooks() {
+    const gap = {};
+    book.updateWorldMatrix(true, true);
+    for (const s of [-1, 1]) {
+      const hand = p.arms[s].hand;
+      hand.updateWorldMatrix(true, false);
+      toTop.copy(book.matrixWorld).invert().multiply(hand.matrixWorld);
+      const pos = hand.geometry.attributes.position;
+      let low = Infinity;
+      for (let i = 0; i < pos.count; i++) low = Math.min(low, at.fromBufferAttribute(pos, i).applyMatrix4(toTop).y);
+      gap[s] = low - coverTop;
+    }
+    // A book counts while its cover is still there to see: baked into the cabin, it is gone from the pile.
+    return { count: book.children.filter((leaf) => leaf.children[0]?.isMesh).length, gap };
+  }
+  // For the tests: how the pile lies on her, in metres. `sink` is how far its underside goes into her (0 when it rests on
+  // her or above); `float` is how far the nearest point of the underside that is not in her hangs above her (0 when
+  // one touches). A pile that rests on her has both near 0. Her arms and hands are left out: they lie on the pile,
+  // not under it.
+  const ray = new THREE.Raycaster();
+  const up = V(0, 1, 0);
+  const down = V(0, -1, 0);
+  const under = V();
+  function pileFit() {
+    const lying = new Set();
+    for (const s of [-1, 1]) for (const part of Object.values(p.arms[s])) if (part?.isMesh) lying.add(part);
+    const meshes = [];
+    p.root.traverse((o) => { if (o.isMesh && !lying.has(o)) meshes.push(o); });
+    const sides = meshes.map((m) => m.material.side);
+    meshes.forEach((m) => { m.material.side = THREE.DoubleSide; }); // a ray counts the faces it crosses, front or back
+    book.updateWorldMatrix(true, true);
+    const [w, h, d] = BOOKS[0];
+    let sink = 0;
+    let float = Infinity;
+    for (let ix = 0; ix <= 4; ix++) {
+      for (let iz = 0; iz <= 6; iz++) {
+        under.set((ix / 4 - 0.5) * w, -h / 2, (iz / 6 - 0.5) * d).applyMatrix4(book.children[0].matrixWorld);
+        const crossings = [];
+        ray.set(under, up);
+        for (const hit of ray.intersectObjects(meshes, false)) {
+          if (!crossings.some((c) => Math.abs(c - hit.distance) < 1e-5)) crossings.push(hit.distance); // a shared edge is one
+        }
+        if (crossings.length % 2 === 1) { // inside: the way out is up
+          sink = Math.max(sink, Math.min(...crossings));
+          float = 0;
+        } else {
+          ray.set(under, down);
+          const below = ray.intersectObjects(meshes, false)[0];
+          if (below) float = Math.min(float, below.distance);
+        }
+      }
+    }
+    meshes.forEach((m, i) => { m.material.side = sides[i]; });
+    return { sink, float };
+  }
+  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit };
 }

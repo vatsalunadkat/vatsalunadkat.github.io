@@ -271,11 +271,53 @@ async function run(renderer) {
   // ---- Debug hooks for the tests.
   const shadowCoord = new THREE.Vector3();
   const r2 = (v) => Math.round(v * 100) / 100;
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
   window.__pp = {
     look: (y, p) => look.look(y, p),
     mode: (m) => look.setMode(m),
     windowTo: (v) => look.windowTo(v),
     visorTo: (v) => look.visorTo(v),
+    gloveTo: (v) => look.gloveTo(v),
+    glow: () => look.glowHex(),
+    // The instrument pod as built: each dial's sheet cell, centre x and radius, the red lamp, and where the two live needles turn.
+    pod: () => ({
+      gauges: interior.pod.gauges.map((g) => ({ dial: g.dial, x: r4(g.x), r: r4(g.r) })),
+      lamp: (() => {
+        const l = interior.pod.lamp;
+        if (!l) return null;
+        car.body.updateWorldMatrix(true, true);
+        const p = car.body.worldToLocal(l.getWorldPosition(new THREE.Vector3()));
+        let root = l, shown = true;
+        for (let o = l; o; o = o.parent) { root = o; if (!o.visible) shown = false; }
+        return { x: r4(p.x), y: r4(p.y), color: l.material.color.getHex(), drawn: shown && root.isScene === true };
+      })(),
+      needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
+    }),
+    // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
+    aimAt(x, y, z) {
+      car.body.updateWorldMatrix(true, true);
+      look.eyes.updateWorldMatrix(true, false);
+      const d = new THREE.Vector3(x, y, z).sub(car.body.worldToLocal(look.eyes.getWorldPosition(new THREE.Vector3())));
+      return [THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)), THREE.MathUtils.radToDeg(Math.atan2(d.y, Math.hypot(d.x, d.z)))];
+    },
+    // The glove box lid: how far it is open (0 to 1), where its hinge is, and the box round every drawn vertex of the lid, in car-body space (m).
+    glove() {
+      car.body.updateWorldMatrix(true, true);
+      const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      const v = new THREE.Vector3();
+      interior.glove.traverse((o) => {
+        if (!o.isMesh || o.layers.mask === 8) return; // the hit volume is not the lid
+        const p = o.geometry.attributes.position;
+        for (let n = 0; n < p.count; n++) {
+          car.body.worldToLocal(v.fromBufferAttribute(p, n).applyMatrix4(o.matrixWorld));
+          lo.min(v);
+          hi.max(v);
+        }
+      });
+      const m = (a) => a.toArray().map((x) => Math.round(x * 1e4) / 1e4);
+      return { open: r2(look.gloveOpen()), hinge: m(car.body.worldToLocal(interior.glove.getWorldPosition(new THREE.Vector3()))), lid: { min: m(lo), max: m(hi) } };
+    },
     freeze: (b) => { frozen = !!b; },
     step: (seconds) => { for (let n = Math.round(seconds * 60); n > 0; n--) simulate(1 / 60); render(); },
     skip: (seconds) => { const d = SPEED * seconds; metres += d; world.scroll(d, seconds); forest.scroll(d); },
@@ -285,6 +327,8 @@ async function run(renderer) {
     feet: () => driver.feetGap(),
     // How far his left hand has slipped on the steering wheel's ring since he took it (m).
     grip: () => driver.gripSlip(),
+    // Where his left hand sits on the wheel (degrees from the top toward his side; 90 is nine o'clock), and what she holds.
+    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), ...passenger.pileFit() } }),
     // Triangles in the scene's models, counting each tree once per planted copy.
     polys() {
       const out = { forest: 0, car: 0, world: 0 };
@@ -332,7 +376,7 @@ async function run(renderer) {
       const b = forest.bounds();
       return {
         mode: s.mode, looking: s.looking, yaw: r2(THREE.MathUtils.radToDeg(s.yaw)), pitch: r2(THREE.MathUtils.radToDeg(s.pitch)),
-        window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
+        window: r2(s.win), visor: r2(look.visorOpen()), glove: r2(look.gloveOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
         chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
         trees: b.trees, frameTriangles: ri.triangles, viewTriangles: viewTris, shadowTriangles: shadowTris, calls: viewCalls,

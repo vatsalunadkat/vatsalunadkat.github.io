@@ -5,7 +5,7 @@ A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless
 Play it: <https://vatsalunadkat.github.io/>
 
 - Move the mouse to look around. Esc gives the pointer back.
-- Click the window crank, a sun visor or the CAM switch on the console (it changes the camera, like C).
+- Click the window crank, a sun visor, the glove box or the CAM switch on the console (it changes the camera, like C).
 - C switches to the camera behind the car. F shows the frame rate.
 
 ## Work on it
