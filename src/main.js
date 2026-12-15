@@ -88,6 +88,15 @@ function run(renderer) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  // The shadow map is drawn inside the first render call of a frame (a mirror's, or the view's when no mirror is drawn),
+  // and info counts it there. It is timed apart, so that the view's own triangles come out the same either way.
+  let shadowTris = 0;
+  const drawShadows = renderer.shadowMap.render.bind(renderer.shadowMap);
+  renderer.shadowMap.render = (lights, shadowScene, shadowCamera) => {
+    const before = renderer.info.render.triangles;
+    drawShadows(lights, shadowScene, shadowCamera);
+    shadowTris += renderer.info.render.triangles - before;
+  };
 
   const scene = new THREE.Scene();
   const env = envMap(renderer);
@@ -150,6 +159,7 @@ function run(renderer) {
   renderer.info.autoReset = false;
   function render() {
     renderer.info.reset();
+    shadowTris = 0;
     renderer.shadowMap.needsUpdate = true;
     scene.updateMatrixWorld();
     const cam = debugCam || look.camera();
@@ -165,11 +175,12 @@ function run(renderer) {
     }
     const before = renderer.info.render.calls;
     const trisBefore = renderer.info.render.triangles;
+    const shadowBefore = shadowTris;
     if (post) post.render(cam);
     else renderer.render(scene, cam);
     frameCalls = renderer.info.render.calls;
     viewCalls = frameCalls - before;
-    viewTris = renderer.info.render.triangles - trisBefore; // the view alone: no shadow map, no mirrors
+    viewTris = renderer.info.render.triangles - trisBefore - (shadowTris - shadowBefore); // the view alone: no mirrors, no shadow map
   }
   const corner = new THREE.Vector3();
   function onScreen(glass) {
@@ -297,7 +308,7 @@ function run(renderer) {
         window: r2(s.win), visor: r2(look.visorOpen()), hovered: s.hovered, lit: look.lit(), card: !ui.card.hidden,
         patches, shadowCoord: [r2(Math.abs(shadowCoord.x)), r2(Math.abs(shadowCoord.y))],
         chunks: b, wallOffset: world.wallOffset(), metres: r2(metres),
-        trees: b.trees, frameTriangles: ri.triangles, viewTriangles: viewTris, calls: viewCalls,
+        trees: b.trees, frameTriangles: ri.triangles, viewTriangles: viewTris, shadowTriangles: shadowTris, calls: viewCalls,
         wheel: r2(car.wheelAngle()), steer: r2(THREE.MathUtils.radToDeg(interior.wheel.rotation.z)),
         textureOffsets: world.textureOffsets().map((v) => Math.round(v * 1e4) / 1e4),
         // The body's bounce (mm), roll and pitch (degrees).

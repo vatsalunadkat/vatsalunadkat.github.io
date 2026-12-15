@@ -560,6 +560,19 @@ def run(p):
             pg.evaluate('__pp.freeze(false)')
             print(f"     T9 {label}: at most {worst / 1e6:.2f} million triangles in the view", flush=True)
             check(f'T9 {label}: at most 1.5 million triangles in the view, wherever the chunks stand', worst <= 1.5e6, f"{worst / 1e6:.2f} million")
+        # The view's count leaves the shadow map out, whether a mirror or the view itself draws it first. Looking at
+        # the roof no mirror is drawn, so the frame is the shadow map and the view and nothing else.
+        pg.evaluate("__pp.mode('fp'); __pp.look(0, 70)")
+        pg.wait_for_timeout(2000)  # the head and the camera take a moment to get there
+        pg.evaluate('__pp.freeze(true); __pp.skip(0.37)')
+        pg.wait_for_timeout(300)
+        i = info(pg)
+        drawn = [k for k, v in i['mirrors'].items() if v['facing'] and v['inView']]
+        pg.evaluate('__pp.freeze(false)')
+        check('T9 looking at the roof, no mirror is drawn', not drawn, str(drawn))
+        check('T9 the view\'s triangles leave the shadow map out, even when no mirror draws it first',
+              i['shadowTriangles'] > 0 and i['viewTriangles'] + i['shadowTriangles'] == i['frameTriangles'],
+              f"view {i['viewTriangles']} + shadow map {i['shadowTriangles']} against frame {i['frameTriangles']}")
         ctx.close()
 
     browser.close()
