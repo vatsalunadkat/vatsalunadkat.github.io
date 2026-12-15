@@ -271,12 +271,20 @@ async function run(renderer) {
   // ---- Debug hooks for the tests.
   const shadowCoord = new THREE.Vector3();
   const r2 = (v) => Math.round(v * 100) / 100;
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
   window.__pp = {
     look: (y, p) => look.look(y, p),
     mode: (m) => look.setMode(m),
     windowTo: (v) => look.windowTo(v),
     visorTo: (v) => look.visorTo(v),
     gloveTo: (v) => look.gloveTo(v),
+    glow: () => look.glowHex(),
+    // The instrument pod as built: each dial's sheet cell, centre x and radius, the red lamp, and where the two live needles turn.
+    pod: () => ({
+      gauges: interior.pod.gauges.map((g) => ({ dial: g.dial, x: r4(g.x), r: r4(g.r) })),
+      lamp: interior.pod.lamp && { x: r4(interior.pod.lamp.x), y: r4(interior.pod.lamp.y) },
+      needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
+    }),
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
     aimAt(x, y, z) {
       car.body.updateWorldMatrix(true, true);

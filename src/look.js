@@ -10,7 +10,6 @@ const RAD_PER_PX = 0.0022;
 const RELOCK_WAIT = 1500; // ms: Chrome refuses a re-lock this soon after Esc
 const REACH = 1.2;
 const HOVER = new THREE.Color('#5a3d00');
-const BLACK = new THREE.Color(0, 0, 0);
 
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
@@ -187,8 +186,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     glovebox: [interior.gloveMats.paint, interior.gloveMats.metal],
     switch: [interior.switchMats.metal],
   };
+  // Each part goes back to the shade it had (cabin paint is not quite black), not to black.
+  const rest = new Map(Object.values(glow).flat().map((m) => [m, m.emissive.clone()]));
   function tint(part, on) {
-    for (const m of glow[part] ?? []) m.emissive.copy(on ? HOVER : BLACK);
+    for (const m of glow[part] ?? []) m.emissive.copy(on ? HOVER : rest.get(m));
   }
   const lit = () => Object.keys(glow).filter((part) => glow[part].some((m) => m.emissive.r > 0.01));
 
@@ -247,6 +248,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),
     gloveOpen: () => easeInOut(s.gloveT),
+    glowHex: () => Object.fromEntries(Object.entries(glow).map(([part, ms]) => [part, ms.map((m) => m.emissive.getHex())])),
     lit,
     look(yawDeg, pitchDeg) {
       s.yaw = clamp(deg(yawDeg), -YAW_MAX, YAW_MAX);

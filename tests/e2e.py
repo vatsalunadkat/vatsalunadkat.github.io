@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T14, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T15, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -817,6 +817,7 @@ def run(p):
         pg.click('#go')
         pg.wait_for_timeout(400)
         pg.evaluate('__pp.freeze(true)')
+        rest = pg.evaluate('__pp.glow()')  # on a fresh page, before anything is pointed at
         found = find(pg, 'glovebox')
         g0 = pg.evaluate('__pp.glove()')
         mid = [(a + b) / 2 for a, b in zip(g0['lid']['min'], g0['lid']['max'])]
@@ -844,6 +845,9 @@ def run(p):
             check('T14 a real click opens the lid all the way, another closes it', shut['open'] == 0 and wide['open'] == 1 and again['open'] == 0,
                   f"{shut['open']}, {wide['open']}, {again['open']}")
             check('T14 and while it lies open the dot is still on it, so a second click at the same spot closes it', still == 'glovebox', str(still))
+            away = pg.evaluate('__pp.look(0, 0); __pp.step(0.05); __pp.glow()')
+            check('T14 pointing away puts every glowing part back to the shade it had before, not to black (the lid is cabin paint, which is not black)',
+                  info(pg)['hovered'] is None and away == rest and any(v for vs in rest.values() for v in vs), f'before {rest}, after {away}')
             # The lid's own vertices, against its hinge: up is y and toward her is z.
             foot = lambda g: g['lid']['min'][1] - g['hinge'][1]
             tall = lambda g: g['lid']['max'][1] - g['lid']['min'][1]
@@ -867,6 +871,31 @@ def run(p):
         check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
         check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
         check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T15'):
+        # The instrument pod, as in the owner's picture 6: a small gauge, the speedometer, the rev counter (the two as big as
+        # each other), a small gauge, and a red lamp up beside the last gauge. The live needles turn at their own dials.
+        ctx, pg, logs = open_page(browser)
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        pod = pg.evaluate('__pp.pod()')
+        by_x = sorted(pod['gauges'], key=lambda g: g['x'])
+        order = [g['dial'] for g in by_x]
+        check('T15 the pod runs small gauge, speedometer, rev counter, small gauge, left to right', order == [2, 0, 1, 3], str(order))
+        speed, revs = by_x[1], by_x[2]
+        small = max(by_x[0]['r'], by_x[3]['r'])
+        check('T15 the speedometer and the rev counter are as big as each other, and bigger than the small gauges',
+              abs(speed['r'] - revs['r']) <= 0.1 * speed['r'] and min(speed['r'], revs['r']) >= 1.4 * small,
+              f"radii {speed['r']}, {revs['r']}, small {small}")
+        gaps = [b['x'] - b['r'] - (a['x'] + a['r']) for a, b in zip(by_x, by_x[1:])]
+        check('T15 no two dials touch (each is clear of the next by at least 16 mm, so their black bezels stay apart)', all(g >= 0.016 for g in gaps), f'gaps {gaps}')
+        check('T15 the needles turn at the speedometer and at the rev counter',
+              abs(pod['needles']['speed'] - speed['x']) <= 0.001 and abs(pod['needles']['revs'] - revs['x']) <= 0.001, str(pod['needles']))
+        lamp = pod['lamp']
+        check('T15 a red lamp sits up beside the last gauge, clear of the rev counter',
+              bool(lamp) and lamp['x'] >= revs['x'] + revs['r'] and lamp['x'] <= by_x[3]['x'] and lamp['y'] >= 0.88, str(lamp))
+        check('T15 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

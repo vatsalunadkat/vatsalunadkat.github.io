@@ -10,7 +10,7 @@ export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 // The cabin of the owner's pictures (ref/interior/): charcoal paper-craft panels, brushed
 // metal, red stitching. +x right (her side), +y up, -z forward; he drives on the left.
 // The pictures differ among themselves. The dashboard and the console follow 2-from-behind-passenger.jpg (the
-// owner's ruling of 2026-12-12): the instrument pod with its four gauges, the wheel, the two vents on the dash top,
+// owner's ruling of 2026-12-12): the instrument pod, whose dials the owner's later message (picture 6) put in this order: a small gauge, the speedometer, the rev counter, a small gauge, a red lamp; the wheel, the two vents on the dash top,
 // and the console switches. Two small parts stay as they were, because picture 2 hides them behind the wheel and
 // the pod: the switch panel by his knee and the defroster slot. 8-straight-ahead.jpg sets the layout of the rest
 // of the cabin, and a control that only another picture shows is added where that picture has it: the owner later asked
@@ -403,7 +403,9 @@ export function buildInterior(car, env) {
   // A round gauge: dial from the sheet, a thick black bezel, and a fixed needle unless it is live.
   const GZ = -0.2365; // the plane of the dial faces
   const GY = 0.845; // and the line of their centres
+  const pod = { gauges: [], lamp: null }; // what the pod holds, for the tests: each dial's sheet cell (0 speed, 1 revs, 2 temperature, 3 oil), centre and radius
   function gauge(x, r, col, row, needle) {
+    pod.gauges.push({ dial: col, x, r });
     const tube = Math.max(0.0035, r * 0.07);
     dials.push(decal(new THREE.CircleGeometry(r, 32), col, row).translate(x, GY, GZ));
     add(new THREE.TorusGeometry(r + tube * 0.9, tube, 6, 32), C.black, { at: [x, GY, GZ + 0.001] });
@@ -414,7 +416,7 @@ export function buildInterior(car, env) {
     add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, GY, GZ + 0.006], rot: [90, 0, 0] });
   }
   const needles = {};
-  for (const [name, x, r, col] of [['speed', -0.35, 0.075, 0], ['revs', -0.206, 0.049, 1]]) {
+  for (const [name, x, r, col] of [['speed', -0.465, 0.062, 0], ['revs', -0.3, 0.062, 1]]) {
     gauge(x, r, col, 0);
     const n = new THREE.Group();
     n.position.set(x, GY, -0.229);
@@ -433,9 +435,9 @@ export function buildInterior(car, env) {
     needles.revs.rotation.z = deg(225 - 0.38 * (kmh / 80) * 270 - 90);
   };
   setSpeed(80);
-  // The two small gauges left of it: temperature and oil pressure.
-  gauge(-0.585, 0.037, 2, 0, 100); // a warm engine: the middle of the scale
-  gauge(-0.48, 0.037, 3, 0, 150);
+  // The two small gauges flank the pair, as in picture 6: temperature at the left end, oil pressure at the right.
+  gauge(-0.59, 0.037, 2, 0, 100); // a warm engine: the middle of the scale
+  gauge(-0.168, 0.037, 3, 0, 150);
 
   // ---- Her side of the dash face: see the block before `cabin.build` (it is built last, so that nothing built before it takes other shades).
 
@@ -828,7 +830,7 @@ export function buildInterior(car, env) {
   onDash(cabin, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
   cabin.add(new THREE.TorusGeometry(0.0205, 0.0025, 5, 18), C.steel, { at: onFace(PX + 0.1, PY, 0.008).toArray(), quat: FQ, metal: true });
   onDash(cabin, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
-  for (const x of [PX - 0.123, PX + 0.113]) onDash(cabin, cyl(0.0045, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
+  for (const x of [PX - 0.1245, PX + 0.1245]) onDash(cabin, cyl(0.0045, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
 
   // The glove box: a raised frame round a black pocket, and the lid, a piece of its own (live) hinged at the pocket's floor.
   const BX = 0.3;
@@ -881,6 +883,12 @@ export function buildInterior(car, env) {
   cabin.add(new THREE.TorusGeometry(0.0285, 0.003, 5, 20), C.steel, { at: onFace(VX, VY, 0.009).toArray(), quat: FQ, metal: true });
   for (const dy of [-0.011, 0, 0.011]) onDash(cabin, chamfer(0.042, 0.004, 0.005, 0.001), C.gun, VX, VY + dy, 0.0125, { metal: true });
 
+  // The pod's two small round parts in picture 6: a red lamp up beside the oil gauge, and a blank black button between the big dials.
+  pod.lamp = { x: -0.199, y: 0.902 };
+  cabin.add(cyl(0.0135, 0.01, 14), C.black, { at: [pod.lamp.x, pod.lamp.y, GZ + 0.003], rot: [90, 0, 0] });
+  cabin.add(cyl(0.0105, 0.008, 14), C.stitch, { at: [pod.lamp.x, pod.lamp.y, GZ + 0.005], rot: [90, 0, 0] });
+  cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
+  cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
   cabin.build(body, mats);
   const scratched = paint.clone();
   scratched.map = maps.marred;
@@ -890,6 +898,6 @@ export function buildInterior(car, env) {
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
-    glove, gloveHit, gloveMats,
+    glove, gloveHit, gloveMats, pod,
   };
 }
