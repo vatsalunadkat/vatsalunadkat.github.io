@@ -386,10 +386,11 @@ def run(p):
               max(map(abs, steers)) <= 8 and max(steers) - min(steers) >= 2, f"{min(steers)}..{max(steers)} deg")
         check('T7 the wheel on screen is the wheel the car steers by',
               all(abs(s['steer'] + s['drive']['wheel']) <= 0.02 for s in samples))
-        hand = [s['driver']['hand'][0] for s in samples]
+        # At nine o'clock the ring moves up and down as it turns (across, it hardly moves), so the hand is read in y.
+        hand = [s['driver']['hand'][1] for s in samples]
         check('T7 his left hand goes with the wheel',
               max(map(abs, hand)) >= 3 and corr(hand, [s['drive']['wheel'] for s in samples]) > 0.95,
-              f"{min(hand)}..{max(hand)} mm across, r {corr(hand, [s['drive']['wheel'] for s in samples]):.3f}")
+              f"{min(hand)}..{max(hand)} mm up and down, r {corr(hand, [s['drive']['wheel'] for s in samples]):.3f}")
         # The hand does not only slide: it turns with the ring, so no point of it moves against the rim (under 1.5 mm).
         check('T7 his left hand turns with the wheel and stays where it was on the ring', max(slips) <= 0.0015,
               f"slips {max(slips) * 1000:.2f} mm over a wheel travel of {min(steers)}..{max(steers)} deg")
