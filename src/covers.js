@@ -1,13 +1,13 @@
 // The illustrated cover of the top book ("Projects"), drawn once on a canvas in the sticker style of the pages that open from the car:
 // flat fills, 2 px ink outlines (here scaled up), no gradients. The title is not drawn here: the gold plaque of people.js lies over the
-// far end of it, so the strip this leaves plain (the top 270 px) is where that plaque reads. Nothing in the art is gold, so the plaque stays
+// far end of it, so the strip this leaves plain (the top 280 px) is where that plaque reads. Nothing in the art is gold, so the plaque stays
 // the only gold on the cover.
 import { canvasTexture } from './util.js';
 
 const INK = '#2a2238';
 const PINK = '#f7d6e4'; // the plate and the rules under it
 const ROSE = '#c4668f'; // the spine bands and the stamped frame: they run under the gold plaque, where a skin-coloured line would read as her finger
-export const COVER_W = 600, COVER_H = 1080;
+const COVER_W = 600; // px; the height follows the board it is laid on, so a circle stays a circle
 
 function fillOutline(g, fill, lw = 8) {
   g.fillStyle = fill;
@@ -88,8 +88,9 @@ function star(g, x, y, s) {
   fillOutline(g, '#ffffff', 5);
 }
 
-export function projectsCover(colour, dark) {
-  return canvasTexture(COVER_W, COVER_H, (g, w, h) => {
+// `aspect` is the board's width over its depth (m), so one canvas pixel covers the same length across and along.
+export function projectsCover(colour, dark, aspect) {
+  return canvasTexture(COVER_W, Math.round(COVER_W / aspect), (g, w, h) => {
     g.fillStyle = colour;
     g.fillRect(0, 0, w, h);
     // the spine side: a darker board with two bands
@@ -119,7 +120,7 @@ export function projectsCover(colour, dark) {
     car(g, 332, 660, 1.0);
     star(g, 160, 690, 24);
     star(g, 520, 380, 18);
-    // lines under it, where her hands lie
+    // lines under it, on the near part of the cover, where her hands lie (they also cover most of the plate)
     g.fillStyle = PINK;
     for (const y of [800, 850, 900]) g.fillRect(150, y, w - 150 - 92, 10);
   });

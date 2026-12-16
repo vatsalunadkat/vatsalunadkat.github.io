@@ -41,6 +41,10 @@ def open_page(browser, init=None, scale=1, url=None):
     return ctx, pg, logs
 
 
+# What the start card shows: the id of every child that is drawn (a hidden one has no box).
+CARD_SHOWS = "[...document.getElementById('card').children].filter((e) => e.getClientRects().length).map((e) => e.id || e.tagName)"
+
+
 def corr(a, b):
     """Pearson correlation of two equally long lists."""
     n = len(a)
@@ -717,6 +721,16 @@ def run(p):
         check('T12 when the scene is up the button says Look around, is on, and the camera button shows',
               last[0] == 'Look around' and not last[1] and not last[2] and not last[4], str(last))
         check('T12 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        name = pg.evaluate("[document.title, document.getElementById('card-h').textContent]")
+        check('T12 the page and its card are named for the ride along with Vatsal', name == ['Ride along with Vatsal'] * 2, str(name))
+        look = pg.evaluate('''(() => {
+          const c = getComputedStyle(document.getElementById('card'));
+          return [c.paddingTop, c.rowGap, c.borderTopWidth, c.borderTopLeftRadius, c.boxShadow.replace(/rgba?\\([^)]*\\)/, '').trim()];
+        })()''')
+        check('T12 the card keeps the house look: 16 px padding, 12 px between its parts, 2 px edge, 22 px corners, the 4 px hard shadow',
+              look == ['16px', '12px', '2px', '22px', '0px 4px 0px 0px'], str(look))
+        shown = pg.evaluate(CARD_SHOWS)
+        check('T12 the card holds a heading, one line of help, the button and one hint, nothing else', shown == ['card-h', 'card-p', 'go', 'card-hint'], str(shown))
         ctx.close()
 
         # A build that fails says so and offers a reload, instead of staying at "Loading" for ever.
@@ -740,6 +754,8 @@ def run(p):
         check('T12 and its button is on, and offers a reload', go == [False, False] and pg.is_visible('#go'), str(go))
         check('T12 and the camera button stays hidden', pg.evaluate("document.getElementById('cam').hidden"))
         check('T12 and the card no longer explains keys for a scene that is not there', not pg.is_visible('#card-hint'))
+        shown = pg.evaluate(CARD_SHOWS)
+        check('T12 and nothing else is left on the card but the heading, the message and the button', shown == ['card-h', 'card-p', 'go'], str(shown))
         check('T12 and the failure is in the console, with its cause', any("fillStyle" in l for l in logs), logs[0].split(chr(10))[0] if logs else 'nothing logged')
         pg.evaluate('window.__marker = 1')
         pg.click('#go', timeout=3000) if said else None
@@ -823,6 +839,8 @@ def run(p):
         state = pg.evaluate("(() => { const g = document.getElementById('go'); return [g.hidden, g.hasAttribute('aria-busy')]; })()")
         check('T12 a browser with no WebGL is told so on the card', said and pg.is_visible('#card'), pg.inner_text('#card-p'))
         check('T12 and it has no button, no loader and no keys explained', said and state == [True, False] and not pg.is_visible('#card-hint') and not pg.is_visible('#go'), str(state))
+        shown = pg.evaluate(CARD_SHOWS)
+        check('T12 and nothing else is left on the card but the heading and the message', shown == ['card-h', 'card-p'], str(shown))
         ctx.close()
 
         # In slow motion (no frames, so every stage waits out its 250 ms timer) the disabled button can be pressed.
@@ -900,7 +918,8 @@ def run(p):
 
         # The top cover is a picture, not a plain colour: from her seat the red rally car on its plate shows between her fingers.
         def seat_car(page, at, tag):
-            """Red pixels (the car) in the window below the title, as she sees it from her seat."""
+            """Pixels of the car's red (#e84a5f, lit) in the window below the title, as she sees it from her seat. The rose of the frame and bands is
+            further from it: r under 200, b over 125, so this filter takes none of them."""
             page.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
             for _ in range(3):
                 page.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1] - 0.02:.4f}, {at[2] + 0.05:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
@@ -908,10 +927,13 @@ def run(p):
             png = page.screenshot(path=os.path.join(SHOTS, f't13-the-cover-art-from-her-seat{tag}.png'))
             page.evaluate("document.getElementById('dot').style.visibility = ''; __pp.look(0, 0); __pp.step(1/60)")
             win = Image.open(io.BytesIO(png)).convert('RGB').crop((720 - 160, 450 - 135, 720 + 180, 450 + 295)).tobytes()
-            return sum(1 for i in range(0, len(win), 3) if win[i] > 170 and win[i + 1] < 110 and 60 < win[i + 2] < 140)
+            return sum(1 for i in range(0, len(win), 3) if win[i] > 205 and win[i + 1] < 100 and 50 < win[i + 2] < 125)
 
         car_px = seat_car(pg, view['at'], '') if view else 0
-        check('T13 the top book has a picture on its cover, not a plain colour: the red rally car shows from her seat (at least 300 red pixels, 700 or more seen)', car_px >= 300, f'{car_px} red pixels')
+        check('T13 the top book has a picture on its cover, not a plain colour: the red rally car shows from her seat (at least 300 of its red pixels, 729 seen; none without the car)', car_px >= 300, f'{car_px} red pixels')
+        art = view['art'] if view else None
+        ratio = [art['board'][i] / art['image'][i] for i in (0, 1)] if art else [1, 0]
+        check('T13 and the picture is not stretched: a pixel of it is as long across the board as along it (within 1 %)', abs(ratio[0] / ratio[1] - 1) < 0.01, f'{ratio}')
         check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,695 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
               seat >= 1500 and reach >= 170 and min(sixths) >= 150, f'{seat} gold pixels, {reach} across, sixths {sixths}')
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")

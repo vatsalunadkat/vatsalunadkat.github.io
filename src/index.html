@@ -18,24 +18,19 @@
   --bg:light-dark(#fbf7f2,#15122a);--panel:light-dark(#ffffff,#211c39);--fg:light-dark(#2a2238,#f3eeff);
   --mut:light-dark(#675e75,#b7aecb);--edge:light-dark(#2a2238,#8d84b0);--line:light-dark(#e3dcd3,#3a3358);
   --key:#ffc93d;--ink:#2a2238;--chk:light-dark(#2a48a0,#a9c1ff);
-  --kbg:light-dark(#ffefb8,#3b3218);--kfg:light-dark(#5e3f00,#ffe6a0);--soonbg:light-dark(#d3ebff,#1b3049);--soonfg:light-dark(#0b467a,#c2e1ff);
-  --float:0 6px 0 rgba(42,34,56,.2);
   --rounded:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f2}
 body{font:600 16px/1.4 var(--rounded);color:var(--fg)}
 #c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
-.card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(480px,calc(100% - 32px));
-  background:var(--panel);border:2px solid var(--edge);border-radius:22px;box-shadow:var(--float);
-  padding:24px;display:grid;gap:16px;text-align:center}
+.card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 32px));
+  background:var(--panel);border:2px solid var(--edge);border-radius:22px;box-shadow:0 4px 0 var(--line);
+  padding:16px;display:grid;gap:12px;text-align:center}
 .card[hidden]{display:none}
 .card h1{margin:0;font-size:24px;line-height:1.2;font-weight:800;text-wrap:balance}
 .card p{margin:0}
 .card .hint{font-size:14px;color:var(--mut)}
-.tags{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-.tag{padding:2px 12px;border-radius:999px;border:2px solid var(--edge);font-size:13px;font-weight:800}
-.tag.soon{background:var(--soonbg);color:var(--soonfg)}.tag.note{background:var(--kbg);color:var(--kfg)}
 #card-p{text-wrap:balance}
 button{font:800 15px/1.4 var(--rounded);height:48px;padding:0 20px;border-radius:16px;cursor:pointer}
 button:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
@@ -74,8 +69,7 @@ body:has(#go[aria-busy]) #c{pointer-events:none} /* a click on the scene does no
 <div id="dot" hidden></div>
 <section id="card" class="card" aria-labelledby="card-h">
   <h1 id="card-h">Ride along with Vatsal</h1>
-  <p id="card-p">You are in the passenger seat of a red 1970s coupe. Look around with the mouse, then click what catches your eye: the window crank, sun visor, glove box, roof buttons or CAM switch.</p>
-  <p class="tags"><span class="tag soon">Mouse: look around</span><span class="tag note">Click: open things</span></p>
+  <p id="card-p">Move the mouse to look around, then click what catches your eye.</p>
   <button id="go" class="key" type="button" disabled aria-busy="true">Loading</button>
   <p id="card-hint" class="hint">Esc gives you the pointer back. C switches to the camera behind the car.</p>
   <noscript><p class="hint">This page needs JavaScript.</p></noscript>
