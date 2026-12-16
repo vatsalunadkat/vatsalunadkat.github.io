@@ -1287,7 +1287,7 @@ def run(p):
         check('T17 it says who he is, offers a prompt to paste into an assistant that carries the facts itself, and shows no about.md card until he agrees',
               text[0] == 'Vatsal Unadkat' and text[1].startswith('Use only the facts below') and 'Georgia Tech' in text[1] and text[2] is False, str(text)[:200])
         if URL.startswith('http'):
-            md = pg.evaluate("fetch('about.md').then((r) => r.status).catch(() => 0)")
+            md = pg.request.get(URL.rsplit('/', 1)[0] + '/about.md').status  # not through the page: the browser logs a 404 it fetches as a console error
             check('T17 no about.md is published (the live site answers 404) until the owner says yes', md == 404, f'status {md}')
         else:
             check('T17 the build leaves no about.md beside the page until the owner says yes', not os.path.exists(os.path.join(os.path.dirname(URL[len('file://'):]), 'about.md')))
