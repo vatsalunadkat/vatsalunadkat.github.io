@@ -938,16 +938,19 @@ export function buildInterior(car, env) {
     logo.position.z = ARC_UP / 2 + 0.0004;
     logo.name = `logo:${link.id}`;
     cap.add(logo);
-    // The hit box fits the button: 16 mm deep (the bezel, the cap and the room it sinks into) and 36 mm across (the cap is 32). She looks up
-    // at the panel from the side, so a box that was deeper or wider would stand in front of the next button's and take its clicks.
-    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.045, 0.016), new THREE.MeshBasicMaterial());
-    hit.position.set(x, 0, ARC_BAR / 2 + 0.008);
-    hit.layers.set(HIT_LAYER);
-    hit.userData.part = `link-${link.id}`;
-    con.add(hit);
+    // The hit volumes are the button's own shape, a box for its frame and one for its cap (1 mm bigger all round). She looks up at the panel
+    // from the side, so one bigger box (a deep one, or one as wide as the pitch allows) would stand in front of the next button's and take
+    // its clicks: a neighbour gets in the way of the pointer only where it really is in the way of the eye.
+    for (const [w, d, z] of [[0.046, ARC_BEZEL + 0.001, ARC_BAR / 2 + ARC_BEZEL / 2], [ARC_CAP + 0.002, ARC_UP + 0.001, arcade.restZ]]) {
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(w, w, d), new THREE.MeshBasicMaterial());
+      hit.position.set(x, 0, z);
+      hit.layers.set(HIT_LAYER);
+      hit.userData.part = `link-${link.id}`;
+      con.add(hit);
+      arcade.hits.push(hit);
+    }
     arcade.caps[link.id] = cap;
     arcade.mats[link.id] = mat;
-    arcade.hits.push(hit);
   });
   cabin.build(body, mats);
   const scratched = paint.clone();

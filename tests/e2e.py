@@ -1084,12 +1084,14 @@ def run(p):
         # Pointing at the edge of a cap picks that cap, not its neighbour: she looks up from the side, so a hit box that hangs deep below
         # the panel would sit in front of the next button's. Each button is aimed at in four places on its own cap: the middle of its front
         # wall (the side toward her), the front corner on her side, the front corner away from her, and its right wall, in the middle and at its foot
-        # (the part nearest the panel, where the next button's box reaches furthest).
+        # (the part nearest the panel, where the next button's box reaches furthest), and the strip of its dark frame to the right of the cap, and the back of its face and of its frame (the ray runs sideways past a deep box there only if the
+        # box stays clear of them).
         pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
         edge_misses = []
         for bar in by_x:
             for label, (dx, dy, dz) in {'front': (0, 0, 0.0145), 'front near corner': (0.012, 0, 0.0145), 'front far corner': (-0.012, 0, 0.0145),
-                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0.0027, 0)}.items():
+                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0.0027, 0), 'right strip of its frame': (0.020, 0.0052, 0),
+                                        'back near corner of its face': (0.012, -0.003, -0.012), 'back right of its frame': (0.020, 0.0052, -0.018)}.items():
                 at = (bar['x'] + dx, bar['y'] + dy, bar['z'] + dz)
                 for _ in range(3):
                     pg.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
@@ -1101,7 +1103,7 @@ def run(p):
                 if got != f"link-{bar['id']}":
                     edge_misses.append(f"{bar['label']} {label}: {got}")
         pg.evaluate('__pp.look(0, 0); __pp.freeze(true)')
-        check('T16 pointing at the front or the side of a cap picks that button, not its neighbour (15 places: 5 on each of the 3 caps, from her seat)', not edge_misses, '; '.join(edge_misses))
+        check('T16 pointing at the front or the side of a cap picks that button, not its neighbour (24 places: 8 on each of the 3 buttons, from her seat)', not edge_misses, '; '.join(edge_misses))
         # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
         # at least 1 mm over the console's highest corner), and the roof is there to be met.
         con = pg.evaluate('__pp.arcadeBar()')
