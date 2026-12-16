@@ -1584,6 +1584,8 @@ def run(p):
         shelf = pg.evaluate("""(() => { const all = [...document.querySelectorAll('#sh-stage .book')]; const m = document.querySelector('.book[aria-current=true]'); const r = m.getBoundingClientRect();
           return { titles: all.map((b) => b.querySelector('b').textContent), mid: m.querySelector('b').textContent, x: r.left + r.width / 2, tab0: all.filter((b) => b.tabIndex === 0).length, focus: document.activeElement === m,
                    status: document.getElementById('sh-status').textContent, left: all[2].getBoundingClientRect().right, right: all[1].getBoundingClientRect().left, midL: r.left, midR: r.right }; })()""")
+        keys_shelf = pg.evaluate("document.querySelectorAll('#projects .key').length")
+        check('T18 the shelf has no yellow key button (the arrows are plain buttons: in an open book the first link is the one yellow button on the whole page)', keys_shelf == 0, str(keys_shelf))
         check('T18 the shelf holds three books (ERICK, JSON Object Editor, Rally Pioneers); ERICK is in the middle of the screen, named under it ("ERICK, 1 of 3"), the only one in the tab order, and has the keyboard',
               shelf['titles'] == TITLES and shelf['mid'] == 'ERICK' and abs(shelf['x'] - 720) <= 2 and shelf['tab0'] == 1 and shelf['focus'] and shelf['status'] == 'ERICK, 1 of 3', str(shelf))
         check('T18 the other two stand either side of it (Rally Pioneers on the left, JSON Object Editor on the right)', shelf['left'] < shelf['midL'] + 30 and shelf['right'] > shelf['midR'] - 30, str(shelf))
@@ -1632,7 +1634,7 @@ def run(p):
               return { h1: L.querySelector('h1').textContent, tag: L.querySelector('.tag').textContent, side: l.right <= r.left + 2 && Math.abs(l.top - r.top) < 2, book: __pp.page().book,
                        imgs: [...R.querySelectorAll('img')].map((i) => [i.naturalWidth > 0, i.alt.length > 10]), figs: R.querySelectorAll('figcaption').length,
                        links: [...R.querySelectorAll('a')].map((a) => [a.textContent.replace('↗', '').trim(), a.href, a.target, a.rel, a.classList.contains('key')]), focus: document.activeElement === L,
-                       keys: document.querySelectorAll('#sh-book .key').length, lis: L.querySelectorAll('li').length, text: L.innerText.length }; })()""")
+                       keys: document.querySelectorAll('#projects .key').length, lis: L.querySelectorAll('li').length, text: L.innerText.length }; })()""")
             want = LINKS[pid]
             check(f'T18 the {pid} book has its README on the left page (title, README.md tag, text) and its pictures (loaded, described) and links on the right page',
                   ob['book'] == pid and ob['h1'] == title and ob['tag'] == 'README.md' and ob['side'] and ob['lis'] >= 3 and ob['text'] > 600 and ob['imgs'] and all(i[0] and i[1] for i in ob['imgs']) and ob['figs'] == len(ob['imgs']), str(ob))
@@ -1758,7 +1760,7 @@ def run(p):
             return a[0] < b[1] - 0.5 and b[0] < a[1] - 0.5 and a[2] < b[3] - 0.5 and b[2] < a[3] - 0.5
         GEO = """(sels) => sels.map((q) => { const e = document.querySelector(q); if (!e || getComputedStyle(e).display === 'none') return null; const r = e.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; })"""
         SEEN = """[...document.querySelectorAll('.book')].filter((b) => { const c = getComputedStyle(b); return c.visibility !== 'hidden' && parseFloat(c.opacity) > 0.01; }).length"""
-        for w, h, narrow in ((390, 844, True), (360, 740, True), (320, 568, True), (768, 1024, True), (844, 390, True), (1024, 768, False), (1280, 720, False)):
+        for w, h, narrow in ((390, 844, True), (360, 740, True), (320, 568, True), (768, 1024, True), (844, 390, True), (1024, 768, False), (1280, 720, False), (932, 430, False)):
             ctx, pg, logs = fresh(browser, w, h, NO_LOCK)
             ask_pile(pg, w, h)
             pg.wait_for_timeout(1700)

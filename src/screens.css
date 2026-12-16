@@ -117,7 +117,7 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .pill .in-book{display:none}
 .is-open .pill .on-shelf{display:none}.is-open .pill .in-book{display:inline}
 @media (max-height:520px){.pill.keys{bottom:auto;top:12px;left:12px;transform:none}} /* a short window: under the label there is no room */
-.is-open .pill.keys{left:auto;right:max(16px,2vw);transform:none;bottom:12px} /* the ribbon hangs from the middle of the book */
+.is-open .pill.keys{left:auto;right:max(16px,2vw);transform:none;top:auto;bottom:12px} /* the ribbon hangs from the middle of the book */
 .is-open #sh-status{top:12px}
 .x.round{position:absolute;right:max(16px,2vw);top:max(16px,3vh);z-index:3;width:48px;height:48px;padding:0;border-radius:50%;display:grid;place-items:center;pointer-events:auto}
 .open{position:absolute;left:50%;top:50%;width:min(1180px,calc(100% - 2*(clamp(8px,3.4vw,50px) + 72px)));height:min(700px,calc(100% - 100px));transform:translate(-50%,-50%);padding:12px;
