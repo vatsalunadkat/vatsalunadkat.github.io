@@ -55,7 +55,7 @@ function fillAbout(pane) {
     right.append(h('div', { class: 'card2' },
       h('h2', {}, 'Read it as a file'),
       h('p', { class: 'help' }, 'The same facts, written for people and for AI assistants.'),
-      h('a', { class: 'btn', id: 'ab-file', href: `${SITE}/about.md`, target: '_blank', rel: 'noopener noreferrer' }, 'about.md ↗'),
+      h('a', { class: 'btn plain', id: 'ab-file', href: `${SITE}/about.md`, target: '_blank', rel: 'noopener noreferrer' }, 'about.md ↗'),
     ));
   }
   const prompt = agentPrompt();
@@ -100,12 +100,12 @@ function fillTimeline(pane) {
   // Bushes run on well past the road's drawn length: a grid that grows (cards that wrap) is clipped to its own height.
   for (let ty = 40; ty < H + 700; ty += 78) for (const x of [13, 147]) bushes.push(svg('circle', { class: 'bush', cx: x, cy: ty + 10, r: 8 }));
   const road = svg('svg', { class: 'road', width: 160, height: H, 'aria-hidden': 'true', focusable: 'false' },
-    svg('rect', { class: 'grass', x: 20, y: 0, width: 16 }),
-    svg('rect', { class: 'grass', x: 124, y: 0, width: 16 }),
-    svg('rect', { class: 'asphalt', x: 36, y: 0, width: 88 }),
-    svg('line', { class: 'lane', x1: 44, y1: 0, x2: 44, y2: '100%' }),
-    svg('line', { class: 'lane', x1: 116, y1: 0, x2: 116, y2: '100%' }),
-    svg('line', { class: 'centre', x1: 80, y1: 0, x2: 80, y2: '100%' }),
+    svg('rect', { class: 'grass', x: 20, y: 0, width: 16, height: H }),
+    svg('rect', { class: 'grass', x: 124, y: 0, width: 16, height: H }),
+    svg('rect', { class: 'asphalt', x: 36, y: 0, width: 88, height: H }),
+    svg('line', { class: 'lane', x1: 44, y1: 0, x2: 44, y2: H }),
+    svg('line', { class: 'lane', x1: 116, y1: 0, x2: 116, y2: H }),
+    svg('line', { class: 'centre', x1: 80, y1: 0, x2: 80, y2: H }),
     ...bushes,
     car(80, y(TIMELINE.now)),
   );
@@ -156,7 +156,10 @@ function fillTimeline(pane) {
       }
     }
     grid.style.height = `${low}px`;
+    // The shapes that run the road's length grow with the grid (set as attributes, so no browser has to support CSS sizes on SVG shapes).
     road.setAttribute('height', low);
+    for (const e of road.querySelectorAll('.grass, .asphalt')) e.setAttribute('height', low);
+    for (const e of road.querySelectorAll('.lane, .centre')) e.setAttribute('y2', low);
   }
   new ResizeObserver(layout).observe(grid);
   return { layout };

@@ -53,10 +53,9 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .chip.work{justify-self:end;background:var(--tbg);color:var(--tfg)}
 .chip.now{background:var(--key);color:var(--ink)}
 .tl-grid{position:relative;width:100%}
-/* Every outline is the `edge` token, so the drawing keeps its outline in the dark too; the shapes that run the road's length are as tall as the grid. */
+/* Every outline is the `edge` token, so the drawing keeps its outline in the dark too (screens.js sets the length of the shapes that run the road's length). */
 .tl-grid .road{position:absolute;left:calc(50% - 80px);top:0;width:160px;display:block;overflow:hidden}
 .road .grass,.road .asphalt,.road .bush,.road .car rect{stroke:var(--edge);stroke-width:2}
-.road .grass,.road .asphalt{height:100%}
 .road .grass{fill:var(--okbg)}.road .asphalt{fill:var(--road)}
 .road .lane{stroke:var(--lane);stroke-width:3}
 .road .centre{stroke:var(--key);stroke-width:4;stroke-dasharray:16 12}

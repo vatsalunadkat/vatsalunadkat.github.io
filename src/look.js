@@ -88,7 +88,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
   function blockRelock() {
     s.lockBlockedUntil = performance.now() + RELOCK_WAIT;
     ui.go.disabled = true;
-    setTimeout(() => { ui.go.disabled = false; }, RELOCK_WAIT);
+    setTimeout(() => { ui.go.disabled = false; giveBack(); }, RELOCK_WAIT);
   }
 
   function fallBack() {
@@ -100,6 +100,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
 
   // Starting to look: always from inside a click handler, as the artifact frame requires.
   function start() {
+    s.refocus = false;
     if (performance.now() < s.lockBlockedUntil) return;
     s.pending = true;
     let p;
@@ -173,12 +174,16 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     if (e.code === 'KeyC') setMode(s.mode === 'fp' ? 'chase' : 'fp');
     else if (e.code === 'KeyF') { s.fps = !s.fps; ui.fps.hidden = !s.fps; }
     else if (e.code === 'Escape' && s.looking === 'drag') { s.looking = 'idle'; drag = null; refresh(); }
-    // Esc closed his page: the start card is up, so the keyboard goes back to its button.
-    if (e.code === 'Escape' && s.refocus) {
-      s.refocus = false;
-      if (s.looking === 'idle' && !ui.go.disabled) ui.go.focus();
-    }
+    giveBack();
   });
+
+  // Esc closed his page and the start card is up: the keyboard goes back to its button, as soon as the button can have it
+  // (it waits out the browser's re-lock pause, see blockRelock).
+  function giveBack() {
+    if (!s.refocus || s.screen || s.looking !== 'idle' || ui.go.disabled) return;
+    s.refocus = false;
+    ui.go.focus();
+  }
 
   function setMode(m) {
     if (m === s.mode) return;
@@ -218,6 +223,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
   function openAbout() {
     if (s.screen || !screens) return;
     s.screen = 'about';
+    s.refocus = false;
     s.swing = 0;
     s.ret = 0;
     s.before = { yaw: s.yaw, pitch: s.pitch };
