@@ -7,6 +7,7 @@ import { buildDrive } from './drive.js';
 import { buildInterior } from './interior.js';
 import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
+import { LINKS } from './links.js';
 import { bakeStatic, STYLE } from './util.js';
 import { buildPost } from './post.js';
 import { buildLoader, paint } from './loader.js';
@@ -14,7 +15,7 @@ import { buildLoader, paint } from './loader.js';
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
 const $ = (id) => document.getElementById(id);
-const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), text: $('card-p'), hint: $('card-hint') };
+const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), tipText: $('tip-text'), tipKey: $('tip-key'), text: $('card-p'), hint: $('card-hint') };
 const canvas = $('c');
 const loading = buildLoader(ui);
 
@@ -293,6 +294,11 @@ async function run(renderer) {
       })(),
       needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
     }),
+    // The arcade buttons: each one's link, where its cap is in car-body space, how far it has sunk (m), its colour and its glow.
+    arcade: () => LINKS.map((l) => {
+      const cap = interior.arcade.caps[l.id];
+      return { id: l.id, label: l.label, url: l.url, x: r4(cap.position.x), y: r4(cap.position.y), z: r4(cap.position.z), sunk: r4(interior.arcade.restZ - cap.position.z), colour: cap.material.color.getHex(), glow: cap.material.emissive.getHex() };
+    }),
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
     aimAt(x, y, z) {
       car.body.updateWorldMatrix(true, true);
@@ -328,7 +334,7 @@ async function run(renderer) {
     // How far his left hand has slipped on the steering wheel's ring since he took it (m).
     grip: () => driver.gripSlip(),
     // Where his left hand sits on the wheel (degrees from the top toward his side; 90 is nine o'clock), and what she holds.
-    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), ...passenger.pileFit() } }),
+    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), ...passenger.pileFit(), title: passenger.titleView(0.28) } }),
     // Triangles in the scene's models, counting each tree once per planted copy.
     polys() {
       const out = { forest: 0, car: 0, world: 0 };

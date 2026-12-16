@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { std, mesh, deg, rng, canvasTexture } from './util.js';
 import { surfaces, boxUVs, PLAIN, METAL_PLAIN, TILE } from './surfaces.js';
 import { Mirror } from './mirror.js';
+import { LINKS } from './links.js';
 
 export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 
@@ -886,6 +887,34 @@ export function buildInterior(car, env) {
   pod.lamp = lens;
   cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
   cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
+
+  // ---- The arcade buttons: a slim black bar on the windscreen header, just under the passenger's visor when it is stowed, with a
+  // square retro button for each link in links.js. The bar and bezels are cabin; each cap is a piece of its own (live, with its
+  // own glossy plastic) so that it can light up when she points at it and sink when it is pressed. Built last: the shades are drawn
+  // in turn, so that everything built before it comes out as it did.
+  const ARC = { x: 0.38, y: 1.252, z: 0.105 }; // the middle of the bar's back, which faces her (+z)
+  const ARC_PITCH = 0.056;
+  const ARC_CAP = 0.032;
+  const ARC_UP = 0.0095; // how far a cap stands out of its bezel
+  const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC.z + 0.036 + ARC_UP / 2 };
+  const barW = LINKS.length * ARC_PITCH + 0.012;
+  cabin.add(chamfer(barW, 0.058, 0.032, 0.006), C.black, { at: [ARC.x, ARC.y, ARC.z + 0.016], edge: true });
+  for (const s of [-1, 1]) cabin.rod(V(ARC.x + s * barW * 0.36, ARC.y + 0.027, ARC.z + 0.012), V(ARC.x + s * barW * 0.36, ARC.y + 0.052, ARC.z + 0.012), 0.0042, C.black, { sides: 6 }); // two posts up to the header
+  LINKS.forEach((link, i) => {
+    const x = ARC.x + (i - (LINKS.length - 1) / 2) * ARC_PITCH;
+    cabin.add(chamfer(0.044, 0.044, 0.008, 0.002), C.dark, { at: [x, ARC.y, ARC.z + 0.033], edge: true }); // the bezel
+    const mat = std(link.colour, 0.3, 0, { emissive: '#000000' }).clone();
+    const cap = mesh(chamfer(ARC_CAP, ARC_CAP, ARC_UP, 0.004), mat, x, ARC.y, arcade.restZ, body);
+    cap.userData.live = true;
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.06), new THREE.MeshBasicMaterial()); // its top (y 1.2745) stays under the stowed visor's hit box (from 1.275)
+    hit.position.set(x, ARC.y, ARC.z + 0.04);
+    hit.layers.set(HIT_LAYER);
+    hit.userData.part = `link-${link.id}`;
+    body.add(hit);
+    arcade.caps[link.id] = cap;
+    arcade.mats[link.id] = mat;
+    arcade.hits.push(hit);
+  });
   cabin.build(body, mats);
   const scratched = paint.clone();
   scratched.map = maps.marred;
@@ -895,6 +924,6 @@ export function buildInterior(car, env) {
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
-    glove, gloveHit, gloveMats, pod,
+    glove, gloveHit, gloveMats, pod, arcade,
   };
 }

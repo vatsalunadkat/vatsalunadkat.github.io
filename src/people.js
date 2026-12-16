@@ -1,7 +1,7 @@
 // The two people in their seats: the figures of figure.js posed in car-body space
 // (+x right, the passenger's side; +y up; -z forward).
 import * as THREE from 'three';
-import { std, box, solveIK, damp, wobble, deg, rng } from './util.js';
+import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util.js';
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors } from './interior.js';
 
@@ -197,6 +197,34 @@ export function buildDriver(body, interior) {
 
 // ---- The passenger: relaxed, a pile of books on her lap; her head follows the player's look. ----
 
+// The lettering on a cover: gold on the cover's own colour, a framed plaque at the far end of the cover (her hands lie on the
+// near part, and her fingertips stop short of it), set so that it reads upright from her seat. It lies a hair above the cover and takes no depth, so it cannot
+// fight the cover for the pixel.
+function coverTitle(text, top, z) {
+  const W = 0.12, H = 0.05;
+  const tex = canvasTexture(768, 320, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    g.strokeStyle = '#e3c473';
+    g.lineWidth = 7;
+    g.strokeRect(14, 14, w - 28, h - 28);
+    g.lineWidth = 3;
+    g.strokeRect(30, 30, w - 60, h - 60);
+    g.fillStyle = '#f0d58a';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 150px Georgia, "Times New Roman", serif';
+    g.fillText(text, w / 2, h / 2 + 8);
+  });
+  const plaque = new THREE.Mesh(
+    new THREE.PlaneGeometry(W, H),
+    new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  );
+  plaque.name = `cover-title:${text}`;
+  plaque.rotation.x = -Math.PI / 2; // lying on the cover, its top edge toward the windscreen
+  plaque.position.set(0, top + 0.0006, z);
+  return plaque;
+}
+
 export function buildPassenger(body) {
   const x0 = 0.38;
   const torso = seatedTorso(V(x0, 0.5, 0.5), 15, -2);
@@ -207,7 +235,7 @@ export function buildPassenger(body) {
   const BOOKS = [
     [0.18, 0.036, 0.245, '#2f5b6e', 0.004, 0.006, -7],
     [0.165, 0.028, 0.225, '#c28a2c', -0.006, -0.003, 5],
-    [0.15, 0.024, 0.21, '#7a2f52', 0, 0, 0],
+    [0.15, 0.024, 0.27, '#7a2f52', 0, -0.03, 0, 'Projects'], // a taller book: its near end is where it was, and its far end leaves room for the title beyond her fingertips
   ];
   const book = new THREE.Group();
   book.position.set(x0, 0.632, 0.29); // the underside of the pile, resting on her thighs
@@ -215,13 +243,15 @@ export function buildPassenger(body) {
   book.userData.live = true; // the people are not part of the static cabin, and the cabin without them has no books
   body.add(book);
   let coverTop = 0; // the top of the pile, in its own space
-  for (const [w, h, d, colour, across, along, turn] of BOOKS) {
+  let plaque = null; // the lettering on the top cover
+  for (const [w, h, d, colour, across, along, turn, title] of BOOKS) {
     const leaf = new THREE.Group();
     leaf.position.set(across, coverTop + h / 2, along);
     leaf.rotation.y = deg(turn);
     book.add(leaf);
     box(w, h, d, std(colour, 0.8), 0, 0, 0, leaf);
     box(w - 0.01, h - 0.004, d - 0.01, std('#efe6d0', 0.9), 0.006, 0, 0, leaf); // the pages, a little in from the cover
+    if (title) leaf.add((plaque = coverTitle(title, h / 2, -0.09))); // after the cover and the pages: the cover stays the leaf's first child
     coverTop += h;
   }
   book.updateWorldMatrix(false, false);
@@ -285,6 +315,14 @@ export function buildPassenger(body) {
     // A book counts while its cover is still there to see: baked into the cabin, it is gone from the pile.
     return { count: book.children.filter((leaf) => leaf.children[0]?.isMesh).length, gap };
   }
+  // For the tests: the lettering's text, and where to put a camera to look straight down at it from `d` metres, in car-body space.
+  const titleView = (d) => {
+    if (!plaque) return null;
+    book.updateWorldMatrix(true, true);
+    const at = plaque.getWorldPosition(new THREE.Vector3());
+    const eye = at.clone().addScaledVector(new THREE.Vector3(0, 0, 1).transformDirection(plaque.matrixWorld), d); // the plane's front
+    return { text: plaque.name.replace('cover-title:', ''), at: body.worldToLocal(at).toArray(), eye: body.worldToLocal(eye).toArray() };
+  };
   // For the tests: how the pile lies on her, in metres. `sink` is how far its underside goes into her (0 when it rests on
   // her or above); `float` is how far the nearest point of the underside that is not in her hangs above her (0 when
   // one touches). A pile that rests on her has both near 0. Her arms and hands are left out: they lie on the pile,
@@ -325,5 +363,5 @@ export function buildPassenger(body) {
     meshes.forEach((m, i) => { m.material.side = sides[i]; });
     return { sink, float };
   }
-  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit, seatX: x0 };
+  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit, titleView, seatX: x0 };
 }
