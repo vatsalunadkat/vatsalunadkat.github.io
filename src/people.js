@@ -217,7 +217,7 @@ function coverTitle(text, top, z) {
   });
   const plaque = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
-    new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    std('#ffffff', 0.6, 0, { map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   );
   plaque.name = `cover-title:${text}`;
   plaque.receiveShadow = true; // the cover under it does: a shadow across the book must darken the gold as well
@@ -322,7 +322,7 @@ export function buildPassenger(body) {
     book.updateWorldMatrix(true, true);
     const at = plaque.getWorldPosition(new THREE.Vector3());
     const eye = at.clone().addScaledVector(new THREE.Vector3(0, 0, 1).transformDirection(plaque.matrixWorld), d); // the plane's front
-    return { text: plaque.name.replace('cover-title:', ''), at: body.worldToLocal(at).toArray(), eye: body.worldToLocal(eye).toArray() };
+    return { text: plaque.name.replace('cover-title:', ''), material: plaque.material.type, at: body.worldToLocal(at).toArray(), eye: body.worldToLocal(eye).toArray() };
   };
   // For the tests: how the pile lies on her, in metres. `sink` is how far its underside goes into her (0 when it rests on
   // her or above); `float` is how far the nearest point of the underside that is not in her hangs above her (0 when

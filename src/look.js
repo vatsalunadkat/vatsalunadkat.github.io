@@ -187,8 +187,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'switch') setMode('chase');
     else if (linkOf(s.hovered)) {
-      pressed[linkOf(s.hovered).id] = PRESS;
-      window.open(linkOf(s.hovered).url, '_blank', 'noopener,noreferrer');
+      const link = linkOf(s.hovered);
+      if (pressed[link.id] > 0) return; // still sinking from the last click: a double click is one tab, not two
+      pressed[link.id] = PRESS;
+      window.open(link.url, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -202,10 +204,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   };
   // Each part goes back to the shade it had (cabin paint is not quite black), not to black.
   const rest = new Map(Object.values(glow).flat().map((m) => [m, m.emissive.clone()]));
+  // A button that shines at rest (lit from within) keeps that light and adds the hover tint to it; the others take the hover tint.
+  for (const l of LINKS) interior.arcade.mats[l.id].userData.hoverGlow = rest.get(interior.arcade.mats[l.id]).clone().add(HOVER.clone().multiplyScalar(2));
   function tint(part, on) {
-    for (const m of glow[part] ?? []) m.emissive.copy(on ? HOVER : rest.get(m));
+    for (const m of glow[part] ?? []) m.emissive.copy(on ? (m.userData.hoverGlow ?? HOVER) : rest.get(m));
   }
-  const lit = () => Object.keys(glow).filter((part) => glow[part].some((m) => m.emissive.r > 0.01));
+  const lit = () => Object.keys(glow).filter((part) => glow[part].some((m) => !m.emissive.equals(rest.get(m))));
 
   function hover() {
     let hit = null;

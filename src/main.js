@@ -295,14 +295,25 @@ async function run(renderer) {
       })(),
       needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
     }),
-    // The roof's top in car-body space over (x, z): the y of the first solid thing met from above (null if none). A thing hung under
-    // the roof stays below it, so it is never what a ray from above meets first.
+    // The roof's top in car-body space over (x, z): [y, what it is] of the first solid thing met from above (null if none; the windscreen
+    // is not counted, the roof window is, by its name). A thing hung under the roof stays below it, so it is never what a ray meets first.
     roofTop: (x, z) => {
       car.body.updateWorldMatrix(true, true);
       const o = car.body.localToWorld(new THREE.Vector3(x, 2.5, z));
       const d = new THREE.Vector3(0, -1, 0).transformDirection(car.body.matrixWorld);
       const hit = new THREE.Raycaster(o, d, 0, 5).intersectObject(car.body, true).find((h) => h.object.isMesh && h.object.material !== car.parts.glass);
-      return hit ? r4(car.body.worldToLocal(hit.point.clone()).y) : null;
+      return hit ? [r4(car.body.worldToLocal(hit.point.clone()).y), hit.object.name] : null;
+    },
+    // Where a button's front face is on the screen (CSS px: left, top, right, bottom), seen by the camera in use.
+    capBox: (id) => {
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const cap = interior.arcade.caps[id];
+      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => cap.localToWorld(new THREE.Vector3(sx * 0.016, sy * 0.016, 0.00325)).project(cam));
+      const xs = pts.map((q) => (q.x + 1) / 2 * innerWidth);
+      const ys = pts.map((q) => (1 - q.y) / 2 * innerHeight);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
     },
     // A ray at the console's face, `dx` along it and `dy` up it from its middle, from 30 cm out along its normal straight at it: the
     // distance to the first solid thing it meets (null if none).
@@ -341,13 +352,13 @@ async function run(renderer) {
       shadeSheet.lookAt(shadeSheet.position.clone().add(toSun));
       shadeSheet.updateMatrixWorld(true);
     },
-    // The arcade buttons: each one's link, where its cap is in car-body space, how far it has sunk (m), its colour and its glow.
+    // The arcade buttons: each one's link, where its cap is in car-body space, how far it has sunk (m), its glow and what its logo is made of.
     arcade: () => {
       car.body.updateWorldMatrix(true, true);
       return LINKS.map((l) => {
         const cap = interior.arcade.caps[l.id];
         const p = car.body.worldToLocal(cap.getWorldPosition(new THREE.Vector3()));
-        return { id: l.id, label: l.label, url: l.url, x: r4(p.x), y: r4(p.y), z: r4(p.z), sunk: r4(interior.arcade.restZ - cap.position.z), colour: cap.material.color.getHex(), glow: cap.material.emissive.getHex() };
+        return { id: l.id, label: l.label, url: l.url, x: r4(p.x), y: r4(p.y), z: r4(p.z), sunk: r4(interior.arcade.restZ - cap.position.z), glow: cap.material.emissive.getHex(), logo: cap.getObjectByName(`logo:${l.id}`)?.material.type };
       });
     },
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.

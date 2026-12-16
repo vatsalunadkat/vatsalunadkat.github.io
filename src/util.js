@@ -29,9 +29,9 @@ function toonGradient() {
   return gradient;
 }
 // A toon material with the settings a standard or Lambert one would have had;
-// the physical ones (roughness, metalness, reflections) have no toon meaning.
+// the physical ones (roughness, metalness, reflections, flat shading) have no toon meaning.
 function toon(color, extra) {
-  const { envMap, envMapIntensity, ...rest } = extra;
+  const { envMap, envMapIntensity, flatShading, ...rest } = extra;
   return new THREE.MeshToonMaterial({ color, gradientMap: toonGradient(), ...rest });
 }
 
