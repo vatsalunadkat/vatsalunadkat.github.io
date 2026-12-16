@@ -271,6 +271,7 @@ async function run(renderer) {
 
   // ---- Debug hooks for the tests.
   const shadowCoord = new THREE.Vector3();
+  let shadeSheet = null;
   const r2 = (v) => Math.round(v * 100) / 100;
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   window.__pp = {
@@ -294,6 +295,34 @@ async function run(renderer) {
       })(),
       needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
     }),
+    // Where the lowered passenger visor's glass-side face is (z in car-body space), seen from the front at (x, y): the nearest thing
+    // its panel and mirror put in a ray along +z from in front of the glass. Null when nothing is there.
+    visorFront: (x, y) => {
+      const hinge = interior.visors.passenger;
+      car.body.updateWorldMatrix(true, true);
+      hinge.updateWorldMatrix(true, true);
+      const o = car.body.localToWorld(new THREE.Vector3(x, y, -0.3));
+      const d = new THREE.Vector3(0, 0, 1).transformDirection(car.body.matrixWorld);
+      const hit = new THREE.Raycaster(o, d, 0, 1).intersectObject(hinge, true)[0];
+      return hit ? r4(car.body.worldToLocal(hit.point.clone()).z) : null;
+    },
+    // A sheet hung in the sun's way, 30 cm up the sun's ray from a point in car-body space (so that its shadow falls there), or taken
+    // away with no point. It draws nothing; it only shades.
+    shade: (x, y, z) => {
+      if (!shadeSheet) {
+        shadeSheet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.004), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+        shadeSheet.castShadow = true;
+        shadeSheet.frustumCulled = false;
+        scene.add(shadeSheet);
+      }
+      shadeSheet.visible = x !== undefined;
+      if (x === undefined) return;
+      car.body.updateWorldMatrix(true, true);
+      const toSun = world.sun.position.clone().sub(world.sun.target.position).normalize();
+      shadeSheet.position.copy(car.body.localToWorld(new THREE.Vector3(x, y, z))).addScaledVector(toSun, 0.3);
+      shadeSheet.lookAt(shadeSheet.position.clone().add(toSun));
+      shadeSheet.updateMatrixWorld(true);
+    },
     // The arcade buttons: each one's link, where its cap is in car-body space, how far it has sunk (m), its colour and its glow.
     arcade: () => LINKS.map((l) => {
       const cap = interior.arcade.caps[l.id];

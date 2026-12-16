@@ -191,6 +191,20 @@ def title_ink(png, d, fov):
     return {'gold': gold, 'upright': upright, 'skin': skin}
 
 
+def gold_light(lit_png, other_png, d, fov):
+    """The mean brightness (0-255) of the gold lettering, in the picture taken straight down at it from `d` metres and in a second
+    picture from the same place: the pixels that are gold in the first are read in both."""
+    per_m = 450 / (d * math.tan(math.radians(fov / 2)))
+    box = (int(720 - 0.052 * per_m), int(450 - 0.0155 * per_m), int(720 + 0.052 * per_m), int(450 + 0.0155 * per_m))
+    a = Image.open(io.BytesIO(lit_png)).convert('RGB').crop(box).tobytes()
+    b = Image.open(io.BytesIO(other_png)).convert('RGB').crop(box).tobytes()
+    luma = lambda f, i: 0.3 * f[i] + 0.59 * f[i + 1] + 0.11 * f[i + 2]
+    at = [i for i in range(0, len(a), 3) if a[i] > 100 and a[i] > a[i + 1] and a[i] > a[i + 2] + 45]
+    if not at:
+        return 0.0, 0.0
+    return sum(luma(a, i) for i in at) / len(at), sum(luma(b, i) for i in at) / len(at)
+
+
 def wants(t):
     return not ONLY or t in ONLY
 
@@ -848,15 +862,23 @@ def run(p):
         # The top book reads "Projects": gold lettering on its cover, upright from her seat, with her fingertips stopping short of it.
         view = books.get('title')
         ink = {'gold': 0, 'upright': False, 'skin': 0}
+        light = (0.0, 0.0)
         if view:
             pg.evaluate(f"document.getElementById('dot').style.visibility = 'hidden'; __pp.cam({', '.join(f'{v:.4f}' for v in view['eye'] + view['at'])}, 20); __pp.step(1/60)")
             pg.wait_for_timeout(250)
             plate = pg.screenshot(path=os.path.join(SHOTS, 't13-the-title.png'))
+            # The same picture with a sheet hung in the sun's way, so that its shadow falls across the book: the gold must darken as the
+            # cover does.
+            pg.evaluate(f"__pp.shade({', '.join(f'{v:.4f}' for v in view['at'])}); __pp.step(1/60)")
+            pg.wait_for_timeout(250)
+            shaded = pg.screenshot(path=os.path.join(SHOTS, 't13-the-title-shaded.png'))
+            pg.evaluate("__pp.shade(); __pp.step(1/60)")
             pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.cam()")
             ink = title_ink(plate, 0.28, 20)
+            light = gold_light(plate, shaded, 0.28, 20)
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
         check('T13 and the lettering is upright: the P is taller than the s, the j hangs below the line, its dot is lighter than its hook', ink['upright'], str(ink))
-        check('T13 and the lettering takes shadow like the cover under it (a shadow across the book darkens the gold too)', bool(view) and view['shadowed'] is True, str(view and view['shadowed']))
+        check('T13 and the lettering takes shadow like the cover under it (a shadow across the book darkens the gold by a fifth or more)', light[0] > 100 and light[1] <= 0.8 * light[0], f'lit {light[0]:.1f}, in shade {light[1]:.1f} of 255')
         check('T13 and her fingers stop short of the title (under 100 skin-coloured pixels inside its frame)', bool(view) and ink['skin'] < 100, f"{ink['skin']} skin pixels")
         check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
               ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
@@ -1043,12 +1065,18 @@ def run(p):
                     pg.evaluate(f"(() => {{ const a = __pp.aimAt({px}, {py}, {pz}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
                 seen[(x, d)] = info(pg)['hovered']
         check('T16 with the visor down, pointing anywhere on it (15 spots) is the visor and never a button', all(v == 'visor' for v in seen.values()), str({k: v for k, v in seen.items() if v != 'visor'}))
-        # And the buttons really lie behind it: each cap's front, at the top and the bottom of the cap, is at least 1 cm behind the back
-        # face of the lowered visor (an 11 mm thick panel) at that height, and under its 29 cm width.
-        back = lambda y: 0.12 - 0.309 * ((1.308 - y) / 0.951) - 0.0055
-        gaps_behind = {b['id']: round((min(back(b['y'] - 0.016), back(b['y'] + 0.016)) - (b['z'] + 0.004)) * 1000) for b in bars}
-        check('T16 with the visor down, every button lies at least 1 cm behind it, under its width (mm of room shown)',
-              all(g >= 10 for g in gaps_behind.values()) and all(abs(b['x'] - 0.38) + 0.016 <= 0.145 for b in bars) and all(1.17 <= b['y'] - 0.016 and b['y'] + 0.016 <= 1.3 for b in bars), str(gaps_behind))
+        # And the buttons really lie behind it: seen from the front, the lowered visor's glass-side face is at least 1 cm in front of each
+        # cap's front over the cap's whole height (read from the scene along a ray at the cap's four corners and its middle), under the
+        # visor's 29 cm width.
+        gaps_behind = {}
+        for b in bars:
+            room = []
+            for dx, dy in ((0, 0), (-0.016, -0.016), (0.016, -0.016), (-0.016, 0.016), (0.016, 0.016)):
+                face = pg.evaluate(f"__pp.visorFront({b['x'] + dx}, {b['y'] + dy})")
+                room.append(None if face is None else face - (b['z'] + 0.0033))
+            gaps_behind[b['id']] = None if None in room else round(min(room) * 1000)
+        check('T16 with the visor down, every button lies at least 1 cm behind its glass-side face over the cap\'s whole height (mm of room shown)',
+              all(g is not None and g >= 10 for g in gaps_behind.values()) and all(abs(b['x'] - 0.38) + 0.016 <= 0.145 for b in bars), str(gaps_behind))
         shines = {}
         for d in (0.05, 0.076, 0.1):  # the upper part of the mirror, its middle, its lower part
             mx, my, mz = on_visor(0, d)

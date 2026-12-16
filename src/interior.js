@@ -893,9 +893,9 @@ export function buildInterior(car, env) {
   // own glossy plastic) so that it can light up when she points at it and sink when it is pressed. Built last: the shades are drawn
   // in turn, so that everything built before it comes out as it did.
   // It lies in the room between the glass (which leans back as it rises: z 0.03 at the bar's top edge) and the passenger visor
-  // when that hangs down (its back face is at z 0.086 or more here), so the lowered visor, mirror and all, covers it and swings
-  // clear of it: nothing of the bar stands in front of the mirror, and look.js leaves the buttons out of what she can point at
-  // while the visor is down.
+  // when that hangs down (its glass-side face is at z 0.080 or more over the bar's height, 11 mm in front of the mirror side), so the
+  // lowered visor, mirror and all, covers it and swings clear of it: nothing of the bar stands in front of the mirror, and look.js
+  // leaves the buttons out of what she can point at while the visor is down.
   const ARC = { x: 0.38, y: 1.245, z: 0.045 }; // the middle of the bar's back, which faces her (+z)
   const ARC_PITCH = 0.056;
   const ARC_CAP = 0.032;
