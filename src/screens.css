@@ -1,0 +1,82 @@
+/* The pages that open from the car (the Frigg house look, see System/Assistant/ui-look.md): sticker style, soft pastels,
+   2px ink outlines, hard shadows straight down, no blur and no gradients, sentence case. */
+:root{
+  --kbg:light-dark(#ffefb8,#3b3218);--kfg:light-dark(#5e3f00,#ffe6a0);
+  --okbg:light-dark(#d6f2dd,#1e3a2a);--okfg:light-dark(#14532d,#bdf0cb);
+  --soonbg:light-dark(#d3ebff,#1b3049);--soonfg:light-dark(#0b467a,#c2e1ff);
+  --tbg:light-dark(#ffe1cc,#3d2a24);--tfg:light-dark(#7a3410,#ffd2b8);
+  --road:light-dark(#675e75,#4a4368);--float:0 6px 0 rgba(42,34,56,.2);
+  --bush:light-dark(#5fbf7a,#2f7d4b);--lane:light-dark(#fff,#f3eeff);--paint:#e84a5f;--paint-dark:#c93a4d}
+body.screen-open #c{pointer-events:none}
+body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
+#screens{position:fixed;inset:0;z-index:5;pointer-events:none}
+#screens[hidden]{display:none}
+#screens .scrim{position:absolute;inset:0;pointer-events:auto;background:rgba(42,34,56,.18)} /* lighter than the look's scrim, so the driver stays lit (agreed in the mock) */
+#beam{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#beam polygon{fill:rgba(255,248,232,.5)} /* light from his glasses: warm white in day and night */
+.sheet{position:absolute;left:44.4%;right:2.8%;top:7.4vh;bottom:7.4vh;pointer-events:auto;display:grid;grid-template-rows:auto minmax(0,1fr);
+  background:var(--bg);border:2px solid var(--edge);border-radius:22px;box-shadow:var(--float);container-type:inline-size;overflow:hidden}
+@media (max-width:899px),(max-aspect-ratio:5/4){.sheet{left:8px;right:8px;top:36%;bottom:8px}#beam{display:none}}
+.sheet:focus{outline:none}
+.tabs{display:flex;gap:8px;align-items:flex-end;padding:12px 12px 0;background:var(--panel);border-bottom:2px solid var(--edge)}
+.tablist{display:flex;gap:8px}
+.sheet .tab{border:2px solid var(--edge);border-bottom:0;border-radius:16px 16px 0 0;margin-bottom:-2px;background:var(--line);color:var(--fg)}
+.sheet .tab[aria-selected=true]{background:var(--bg)}
+.sheet .tab:not([aria-selected=true]):hover{background:color-mix(in srgb,var(--line) 85%,var(--fg))}
+.sheet .tabs .x{margin:0 0 10px auto;width:48px;padding:0;display:grid;place-items:center}
+.panes{min-height:0;display:grid;grid-template-rows:minmax(0,1fr)}
+.x svg{width:20px;height:20px;stroke:currentColor;stroke-width:3;stroke-linecap:round;fill:none}
+.pane{overflow:auto;padding:16px;display:grid;gap:16px;align-content:start}
+.pane[hidden]{display:none}
+.sheet h1{margin:0;font-size:24px;line-height:1.2;font-weight:800}
+.sheet h2{margin:0;justify-self:start;padding:2px 12px;border:2px solid var(--edge);border-radius:999px;background:var(--kbg);color:var(--kfg);font-size:18px;line-height:1.4;font-weight:800}
+.sheet p{margin:0}
+.sheet .sub{color:var(--mut)}
+.about{grid-template-columns:minmax(0,1fr)}
+@container (min-width:640px){.about{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr)}}
+.about .col{display:grid;gap:12px;align-content:start}
+.about ul{margin:0;padding-left:20px;display:grid;gap:6px;font-size:16px}
+.card2{background:var(--panel);border:2px solid var(--edge);border-radius:22px;box-shadow:0 4px 0 var(--line);padding:16px;display:grid;gap:12px;align-content:start}
+.card2 .help{font-size:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;justify-self:start;height:48px;padding:0 20px;border-radius:16px;font:800 15px/1.4 var(--rounded);text-decoration:none;cursor:pointer}
+.btn:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
+.code{margin:0;padding:12px;border:2px solid var(--edge);border-radius:16px;background:var(--soonbg);color:var(--soonfg);
+  font:600 14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:11em;overflow:auto}
+.code:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
+.say{font-size:14px;color:var(--okfg);background:var(--okbg);border-radius:16px;padding:2px 12px;justify-self:start}
+.say:empty{display:none}
+/* The timeline: a road seen from above, 2017 at the foot and the end of 2026 at the car. */
+.tl{display:grid;gap:12px;align-content:start}
+.tl .labels{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.chip{padding:2px 12px;border:2px solid var(--edge);border-radius:999px;font-size:13px;line-height:1.4;font-weight:800;white-space:nowrap}
+.chip.study{justify-self:start;background:var(--soonbg);color:var(--soonfg)}
+.chip.work{justify-self:end;background:var(--tbg);color:var(--tfg)}
+.chip.now{background:var(--key);color:var(--ink)}
+.tl-grid{position:relative;width:100%}
+/* Every outline is the `edge` token, so the drawing keeps its outline in the dark too (screens.js sets the length of the shapes that run the road's length). */
+.tl-grid .road{position:absolute;left:calc(50% - 80px);top:0;width:160px;display:block;overflow:hidden}
+.road .grass,.road .asphalt,.road .bush,.road .car rect{stroke:var(--edge);stroke-width:2}
+.road .grass{fill:var(--okbg)}.road .asphalt{fill:var(--road)}
+.road .lane{stroke:var(--lane);stroke-width:3}
+.road .centre{stroke:var(--key);stroke-width:4;stroke-dasharray:16 12}
+.road .bush{fill:var(--bush)}
+.road .car{stroke-linejoin:round}
+.road .car .wheel{fill:var(--ink)}.road .car .paint{fill:var(--paint)}.road .car .roof{fill:var(--paint-dark)}.road .car .glass{fill:var(--soonbg)}
+.road .car .lamp{fill:var(--key);stroke-width:1.5}
+.yr{position:absolute;left:50%;transform:translate(-50%,-50%);padding:0 8px;border:2px solid var(--bg);border-radius:999px;background:var(--fg);color:var(--bg);font:800 12px/18px var(--rounded)}
+.bar{position:absolute;width:10px;border:2px solid var(--edge);border-radius:6px}
+.bar.study{left:calc(50% - 84px);background:var(--soonbg)}
+.bar.work{left:calc(50% + 74px);background:var(--tbg)}
+.bar.future{border-style:dashed;opacity:.6}
+.stop{position:absolute;width:calc(50% - 104px);padding:8px 12px;border:2px solid var(--edge);border-radius:16px;box-shadow:0 4px 0 var(--line);display:grid;gap:0;font-size:14px;line-height:1.4}
+.stop b{font-size:15px;font-weight:800}
+.stop.study{right:calc(50% + 94px);background:var(--soonbg);color:var(--soonfg);text-align:right}
+.stop.work{left:calc(50% + 94px);background:var(--tbg);color:var(--tfg)}
+.stop .tag{justify-self:start;margin-top:4px;padding:0 10px;border:2px solid var(--edge);border-radius:999px;background:var(--kbg);color:var(--kfg);font-size:13px;font-weight:800}
+.tl-links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.tl-links path{fill:none;stroke:var(--edge);stroke-width:2}
+/* Too narrow for a card on each side of the road (under 480 px): the stops as a plain list, newest first, and no road. */
+.tl-grid[data-narrow]{display:grid;gap:12px}
+.tl-grid[data-narrow] .road,.tl-grid[data-narrow] .yr,.tl-grid[data-narrow] .bar,.tl-grid[data-narrow] .tl-links{display:none}
+.tl-grid[data-narrow] .stop{position:static;width:auto;text-align:left}
+@media (prefers-reduced-motion:no-preference){.sheet{animation:rise .25s ease-out}@keyframes rise{from{transform:translateY(12px);opacity:0}}}

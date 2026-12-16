@@ -7,6 +7,7 @@ import { buildDrive } from './drive.js';
 import { buildInterior } from './interior.js';
 import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
+import { buildScreens } from './screens.js';
 import { LINKS } from './links.js';
 import { bakeStatic, STYLE } from './util.js';
 import { buildPost } from './post.js';
@@ -125,7 +126,18 @@ async function run(renderer) {
   await loading.step('Seating the people', 0.55);
   const driver = buildDriver(car.body, interior);
   const passenger = buildPassenger(car.body);
-  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, ready: loading.ready });
+  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, driver, ready: loading.ready });
+  // Where the corner of his glasses is on the screen (px), seen from the camera in use; null when it is behind the camera.
+  const glassesAt = new THREE.Vector3();
+  function glassesPx() {
+    const cam = look.camera();
+    driver.person.glassesPoint.updateWorldMatrix(true, false);
+    cam.updateMatrixWorld(true);
+    driver.person.glassesPoint.getWorldPosition(glassesAt).project(cam);
+    return glassesAt.z > 1 ? null : [(glassesAt.x * 0.5 + 0.5) * innerWidth, (-glassesAt.y * 0.5 + 0.5) * innerHeight];
+  }
+  const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closeAbout(o) });
+  look.attach(screens);
   const baked = bakeStatic(car.body);
   const post = buildPost(renderer, scene, STYLE, look.eyes);
   const drive = buildDrive(SPEED);
@@ -361,6 +373,12 @@ async function run(renderer) {
         return { id: l.id, label: l.label, url: l.url, x: r4(p.x), y: r4(p.y), z: r4(p.z), sunk: r4(interior.arcade.restZ - cap.position.z), glow: cap.material.emissive.getHex(), logo: cap.getObjectByName(`logo:${l.id}`)?.material.type };
       });
     },
+    // He turns his head to her and stays (true), or goes back to glancing about (false).
+    driverLook: (on) => driver.faceYou(on),
+    // The page that is open ('about' or null), its tab, and the driver's hit volumes (where a click lands on him).
+    page: () => ({ screen: look.state.screen, shown: screens.isOpen(), tab: screens.tab(), fov: Math.round(look.eyes.fov * 10) / 10 }),
+    // Where the corner of his glasses is on the screen (px).
+    glasses: () => glassesPx()?.map(Math.round) ?? null,
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
     aimAt(x, y, z) {
       car.body.updateWorldMatrix(true, true);

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util.js';
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
-import { harnessAnchors } from './interior.js';
+import { harnessAnchors, HIT_LAYER } from './interior.js';
 import { projectsCover } from './covers.js';
 
 const FLOOR = 0.27;
@@ -102,6 +102,30 @@ export function buildDriver(body, interior) {
     arms,
   });
   body.add(p.root);
+  // What a click on him hits: his head (it turns with it) and his upper body. Invisible; they live on the hit layer.
+  const hits = [];
+  const hitBox = (w, hh, d, parent, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), new THREE.MeshBasicMaterial());
+    m.position.set(x, y, z);
+    m.layers.set(HIT_LAYER);
+    m.userData.part = 'driver';
+    parent.add(m);
+    hits.push(m);
+  };
+  hitBox(0.3, 0.34, 0.34, p.head, 0, 0.02, -0.02);
+  hitBox(0.46, 0.62, 0.42, body, -0.38, 0.8, 0.5);
+  // The little camera at the top outer corner of his glasses, where the light of the page comes from: yellow, with a dark lens.
+  const podMat = std('#ffc93d', 0.5, 0, { emissive: new THREE.Color('#ffc93d'), emissiveIntensity: 0 });
+  const pod = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.008, 0.012), podMat);
+  pod.position.set(-0.007, 0.002, 0);
+  p.glassesPoint.add(pod);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0026, 0.0016, 10), std('#2a2238', 0.3));
+  lens.rotation.x = Math.PI / 2;
+  lens.position.set(-0.007, 0.002, -0.0068);
+  p.glassesPoint.add(lens);
+  // Where her eyes aim to see his face, in car-body space (m).
+  const face = V(-0.38, 1.13, 0.5);
+
 
   // For the tests: how far the front of each shoe is from its pedal's pad, in metres (negative is through the pad).
   // It reads the vertices of the figure's own mesh, so it measures the shoe as drawn.
@@ -166,14 +190,16 @@ export function buildDriver(body, interior) {
     sideMirror: [deg(27), deg(-6)],
     rearMirror: [deg(-36), deg(7)],
     passenger: [deg(-70), deg(-4)],
+    you: [deg(-72), deg(-1)], // he turns to the player: the About page is his, and he faces her while it is open
     roadSide: [deg(14), deg(-2)],
   };
-  const state = { target: 'road', until: 2, yaw: 0, pitch: 0, visits: {} };
+  const state = { target: 'road', until: 2, yaw: 0, pitch: 0, visits: {}, holding: false };
 
   // `steer` is the wheel's angle (radians, + is to the right): he turns it, and his hands go with it.
   function update(t, dt, steer = 0) {
     // Choose where to look next.
-    if (t >= state.until) {
+    if (state.holding) state.target = 'you'; // held on her until the page is closed
+    else if (t >= state.until) {
       if (state.target !== 'road') {
         state.target = 'road';
         state.until = t + 2 + rand() * 6;
@@ -193,7 +219,15 @@ export function buildDriver(body, interior) {
     readWheel();
     p.setArm(-1, left.elbow, left.wrist, turn);
   }
-  return { person: p, update, state, feetGap, gripSlip, handMoved, handAngle };
+  // Turn to face her and stay (true), or go back to glancing about (false).
+  function faceYou(on) {
+    state.holding = on;
+    if (!on) { state.target = 'road'; state.until = 0; }
+    shine(on);
+  }
+  // The camera pod shines while the page is open.
+  const shine = (on) => { podMat.emissiveIntensity = on ? 1.6 : 0; };
+  return { person: p, update, state, faceYou, hits, face, shine, feetGap, gripSlip, handMoved, handAngle };
 }
 
 // ---- The passenger: relaxed, a pile of books on her lap; her head follows the player's look. ----

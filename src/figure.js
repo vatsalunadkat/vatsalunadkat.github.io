@@ -809,6 +809,8 @@ function glasses(soup, plan) {
     tube([V(s * 0.056, y + 0.007, z + 0.003), V(s * (w + 0.004), y + 0.008, z + 0.035), V(s * (w + 0.016), y + 0.006, 0.014), V(s * (w + 0.012), y - 0.018, 0.036)], 0.0024);
   }
   tube([V(-0.013, y + 0.009, z), V(0, y + 0.015, z - 0.003), V(0.013, y + 0.009, z)], 0.0024);
+  // The top outer corner of the lens on his left (the viewer's right when he faces you), in head space: where the page's light leaves.
+  return V(-0.053, y + 0.016, z + 0.002);
 }
 
 // ---- A whole figure in a pose. --------------------------------------------------------
@@ -890,8 +892,14 @@ export function buildFigure(plan, pose) {
   face(skullSoup, plan);
   skullSoup.lift(0.35);
   hairCap(skullSoup, plan);
-  if (plan.glasses) glasses(skullSoup, plan);
+  const corner = plan.glasses ? glasses(skullSoup, plan) : null;
   skullSoup.mesh(head, ATLAS).receiveShadow = false;
+  let glassesPoint = null; // a marker on the head that turns with it, for the pages that open from his glasses
+  if (corner) {
+    glassesPoint = new THREE.Object3D();
+    glassesPoint.position.subVectors(corner, ATLAS);
+    head.add(glassesPoint);
+  }
   // Locks hang from their first point, so they can sway about it.
   const locks = plan.hair.locks.map(([pts, widths, facing]) => {
     const root0 = V(...pts[0]);
@@ -913,7 +921,7 @@ export function buildFigure(plan, pose) {
     head.quaternion.copy(qNeck).invert().multiply(qTurn).multiply(q0);
   }
 
-  return { root, neck, head, locks, arms, setArm, turnHead };
+  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint };
 }
 
 // ---- The two people. -----------------------------------------------------------------

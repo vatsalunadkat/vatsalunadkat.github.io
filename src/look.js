@@ -16,7 +16,8 @@ const PRESS_DEPTH = 0.0045; // m
 
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
-export function buildLook({ canvas, body, scene, interior, car, ui, ready = () => true }) {
+// driver: { hits, face, faceYou }, the person who looks at you when you click him; the About page opens from him (attach(screens)).
+export function buildLook({ canvas, body, scene, interior, car, ui, driver, ready = () => true }) {
   // ---- The eyes: a neck pivot in the body, pitch on a child joint, the eye ahead of it.
   const neck = new THREE.Group();
   neck.position.set(0.38, 1.0, 0.62);
@@ -50,7 +51,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false,
+    screen: null, swing: 0, ret: 0, before: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
+  let screens = null;
+  const FOV = eyes.fov;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view jumps to his face instead of swinging
+  const FOV_PAGE = 48; // the close shot while his page is open
 
   const linkOf = (part) => LINKS.find((l) => `link-${l.id}` === part);
   const pressed = {}; // arcade button id -> seconds of its press left
@@ -65,15 +71,16 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
 
   // ---- The card, the dot and the corner button follow the state after every change.
   function refresh() {
-    const card = s.mode === 'fp' && s.looking === 'idle';
+    const card = s.mode === 'fp' && s.looking === 'idle' && !s.screen;
     ui.card.hidden = !card;
     ui.dot.hidden = !(s.mode === 'fp' && s.looking === 'locked');
     ui.dot.classList.toggle('on', s.looking === 'locked' && !!s.hovered);
     ui.cam.textContent = s.mode === 'fp' ? 'Behind the car' : 'Passenger seat';
     const link = linkOf(s.hovered);
-    ui.tip.hidden = s.hovered !== 'switch' && !link;
-    ui.tipText.textContent = link ? `Open ${link.label}` : 'Change camera';
-    ui.tipKey.hidden = !!link;
+    const talk = s.hovered === 'driver';
+    ui.tip.hidden = s.hovered !== 'switch' && !link && !talk;
+    ui.tipText.textContent = link ? `Open ${link.label}` : talk ? 'Talk to him' : 'Change camera';
+    ui.tipKey.hidden = !!link || talk;
     if (!ui.tip.hidden) placeTip();
     canvas.style.cursor = s.mode === 'fp' && s.looking === 'drag' && s.hovered ? 'pointer' : '';
   }
@@ -81,7 +88,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   function blockRelock() {
     s.lockBlockedUntil = performance.now() + RELOCK_WAIT;
     ui.go.disabled = true;
-    setTimeout(() => { ui.go.disabled = false; }, RELOCK_WAIT);
+    setTimeout(() => { ui.go.disabled = false; giveBack(); }, RELOCK_WAIT);
   }
 
   function fallBack() {
@@ -93,6 +100,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
 
   // Starting to look: always from inside a click handler, as the artifact frame requires.
   function start() {
+    s.refocus = false;
     if (performance.now() < s.lockBlockedUntil) return;
     s.pending = true;
     let p;
@@ -118,6 +126,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   });
 
   function turn(dx, dy) {
+    if (s.screen || s.ret > 0) return; // his page is open, or the view is still coming back from it
     s.yaw = clamp(s.yaw + dx * RAD_PER_PX, -YAW_MAX, YAW_MAX);
     s.pitch = clamp(s.pitch - dy * RAD_PER_PX, PITCH_MIN, PITCH_MAX);
   }
@@ -157,10 +166,24 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   // ---- Keys.
   window.addEventListener('keydown', (e) => {
     if (!ready() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (s.screen) {
+      // Once his page is up it takes its own keys; Esc before that (the view is still swinging round) backs out of it.
+      if (e.code !== 'Escape' || screens.isOpen()) return;
+      closeAbout();
+    }
     if (e.code === 'KeyC') setMode(s.mode === 'fp' ? 'chase' : 'fp');
     else if (e.code === 'KeyF') { s.fps = !s.fps; ui.fps.hidden = !s.fps; }
     else if (e.code === 'Escape' && s.looking === 'drag') { s.looking = 'idle'; drag = null; refresh(); }
+    giveBack();
   });
+
+  // Esc closed his page and the start card is up: the keyboard goes back to its button, as soon as the button can have it
+  // (it waits out the browser's re-lock pause, see blockRelock).
+  function giveBack() {
+    if (!s.refocus || s.screen || s.looking !== 'idle' || ui.go.disabled) return;
+    s.refocus = false;
+    ui.go.focus();
+  }
 
   function setMode(m) {
     if (m === s.mode) return;
@@ -178,14 +201,56 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit, ...interior.arcade.hits];
+  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit, ...interior.arcade.hits, ...driver.hits];
   const CENTRE = new THREE.Vector2(0, 0);
+
+  // His page: he turns to you, the view closes in on his face, and the page opens from his glasses.
+  const wp = new THREE.Vector3();
+  function frameOf() {
+    // The yaw and pitch that put his face where the page leaves room for it: left of the sheet, or above a bottom sheet.
+    eyes.updateWorldMatrix(true, false);
+    body.updateWorldMatrix(true, false);
+    const d = driver.face.clone().sub(body.worldToLocal(eyes.getWorldPosition(wp)));
+    const tv = Math.tan(deg(FOV_PAGE) / 2);
+    const th = tv * eyes.aspect;
+    const narrow = screens.narrow();
+    const [tx, ty] = narrow ? [0, 0.5] : [-0.56, 0.08];
+    return {
+      yaw: clamp(Math.atan2(d.x, -d.z) - Math.atan(tx * th), -YAW_MAX, YAW_MAX),
+      pitch: clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(ty * tv), PITCH_MIN, PITCH_MAX),
+    };
+  }
+  function openAbout() {
+    if (s.screen || !screens) return;
+    s.screen = 'about';
+    s.refocus = false;
+    s.swing = 0;
+    s.ret = 0;
+    s.before = { yaw: s.yaw, pitch: s.pitch };
+    s.frame = frameOf();
+    driver.faceYou(true);
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    tint(s.hovered, false);
+    s.hovered = null;
+    refresh();
+  }
+  // viaClick: closed with the mouse (a click is allowed to ask for the pointer again); Esc is not.
+  function closeAbout({ viaClick = false } = {}) {
+    if (!s.screen) return;
+    s.screen = null;
+    s.ret = 0.6;
+    s.refocus = !viaClick;
+    driver.faceYou(false);
+    refresh();
+    if (viaClick && s.looking === 'idle') start();
+  }
 
   function act() {
     if (s.hovered === 'crank') s.winTarget = s.winTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'switch') setMode('chase');
+    else if (s.hovered === 'driver') openAbout();
     else if (linkOf(s.hovered)) {
       const link = linkOf(s.hovered);
       if (pressed[link.id] > 0) return; // still sinking from the last click: a double click is one tab, not two
@@ -213,7 +278,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
 
   function hover() {
     let hit = null;
-    if (s.mode === 'fp' && (s.looking === 'locked' || s.looking === 'drag')) {
+    if (s.mode === 'fp' && !s.screen && (s.looking === 'locked' || s.looking === 'drag')) {
       // The ray and what it hits must be from the same moment: the car sways, and matrices
       // are otherwise only brought up to date when a frame is drawn.
       eyes.updateWorldMatrix(true, false);
@@ -230,7 +295,30 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     }
   }
 
+  // The close shot: from where she was looking to his face (and back), with the lens drawing in.
+  function swing(dt) {
+    if (s.screen) {
+      s.swing = calm.matches ? 1 : Math.min(1, s.swing + dt / 0.7);
+      const e = easeInOut(s.swing);
+      s.yaw = s.before.yaw + (s.frame.yaw - s.before.yaw) * e;
+      s.pitch = s.before.pitch + (s.frame.pitch - s.before.pitch) * e;
+      eyes.fov = FOV + (FOV_PAGE - FOV) * e;
+      eyes.updateProjectionMatrix();
+      if (s.swing >= 0.8 && !screens.isOpen()) screens.open('about');
+      screens.update();
+    } else if (s.ret > 0) {
+      s.ret = Math.max(0, s.ret - dt);
+      const done = s.ret === 0 || calm.matches;
+      if (done) s.ret = 0;
+      s.yaw = done ? s.before.yaw : damp(s.yaw, s.before.yaw, 12, dt);
+      s.pitch = done ? s.before.pitch : damp(s.pitch, s.before.pitch, 12, dt);
+      eyes.fov = done ? FOV : damp(eyes.fov, FOV, 12, dt);
+      eyes.updateProjectionMatrix();
+    }
+  }
+
   function update(dt) {
+    swing(dt);
     neck.rotation.y = -s.yaw;
     nod.rotation.x = s.pitch;
     // The window: a third of the travel per second; the glass slides into the door.
@@ -263,11 +351,13 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
+    if (s.screen) s.frame = frameOf(); // a window that changes shape while his page is open (side sheet or bottom sheet): frame him again
   }
 
   refresh();
   return {
-    eyes, chase, state: s, update, resize, refresh, setMode,
+    eyes, chase, state: s, update, resize, refresh, setMode, openAbout, closeAbout,
+    attach(sc) { screens = sc; },
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),
     gloveOpen: () => easeInOut(s.gloveT),
