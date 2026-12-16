@@ -4,6 +4,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { std, mesh, deg, rng, canvasTexture } from './util.js';
 import { surfaces, boxUVs, PLAIN, METAL_PLAIN, TILE } from './surfaces.js';
 import { Mirror } from './mirror.js';
+import { LINKS } from './links.js';
+import { logoTexture } from './logos.js';
 
 export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 
@@ -886,6 +888,70 @@ export function buildInterior(car, env) {
   pod.lamp = lens;
   cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
   cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
+
+  // ---- The arcade buttons: a flat overhead panel set into the roof's lining above the rear-view mirror, its face straight down like
+  // the lining itself (not leaning toward her), with a square retro button for each link in links.js and that site's logo on it. The
+  // panel and bezels are cabin; each cap is a piece of its own (live, with its own glossy plastic, and its logo) so that it can light
+  // up when she points at it and sink into the panel when it is pressed. Built last: the shades are drawn in turn, so that everything
+  // built before it comes out as it did.
+  const ARC_PITCH = 0.056;
+  const ARC_CAP = 0.032;
+  const ARC_BAR = 0.008; // the panel's thickness
+  const ARC_BEZEL = 0.004;
+  const ARC_UP = 0.0065; // how far a cap stands out of its bezel
+  const ARC_H = 0.052; // the panel's depth (up its face, toward her seat)
+  const GLOW = 0.55;
+  const LIFT = 1.3; // the plastic is lifted a little, and lit from within (below): a face that looks down gets almost no light from outside
+  const ROOF_UNDER = 1.348; // the lowest the roof's lining is over the panel (read from the car model: 1.3478 to 1.3496 over x -0.12 to 0.12, z 0.16 to 0.23)
+  const barW = LINKS.length * ARC_PITCH + 0.012;
+  const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC_BAR / 2 + ARC_BEZEL + ARC_UP / 2, console: null };
+  // The panel's own frame: x along it (to her right), y up its face (toward her seat, which is the way up on the page when she looks up at
+  // it), z out of it (straight down). Its back is 1.5 mm under the lining.
+  const con = new THREE.Group();
+  con.userData.live = true;
+  con.rotation.x = Math.PI / 2;
+  con.position.set(0, ROOF_UNDER - 0.0015 - ARC_BAR / 2, 0.2);
+  const corners = [];
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) corners.push(V(sx * barW / 2, sy * ARC_H / 2, sz * ARC_BAR / 2).applyEuler(con.rotation));
+  body.add(con);
+  const inCon = (x, y, z) => V(x, y, z).applyQuaternion(con.quaternion).add(con.position).toArray();
+  arcade.console = {
+    centre: con.position.clone(),
+    normal: V(0, 0, 1).applyQuaternion(con.quaternion),
+    corners: corners.map((c) => c.clone().add(con.position)),
+    halfW: barW / 2, halfH: ARC_H / 2, quaternion: con.quaternion.clone(),
+  };
+  cabin.add(chamfer(barW, ARC_H, ARC_BAR, 0.003), C.shell, { at: con.position.toArray(), quat: con.quaternion });
+  LINKS.forEach((link, i) => {
+    const x = (i - (LINKS.length - 1) / 2) * ARC_PITCH;
+    cabin.add(chamfer(0.044, 0.044, ARC_BEZEL, 0.0015), C.dark, { at: inCon(x, 0, ARC_BAR / 2 + ARC_BEZEL / 2), quat: con.quaternion, edge: true }); // the bezel
+    const mat = std(link.colour, 0.3, 0, { emissive: '#000000' }).clone();
+    mat.color.multiplyScalar(LIFT);
+    mat.emissive.set(link.colour).multiplyScalar(GLOW); // an arcade button is lit from within: its resting shade (pointing at it adds to it)
+    const cap = mesh(chamfer(ARC_CAP, ARC_CAP, ARC_UP, 0.003), mat, x, 0, arcade.restZ, con);
+    cap.userData.live = true;
+    // The logo, a thin transparent sheet on the cap's face (it sinks with the cap).
+    // (a little of its own light: a white logo in the roof's shade would otherwise read as grey)
+    const logoMat = std('#ffffff', 0.4, 0, { map: logoTexture(link.id, link.ink), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, emissive: link.ink, emissiveIntensity: 0.55 });
+    logoMat.color.setScalar(LIFT);
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(0.026, 0.026), logoMat);
+    logo.position.z = ARC_UP / 2 + 0.0004;
+    logo.name = `logo:${link.id}`;
+    cap.add(logo);
+    // The hit volumes are the button's own shape, a box for its frame and one for its cap (1 mm bigger all round). She looks up at the panel
+    // from the side, so one bigger box (a deep one, or one as wide as the pitch allows) would stand in front of the next button's and take
+    // its clicks: a neighbour gets in the way of the pointer only where it really is in the way of the eye.
+    for (const [w, d, z] of [[0.046, ARC_BEZEL + 0.001, ARC_BAR / 2 + ARC_BEZEL / 2], [ARC_CAP + 0.002, ARC_UP + 0.001, arcade.restZ]]) {
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(w, w, d), new THREE.MeshBasicMaterial());
+      hit.position.set(x, 0, z);
+      hit.layers.set(HIT_LAYER);
+      hit.userData.part = `link-${link.id}`;
+      con.add(hit);
+      arcade.hits.push(hit);
+    }
+    arcade.caps[link.id] = cap;
+    arcade.mats[link.id] = mat;
+  });
   cabin.build(body, mats);
   const scratched = paint.clone();
   scratched.map = maps.marred;
@@ -895,6 +961,6 @@ export function buildInterior(car, env) {
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
-    glove, gloveHit, gloveMats, pod,
+    glove, gloveHit, gloveMats, pod, arcade,
   };
 }

@@ -215,6 +215,7 @@ export function buildCar(env, gloss) {
   // ---- Glass: the windscreen, the fastback window, the roof window and the two door windows.
   const pane = (name, material, parent) => {
     const m = new THREE.Mesh(shapes[name], material);
+    m.name = name;
     m.renderOrder = 5;
     parent.add(m);
   };

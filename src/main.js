@@ -7,6 +7,7 @@ import { buildDrive } from './drive.js';
 import { buildInterior } from './interior.js';
 import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
+import { LINKS } from './links.js';
 import { bakeStatic, STYLE } from './util.js';
 import { buildPost } from './post.js';
 import { buildLoader, paint } from './loader.js';
@@ -14,7 +15,7 @@ import { buildLoader, paint } from './loader.js';
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
 const $ = (id) => document.getElementById(id);
-const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), text: $('card-p'), hint: $('card-hint') };
+const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), tipText: $('tip-text'), tipKey: $('tip-key'), text: $('card-p'), hint: $('card-hint') };
 const canvas = $('c');
 const loading = buildLoader(ui);
 
@@ -270,6 +271,7 @@ async function run(renderer) {
 
   // ---- Debug hooks for the tests.
   const shadowCoord = new THREE.Vector3();
+  let shadeSheet = null;
   const r2 = (v) => Math.round(v * 100) / 100;
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   window.__pp = {
@@ -293,6 +295,72 @@ async function run(renderer) {
       })(),
       needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
     }),
+    // The roof's top in car-body space over (x, z): [y, what it is] of the first solid thing met from above (null if none; the windscreen
+    // is not counted, the roof window is, by its name). A thing hung under the roof stays below it, so it is never what a ray meets first.
+    roofTop: (x, z) => {
+      car.body.updateWorldMatrix(true, true);
+      const o = car.body.localToWorld(new THREE.Vector3(x, 2.5, z));
+      const d = new THREE.Vector3(0, -1, 0).transformDirection(car.body.matrixWorld);
+      const hit = new THREE.Raycaster(o, d, 0, 5).intersectObject(car.body, true).find((h) => h.object.isMesh && h.object.material !== car.parts.glass);
+      return hit ? [r4(car.body.worldToLocal(hit.point.clone()).y), hit.object.name] : null;
+    },
+    // Where a button's front face is on the screen (CSS px: left, top, right, bottom), seen by the camera in use.
+    capBox: (id) => {
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const cap = interior.arcade.caps[id];
+      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => cap.localToWorld(new THREE.Vector3(sx * 0.016, sy * 0.016, 0.00325)).project(cam));
+      const xs = pts.map((q) => (q.x + 1) / 2 * innerWidth);
+      const ys = pts.map((q) => (1 - q.y) / 2 * innerHeight);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
+    },
+    // A ray at the console's face, `dx` along it and `dy` up it from its middle, from 30 cm out along its normal straight at it: the
+    // distance to the first solid thing it meets (null if none).
+    consoleRay: (dx, dy) => {
+      const c = interior.arcade.console;
+      car.body.updateWorldMatrix(true, true);
+      const n = c.normal.clone();
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(c.quaternion);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion);
+      const o = c.centre.clone().addScaledVector(n, 0.3).addScaledVector(right, dx).addScaledVector(up, dy);
+      const wo = car.body.localToWorld(o.clone());
+      const wd = n.clone().negate().transformDirection(car.body.matrixWorld);
+      const hit = new THREE.Raycaster(wo, wd, 0, 2).intersectObject(car.body, true).find((h) => h.object.isMesh && h.object.material !== car.parts.glass);
+      return hit ? r4(hit.distance) : null;
+    },
+    // The overhead console as built, in car-body space: its middle, the way its face points, its eight corners and half sizes.
+    arcadeBar: () => {
+      const c = interior.arcade.console;
+      const a = (v) => [r4(v.x), r4(v.y), r4(v.z)];
+      return { centre: a(c.centre), normal: a(c.normal), corners: c.corners.map(a), halfW: c.halfW, halfH: c.halfH };
+    },
+    // A sheet hung in the sun's way, 30 cm up the sun's ray from a point in car-body space (so that its shadow falls there), or taken
+    // away with no point. It draws nothing; it only shades.
+    shade: (x, y, z) => {
+      if (!shadeSheet) {
+        shadeSheet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.004), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+        shadeSheet.castShadow = true;
+        shadeSheet.frustumCulled = false;
+        scene.add(shadeSheet);
+      }
+      shadeSheet.visible = x !== undefined;
+      if (x === undefined) return;
+      car.body.updateWorldMatrix(true, true);
+      const toSun = world.sun.position.clone().sub(world.sun.target.position).normalize();
+      shadeSheet.position.copy(car.body.localToWorld(new THREE.Vector3(x, y, z))).addScaledVector(toSun, 0.3);
+      shadeSheet.lookAt(shadeSheet.position.clone().add(toSun));
+      shadeSheet.updateMatrixWorld(true);
+    },
+    // The arcade buttons: each one's link, where its cap is in car-body space, how far it has sunk (m), its glow and what its logo is made of.
+    arcade: () => {
+      car.body.updateWorldMatrix(true, true);
+      return LINKS.map((l) => {
+        const cap = interior.arcade.caps[l.id];
+        const p = car.body.worldToLocal(cap.getWorldPosition(new THREE.Vector3()));
+        return { id: l.id, label: l.label, url: l.url, x: r4(p.x), y: r4(p.y), z: r4(p.z), sunk: r4(interior.arcade.restZ - cap.position.z), glow: cap.material.emissive.getHex(), logo: cap.getObjectByName(`logo:${l.id}`)?.material.type };
+      });
+    },
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
     aimAt(x, y, z) {
       car.body.updateWorldMatrix(true, true);
@@ -328,7 +396,7 @@ async function run(renderer) {
     // How far his left hand has slipped on the steering wheel's ring since he took it (m).
     grip: () => driver.gripSlip(),
     // Where his left hand sits on the wheel (degrees from the top toward his side; 90 is nine o'clock), and what she holds.
-    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), ...passenger.pileFit() } }),
+    hands: () => ({ left: driver.handAngle(), books: { ...passenger.handsOnBooks(), ...passenger.pileFit(), title: passenger.titleView(0.28) } }),
     // Triangles in the scene's models, counting each tree once per planted copy.
     polys() {
       const out = { forest: 0, car: 0, world: 0 };

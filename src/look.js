@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, damp, deg, easeInOut } from './util.js';
 import { HIT_LAYER } from './interior.js';
 import { MIRROR_LAYER } from './mirror.js';
+import { LINKS } from './links.js';
 
 const YAW_MAX = deg(90);
 const PITCH_MIN = deg(-50);
@@ -10,6 +11,8 @@ const RAD_PER_PX = 0.0022;
 const RELOCK_WAIT = 1500; // ms: Chrome refuses a re-lock this soon after Esc
 const REACH = 1.2;
 const HOVER = new THREE.Color('#5a3d00');
+const PRESS = 0.18; // s: an arcade button sinks and comes back
+const PRESS_DEPTH = 0.0045; // m
 
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
@@ -49,6 +52,9 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     lockBlockedUntil: 0, pending: false, fps: false,
   };
 
+  const linkOf = (part) => LINKS.find((l) => `link-${l.id}` === part);
+  const pressed = {}; // arcade button id -> seconds of its press left
+
   // The label that names the camera switch: under the dot while the pointer is locked, beside the pointer while it is free.
   const cursor = { x: 0, y: 0 };
   function placeTip() {
@@ -64,7 +70,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     ui.dot.hidden = !(s.mode === 'fp' && s.looking === 'locked');
     ui.dot.classList.toggle('on', s.looking === 'locked' && !!s.hovered);
     ui.cam.textContent = s.mode === 'fp' ? 'Behind the car' : 'Passenger seat';
-    ui.tip.hidden = s.hovered !== 'switch';
+    const link = linkOf(s.hovered);
+    ui.tip.hidden = s.hovered !== 'switch' && !link;
+    ui.tipText.textContent = link ? `Open ${link.label}` : 'Change camera';
+    ui.tipKey.hidden = !!link;
     if (!ui.tip.hidden) placeTip();
     canvas.style.cursor = s.mode === 'fp' && s.looking === 'drag' && s.hovered ? 'pointer' : '';
   }
@@ -169,7 +178,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit];
+  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit, ...interior.arcade.hits];
   const CENTRE = new THREE.Vector2(0, 0);
 
   function act() {
@@ -177,6 +186,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'switch') setMode('chase');
+    else if (linkOf(s.hovered)) {
+      const link = linkOf(s.hovered);
+      if (pressed[link.id] > 0) return; // still sinking from the last click: a double click is one tab, not two
+      pressed[link.id] = PRESS;
+      window.open(link.url, '_blank', 'noopener,noreferrer');
+    }
   }
 
   // What lights up for each part when she points at it.
@@ -185,13 +200,16 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     visor: [interior.visorMats.passenger],
     glovebox: [interior.gloveMats.paint, interior.gloveMats.metal],
     switch: [interior.switchMats.metal],
+    ...Object.fromEntries(LINKS.map((l) => [`link-${l.id}`, [interior.arcade.mats[l.id]]])),
   };
   // Each part goes back to the shade it had (cabin paint is not quite black), not to black.
   const rest = new Map(Object.values(glow).flat().map((m) => [m, m.emissive.clone()]));
+  // A button that shines at rest (lit from within) keeps that light and adds the hover tint to it; the others take the hover tint.
+  for (const l of LINKS) interior.arcade.mats[l.id].userData.hoverGlow = rest.get(interior.arcade.mats[l.id]).clone().add(HOVER.clone().multiplyScalar(2));
   function tint(part, on) {
-    for (const m of glow[part] ?? []) m.emissive.copy(on ? HOVER : rest.get(m));
+    for (const m of glow[part] ?? []) m.emissive.copy(on ? (m.userData.hoverGlow ?? HOVER) : rest.get(m));
   }
-  const lit = () => Object.keys(glow).filter((part) => glow[part].some((m) => m.emissive.r > 0.01));
+  const lit = () => Object.keys(glow).filter((part) => glow[part].some((m) => !m.emissive.equals(rest.get(m))));
 
   function hover() {
     let hit = null;
@@ -227,6 +245,11 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
     // The glove box lid: the same 0.6 s, swinging down on its hinge at the foot of the opening until it lies open as a shelf.
     s.gloveT = s.gloveT < s.gloveTarget ? Math.min(s.gloveTarget, s.gloveT + vs) : Math.max(s.gloveTarget, s.gloveT - vs);
     interior.glove.rotation.x = deg(82) * easeInOut(s.gloveT);
+    // The arcade buttons: a pressed one sinks into its bezel and comes back.
+    for (const l of LINKS) {
+      pressed[l.id] = Math.max(0, (pressed[l.id] ?? 0) - dt);
+      interior.arcade.caps[l.id].position.z = interior.arcade.restZ - PRESS_DEPTH * Math.sin(Math.PI * (1 - pressed[l.id] / PRESS)) * (pressed[l.id] > 0 ? 1 : 0);
+    }
     // The chase cam trails its aim.
     chaseAim();
     const k = 1 - Math.exp(-4 * dt);

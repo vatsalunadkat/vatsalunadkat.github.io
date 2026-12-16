@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T15, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T16, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -158,6 +158,51 @@ def turn_to(pg, yaw, pitch):
     dy = -math.radians(pitch - i['pitch']) / 0.0022
     pg.mouse.move(720 + dx, 450 + dy, steps=8)
     pg.wait_for_timeout(150)
+
+
+def title_ink(png, d, fov):
+    """The gold lettering on the top book, in a picture taken straight down at it from `d` metres: how much gold there is, whether the
+    letters stand the right way up (the P is taller than the s; the j's descender is below the line and its dot is lighter than its hook),
+    and how many skin-coloured pixels lie inside the lettering's frame."""
+    img = Image.open(io.BytesIO(png)).convert('RGB')
+    per_m = 450 / (d * math.tan(math.radians(fov / 2)))
+    # The letters reach 0.0133 m from the middle up and down; the frame's inner line is 0.0203 m out, and the picture is turned a few degrees (the camera keeps the world's up), so the crop stops at 0.0155 m.
+    crop = (int(720 - 0.052 * per_m), int(450 - 0.0155 * per_m), int(720 + 0.052 * per_m), int(450 + 0.0155 * per_m))
+    c = img.crop(crop)
+    w, h = c.size
+    px = c.load()
+    ink = [[1 if (px[x, y][0] > 170 and px[x, y][1] > 140 and px[x, y][2] < 150 and px[x, y][0] > px[x, y][2] + 60) else 0 for x in range(w)] for y in range(h)]
+    gold = sum(map(sum, ink))
+    cols = [x for x in range(w) if any(ink[y][x] for y in range(h))]
+    rows = [y for y in range(h) if any(ink[y])]
+    upright = False
+    if gold > 2000:
+        x0, x1, y0, y1 = cols[0], cols[-1], rows[0], rows[-1]
+        span = x1 - x0 + 1
+        height = lambda a, b: (lambda ys: (max(ys) - min(ys) + 1) if ys else 0)([y for y in range(h) for x in range(x0 + int(span * a), x0 + int(span * b)) if ink[y][x]])
+        cut = max(8, (y1 - y0 + 1) // 8)
+        jx = range(x0 + int(span * 0.38), x0 + int(span * 0.52))
+        dot = sum(ink[y][x] for y in range(y0, y0 + cut) for x in jx)
+        hook = sum(ink[y][x] for y in range(y1 - cut + 1, y1 + 1) for x in jx)
+        low_x = max((y, x) for y in range(h) for x in range(x0, x1 + 1) if ink[y][x])[1]
+        upright = height(0, 0.15) - height(0.85, 1) >= 15 and 0.35 <= (low_x - x0) / span <= 0.55 and dot < hook
+    f = img.crop((int(720 - 0.0553 * per_m), int(450 - 0.0203 * per_m), int(720 + 0.0553 * per_m), int(450 + 0.0203 * per_m))).tobytes()
+    skin = sum(1 for i in range(0, len(f), 3) if f[i] > 190 and 150 < f[i + 1] < 215 and 160 < f[i + 2] < 225 and f[i] - f[i + 1] > 15 and f[i + 2] > f[i + 1] - 5)
+    return {'gold': gold, 'upright': upright, 'skin': skin}
+
+
+def gold_light(lit_png, other_png, d, fov):
+    """The mean brightness (0-255) of the gold lettering, in the picture taken straight down at it from `d` metres and in a second
+    picture from the same place: the pixels that are gold in the first are read in both."""
+    per_m = 450 / (d * math.tan(math.radians(fov / 2)))
+    box = (int(720 - 0.052 * per_m), int(450 - 0.0155 * per_m), int(720 + 0.052 * per_m), int(450 + 0.0155 * per_m))
+    a = Image.open(io.BytesIO(lit_png)).convert('RGB').crop(box).tobytes()
+    b = Image.open(io.BytesIO(other_png)).convert('RGB').crop(box).tobytes()
+    luma = lambda f, i: 0.3 * f[i] + 0.59 * f[i + 1] + 0.11 * f[i + 2]
+    at = [i for i in range(0, len(a), 3) if a[i] > 100 and a[i] > a[i + 1] and a[i] > a[i + 2] + 45]
+    if not at:
+        return 0.0, 0.0
+    return sum(luma(a, i) for i in at) / len(at), sum(luma(b, i) for i in at) / len(at)
 
 
 def wants(t):
@@ -814,6 +859,60 @@ def run(p):
         shares = cover_shares(pg.screenshot())
         pg.screenshot(path=os.path.join(SHOTS, 'T13-pile.png'))
         pg.evaluate('__pp.cam()')
+        # The top book reads "Projects": gold lettering on its cover, upright from her seat, with her fingertips stopping short of it.
+        view = books.get('title')
+        ink = {'gold': 0, 'upright': False, 'skin': 0}
+        light = (0.0, 0.0)
+        if view:
+            pg.evaluate(f"document.getElementById('dot').style.visibility = 'hidden'; __pp.cam({', '.join(f'{v:.4f}' for v in view['eye'] + view['at'])}, 20); __pp.step(1/60)")
+            pg.wait_for_timeout(250)
+            plate = pg.screenshot(path=os.path.join(SHOTS, 't13-the-title.png'))
+            # The same picture with a sheet hung in the sun's way, so that its shadow falls across the book: the gold must darken as the
+            # cover does.
+            pg.evaluate(f"__pp.shade({', '.join(f'{v:.4f}' for v in view['at'])}); __pp.step(1/60)")
+            pg.wait_for_timeout(250)
+            shaded = pg.screenshot(path=os.path.join(SHOTS, 't13-the-title-shaded.png'))
+            pg.evaluate("__pp.shade(); __pp.step(1/60)")
+            pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.cam()")
+            ink = title_ink(plate, 0.28, 20)
+            light = gold_light(plate, shaded, 0.28, 20)
+        # And from where she sits: her eyes look at the lettering (the head tips down to it) and the word is there, whole, in the middle
+        # of the picture, not behind her fingers or forearms or lost to the slant of the pile. (With the lettering gone the same strip
+        # holds no gold at all.)
+        def seat_title(page, at, tag):
+            """The lettering as she sees it from her seat: the gold pixels in the strip across the middle of her view of it, how far across
+            they reach, and how many lie in each sixth of that reach."""
+            page.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
+            for _ in range(3):
+                page.evaluate(f"(() => {{ const a = __pp.aimAt({', '.join(f'{v:.4f}' for v in at)}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            page.wait_for_timeout(250)
+            seat_png = page.screenshot(path=os.path.join(SHOTS, f't13-the-title-from-her-seat{tag}.png'))
+            page.evaluate("document.getElementById('dot').style.visibility = ''; __pp.look(0, 0); __pp.step(1/60)")
+            strip = Image.open(io.BytesIO(seat_png)).convert('RGB').crop((720 - 110, 450 - 30, 720 + 110, 450 + 30)).tobytes()
+            gold = [[1 if (strip[(y * 220 + x) * 3] > 170 and strip[(y * 220 + x) * 3 + 1] > 140 and strip[(y * 220 + x) * 3 + 2] < 150 and strip[(y * 220 + x) * 3] > strip[(y * 220 + x) * 3 + 2] + 60) else 0 for x in range(220)] for y in range(60)]
+            cols = [sum(gold[y][x] for y in range(60)) for x in range(220)]
+            lit_cols = [x for x, c in enumerate(cols) if c]
+            reach = (lit_cols[-1] - lit_cols[0] + 1) if lit_cols else 0
+            sixths = [sum(cols[lit_cols[0] + k * reach // 6: lit_cols[0] + (k + 1) * reach // 6]) for k in range(6)] if lit_cols else [0] * 6
+            return sum(cols), reach, sixths
+
+        seat, reach, sixths = seat_title(pg, view['at'], '') if view else (0, 0, [0] * 6)
+        check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,695 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
+              seat >= 1500 and reach >= 170 and min(sixths) >= 150, f'{seat} gold pixels, {reach} across, sixths {sixths}')
+        check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
+        check('T13 and the lettering is upright: the P is taller than the s, the j hangs below the line, its dot is lighter than its hook', ink['upright'], str(ink))
+        check('T13 and the lettering takes shadow like the cover under it (a shadow across the book darkens the gold by a fifth or more)', light[0] > 100 and light[1] <= 0.8 * light[0], f'lit {light[0]:.1f}, in shade {light[1]:.1f} of 255')
+        check('T13 and her fingers stop short of the title (under 100 skin-coloured pixels inside its frame)', bool(view) and ink['skin'] < 100, f"{ink['skin']} skin pixels")
+        # The look's own materials: in the toon look the lettering is cel-shaded like the rest of the book (the default look is not).
+        tctx, tpg, tlogs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+        tpg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(2)")
+        tview = tpg.evaluate('__pp.hands().books.title')
+        toon_seat = seat_title(tpg, tview['at'], '-toon') if tview else (0, 0, [0] * 6)
+        tctx.close()
+        check('T13 and the lettering is made like the rest of the look (a standard material by default, a toon one at ?style=toon)', bool(view) and view['material'] == 'MeshStandardMaterial' and bool(tview) and tview['material'] == 'MeshToonMaterial', f"{view and view['material']}, toon look {tview and tview['material']}")
+        check('T13 and the lettering still reads in the toon look, from her seat (the whole word again, a little looser: 1,000 gold pixels, 150 across, 100 in each sixth)',
+              toon_seat[0] >= 1000 and toon_seat[1] >= 150 and min(toon_seat[2]) >= 100, f'{toon_seat[0]} gold pixels, {toon_seat[1]} across, sixths {toon_seat[2]}')
+        logs.extend(tlogs)
         check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
               ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
         check('T13 no console errors or warnings (both hands reach what they hold)', not logs, '; '.join(logs[:3]))
@@ -927,6 +1026,172 @@ def run(p):
               bool(lamp) and lamp['drawn'] and (c >> 16) & 255 >= 3 * max((c >> 8) & 255, c & 255)
               and lamp['x'] >= revs['x'] + revs['r'] and lamp['x'] <= by_x[3]['x'] and lamp['y'] >= 0.88, str(lamp))
         check('T15 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T16'):
+        # The arcade buttons: a flat overhead panel set into the roof's lining above the rear-view mirror, its face straight down (not
+        # leaning toward her seat), with one square button for each link (LinkedIn, GitHub, YouTube) in that order from her left to her
+        # right, each in the site's colours and with its logo, lit from within. Pointing at one lights it and names it; a click opens its
+        # address in a new tab and the button sinks and comes back.
+        ctx, pg, logs = open_page(browser, init="window.__opened = []; window.open = (u, t, f) => { window.__opened.push([u, t, f]); return null; };")
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        pg.evaluate('__pp.freeze(true)')
+        bars = pg.evaluate('__pp.arcade()')
+        rest_glow = {b['id']: b['glow'] for b in bars}  # a button shines a little at rest (lit from within); pointing at it adds to that
+        by_x = sorted(bars, key=lambda b: b['x'])
+        check('T16 three arcade buttons run LinkedIn, GitHub, YouTube from left to right', [b['id'] for b in by_x] == ['linkedin', 'github', 'youtube'], str([b['id'] for b in by_x]))
+        dist = lambda a, b: math.dist((a['x'], a['y'], a['z']), (b['x'], b['y'], b['z']))
+        gaps = [round(dist(a, b) * 1000, 1) for a, b in zip(by_x, by_x[1:])]
+        mid = sum(b['x'] for b in bars) / len(bars)
+        low = min(b['y'] for b in bars)
+        mid_z = sum(b['z'] for b in bars) / len(bars)
+        check('T16 they are 5.6 cm apart (within 2 mm), on the roof above the rear-view mirror (middle x within 2 cm of its 0 and z within 15 cm of its 0.09, every button above its top edge, y 1.257)',
+              all(54 <= g <= 58 for g in gaps) and abs(mid) <= 0.02 and abs(mid_z - 0.09) <= 0.15 and low >= 1.27, f'gaps {gaps} mm, middle x {mid * 1000:.0f} mm, z {mid_z * 1000:.0f} mm, lowest y {low:.3f}')
+        check('T16 each button goes to its own address, from the vault of links (https, no tracking)',
+              {b['id']: b['url'] for b in bars} == {
+                  'linkedin': 'https://www.linkedin.com/in/vatsalunadkat/', 'github': 'https://github.com/vatsalunadkat', 'youtube': 'https://www.youtube.com/@vatsalunadkat'},
+              str({b['id']: b['url'] for b in bars}))
+        for n, bar in enumerate(bars):
+            # Tipping her head up moves her eyes a few centimetres, so the aim is settled in three passes from where the head ends up.
+            for _ in range(3):
+                pg.evaluate(f"(() => {{ const a = __pp.aimAt({bar['x']}, {bar['y']}, {bar['z']}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            target = pg.evaluate(f"__pp.aimAt({bar['x']}, {bar['y']}, {bar['z']})")
+            pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+            pg.mouse.move(720, 450)
+            turn_to(pg, *target)
+            i = info(pg)
+            tip = pg.evaluate("(() => { const t = document.getElementById('tip'); return t.hidden ? null : t.innerText.trim(); })()")
+            glow = [x['glow'] for x in pg.evaluate('__pp.arcade()') if x['id'] == bar['id']][0]
+            ring = pg.evaluate("document.getElementById('dot').classList.contains('on')")
+            check(f"T16 pointing at {bar['label']} lights it, rings the dot and names it ('Open {bar['label']}')",
+                  i['hovered'] == f"link-{bar['id']}" and i['lit'] == [f"link-{bar['id']}"] and glow != rest_glow[bar['id']] and ring and tip == f"Open {bar['label']}", f"{i['hovered']}, lit {i['lit']}, glow {glow:#x} against {rest_glow[bar['id']]:#x} at rest, ring {ring}, label {tip}")
+            pg.evaluate('__pp.freeze(true)')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(0.09)')
+            sunk = [x['sunk'] for x in pg.evaluate('__pp.arcade()') if x['id'] == bar['id']][0]
+            opened = pg.evaluate('window.__opened.slice()')
+            pg.mouse.down()
+            pg.mouse.up()
+            again = pg.evaluate('window.__opened.length')
+            pg.evaluate('__pp.step(0.3)')
+            back = [x['sunk'] for x in pg.evaluate('__pp.arcade()') if x['id'] == bar['id']][0]
+            check(f"T16 a click on {bar['label']} opens {bar['url']} in a new tab, once",
+                  len(opened) == n + 1 and opened[-1][0] == bar['url'] and opened[-1][1] == '_blank' and 'noopener' in (opened[-1][2] or ''), str(opened))
+            check(f"T16 and the {bar['label']} button sinks 3.5 to 6 mm and comes back", 0.0035 <= sunk <= 0.006 and abs(back) < 0.0005, f'sunk {sunk * 1000:.1f} mm, then {back * 1000:.1f} mm')
+            check(f"T16 and a second click on {bar['label']} while it is still sinking opens nothing more (a double click is one tab)", again == n + 1, f'{again} opened, {n + 1} expected')
+        # Pointing at the edge of a cap picks that cap, not its neighbour: she looks up from the side, so a hit box that hangs deep below
+        # the panel would sit in front of the next button's. Each button is aimed at in four places on its own cap: the middle of its front
+        # wall (the side toward her), the front corner on her side, the front corner away from her, and its right wall, in the middle and at its foot
+        # (the part nearest the panel, where the next button's box reaches furthest), and the strip of its dark frame to the right of the cap, and the back of its face and of its frame (the ray runs sideways past a deep box there only if the
+        # box stays clear of them).
+        pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+        edge_misses = []
+        for bar in by_x:
+            for label, (dx, dy, dz) in {'front': (0, 0, 0.0145), 'front near corner': (0.012, 0, 0.0145), 'front far corner': (-0.012, 0, 0.0145),
+                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0.0027, 0), 'right strip of its frame': (0.020, 0.0052, 0),
+                                        'back near corner of its face': (0.012, -0.003, -0.012), 'back right of its frame': (0.020, 0.0052, -0.018)}.items():
+                at = (bar['x'] + dx, bar['y'] + dy, bar['z'] + dz)
+                for _ in range(3):
+                    pg.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+                target = pg.evaluate(f'__pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f})')
+                pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+                pg.mouse.move(720, 450)
+                turn_to(pg, *target)
+                got = info(pg)['hovered']
+                if got != f"link-{bar['id']}":
+                    edge_misses.append(f"{bar['label']} {label}: {got}")
+        pg.evaluate('__pp.look(0, 0); __pp.freeze(true)')
+        check('T16 pointing at the front or the side of a cap picks that button, not its neighbour (24 places: 8 on each of the 3 buttons, from her seat)', not edge_misses, '; '.join(edge_misses))
+        # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
+        # at least 1 mm over the console's highest corner), and the roof is there to be met.
+        con = pg.evaluate('__pp.arcadeBar()')
+        check('T16 the panel is flat in the roof: its face looks straight down, not toward her seat (its normal within 2 degrees of down)', con['normal'][1] <= -math.cos(math.radians(2)), str(con['normal']))
+        xs = [c[0] for c in con['corners']]
+        zs = [c[2] for c in con['corners']]
+        top = max(c[1] for c in con['corners'])
+        pts = [(min(xs) + (max(xs) - min(xs)) * i / 10, min(zs) + (max(zs) - min(zs)) * j / 10) for i in range(11) for j in range(11)]
+        seen_roof = pg.evaluate(f"{[list(q) for q in pts]}.map(([x, z]) => __pp.roofTop(x, z))")
+        roof = [r[0] if r else None for r in seen_roof]
+        names = sorted({r[1] for r in seen_roof if r})
+        window = pg.evaluate('__pp.roofTop(0, 0.5)')  # (positive control: further back, where the roof window is, the ray names it)
+        check('T16 the panel lies under the roof lining, not under its window (over its footprint the roof is met from above 1.33 to 1.36 high, is no roof glass, and is at least 1 mm over its highest corner: 121 rays)',
+              all(y is not None and 1.33 <= y <= 1.36 and y >= top + 0.001 for y in roof) and 'roofGlass' not in names and bool(window) and window[1] == 'roofGlass', f'highest corner {top:.3f}, roof {min((y for y in roof if y is not None), default=None)} to {max((y for y in roof if y is not None), default=None)}, {sum(y is None for y in roof)} misses, parts met {names}')
+        # Its face: a ray straight up at it from 30 cm meets the panel between the buttons and at its two ends (the panel's face, 4 mm out
+        # of its middle), and a button's front (14.5 mm out), so the panel is really there, behind and around the buttons.
+        rays = pg.evaluate("[[-0.028, 0], [0.028, 0], [-0.0835, 0], [0.0835, 0], [-0.056, 0], [0, 0], [0.056, 0]].map(([x, y]) => __pp.consoleRay(x, y))")
+        check('T16 the buttons sit in a panel (a ray at its face meets it 4 mm out between the buttons and at its ends, and a button 14.5 mm out)',
+              all(r is not None and abs(r - 0.296) <= 0.0025 for r in rays[:4]) and all(r is not None and abs(r - 0.2855) <= 0.0025 for r in rays[4:]), str(rays))
+        # Each button wears its logo, seen as she sees it when she looks up at it (a camera 28 cm away, 45 degrees up at it from behind it,
+        # the picture upright): the LinkedIn button is blue with a white "in" on it, the GitHub one light with the dark cat, the YouTube one
+        # red with the white play button. Each button's place in the picture is read from the scene (capBox).
+        look_up = "(() => { const c = __pp.arcadeBar().centre; __pp.cam(c[0], c[1] - 0.2, c[2] + 0.2, c[0], c[1], c[2], 30); })(); __pp.step(1/60)"
+        hide = "for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = 'hidden'"
+        def logo_shares(page, tag):
+            """Each button's logo as the picture shows it, from the camera that looks up at the panel."""
+            page.evaluate(f"__pp.look(0, 0); __pp.step(0.05); {hide}")
+            page.evaluate(look_up)
+            page.wait_for_timeout(250)
+            shot = page.screenshot(path=os.path.join(SHOTS, f't16-the-arcade-panel{tag}.png'))
+            boxes = {name: page.evaluate(f"__pp.capBox('{name}')") for name in ('linkedin', 'github', 'youtube')}
+            page.evaluate("for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = ''; __pp.cam()")
+            img = Image.open(io.BytesIO(shot)).convert('RGB')
+            out = {}
+            for name, (l, t, r, b) in boxes.items():
+                w_, h_ = r - l, b - t
+                f = img.crop((int(l + 0.1 * w_), int(t + 0.1 * h_), int(r - 0.1 * w_), int(b - 0.1 * h_))).tobytes()
+                n = len(f) // 3
+                px = [(f[i], f[i + 1], f[i + 2]) for i in range(0, len(f), 3)]
+                white = sum(1 for r_, g_, b2 in px if min(r_, g_, b2) >= 170) / n
+                light = sum(1 for r_, g_, b2 in px if min(r_, g_, b2) >= 95 and max(r_, g_, b2) - min(r_, g_, b2) < 40) / n
+                dark = sum(1 for r_, g_, b2 in px if max(r_, g_, b2) <= 70) / n
+                blue = sum(1 for r_, g_, b2 in px if b2 > 1.6 * r_ and b2 > 100) / n
+                red = sum(1 for r_, g_, b2 in px if r_ > 2.2 * max(g_, b2) and r_ > 110) / n
+                out[name] = (round(white, 3), round(dark, 3), round(blue, 3), round(red, 3), round(light, 3))
+            return out
+
+        shares = logo_shares(pg, '')
+        check('T16 and each wears its logo: LinkedIn a white "in" on blue, GitHub the dark cat on a light button, YouTube the white play button on red (white, dark, blue, red, light shares of each button)',
+              shares['linkedin'][0] >= 0.04 and shares['linkedin'][2] >= 0.4 and shares['github'][1] >= 0.08 and shares['github'][4] >= 0.3 and shares['youtube'][0] >= 0.04 and shares['youtube'][3] >= 0.4, str(shares))
+        # Pointing at a button warms it where it can be seen (the lift of the plastic and its own light must not swallow the glow, white
+        # GitHub's most of all): seen from the same place, the top rim of its cap is redder (by 20 or more of 255) lit than unlit.
+        warm = {}
+        pg.evaluate(f"{hide}; __pp.freeze(true)")
+        for bar in by_x:
+            for _ in range(3):
+                pg.evaluate(f"(() => {{ const a = __pp.aimAt({bar['x']}, {bar['y']}, {bar['z']}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            hov = info(pg)['hovered']
+            reds = []
+            for state in ('lit', 'unlit'):
+                if state == 'unlit':
+                    pg.evaluate('__pp.look(0, 0); __pp.step(0.05)')
+                pg.evaluate(look_up)
+                pg.wait_for_timeout(250)
+                l, t, r, b = pg.evaluate(f"__pp.capBox('{bar['id']}')")
+                band = Image.open(io.BytesIO(pg.screenshot())).convert('RGB').crop((int(l + 0.2 * (r - l)), int(t + 0.05 * (b - t)), int(r - 0.2 * (r - l)), int(t + 0.2 * (b - t)))).tobytes()
+                reds.append(sum(band[0::3]) / (len(band) // 3))
+            warm[bar['id']] = round(reds[0] - reds[1], 1) if hov == f"link-{bar['id']}" else None
+            pg.evaluate('__pp.cam()')
+        pg.evaluate("for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = ''; __pp.look(0, 0); __pp.step(0.05)")
+        check('T16 and pointing at a button warms it where it can be seen (the red of its cap rim up by 20 or more of 255, lit against unlit)', all(v is not None and v >= 20 for v in warm.values()) and len(warm) == 3, str(warm))
+        # The logos are made like the rest of the look: standard materials by default, toon ones (cel-shaded) at ?style=toon.
+        tctx, tpg, tlogs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+        toon_logos = {a['id']: a['logo'] for a in tpg.evaluate('__pp.arcade()')}
+        tpg.click('#go')
+        tpg.wait_for_timeout(400)
+        tpg.evaluate('__pp.freeze(true)')
+        toon_shares = logo_shares(tpg, '-toon')
+        tctx.close()
+        check('T16 and the logos are made like the rest of the look (standard materials by default, toon ones at ?style=toon)',
+              all(b['logo'] == 'MeshStandardMaterial' for b in bars) and set(toon_logos.values()) == {'MeshToonMaterial'} and len(toon_logos) == 3, f"{[b['logo'] for b in bars]}, toon look {toon_logos}")
+        check('T16 and the logos still read in the toon look (the same colours and shapes, a little looser: the "in" and the play button white, the cat dark, the buttons blue, light and red)',
+              toon_shares['linkedin'][0] >= 0.03 and toon_shares['linkedin'][2] >= 0.3 and toon_shares['github'][1] >= 0.06 and toon_shares['github'][4] >= 0.25 and toon_shares['youtube'][0] >= 0.03 and toon_shares['youtube'][3] >= 0.3, str(toon_shares))
+        logs.extend(tlogs)
+        pg.evaluate('__pp.look(0, 0); __pp.step(0.05)')
+        check('T16 pointing away takes the label away and puts every button back to its own shade',
+              info(pg)['hovered'] is None and pg.evaluate("document.getElementById('tip').hidden") and all(x['glow'] == rest_glow[x['id']] for x in pg.evaluate('__pp.arcade()')), str(pg.evaluate('__pp.arcade()')))
+        check('T16 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()
