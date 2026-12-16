@@ -1257,6 +1257,11 @@ def run(p):
         text = pg.evaluate("[document.getElementById('ab-name').textContent, document.getElementById('ab-prompt').textContent, !!document.getElementById('ab-file')]")
         check('T17 it says who he is, offers a prompt to paste into an assistant that carries the facts itself, and shows no about.md card until he agrees',
               text[0] == 'Vatsal Unadkat' and text[1].startswith('Use only the facts below') and 'Georgia Tech' in text[1] and text[2] is False, str(text)[:200])
+        if URL.startswith('http'):
+            md = pg.evaluate("fetch('about.md').then((r) => r.status).catch(() => 0)")
+            check('T17 no about.md is published (the live site answers 404) until the owner says yes', md == 404, f'status {md}')
+        else:
+            check('T17 the build leaves no about.md beside the page until the owner says yes', not os.path.exists(os.path.join(os.path.dirname(URL[len('file://'):]), 'about.md')))
         poly = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
         pts = [tuple(float(v) for v in q.split(',')) for q in poly.split()] if poly else []
         g = pg.evaluate('__pp.glasses()')
