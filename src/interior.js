@@ -888,26 +888,33 @@ export function buildInterior(car, env) {
   cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
   cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
 
-  // ---- The arcade buttons: a slim black bar on the windscreen header, just under the passenger's visor when it is stowed, with a
+  // ---- The arcade buttons: a slim black bar on the inside of the windscreen, under the passenger's visor when it is stowed, with a
   // square retro button for each link in links.js. The bar and bezels are cabin; each cap is a piece of its own (live, with its
   // own glossy plastic) so that it can light up when she points at it and sink when it is pressed. Built last: the shades are drawn
   // in turn, so that everything built before it comes out as it did.
-  const ARC = { x: 0.38, y: 1.252, z: 0.105 }; // the middle of the bar's back, which faces her (+z)
+  // It lies in the room between the glass (which leans back as it rises: z 0.03 at the bar's top edge) and the passenger visor
+  // when that hangs down (its back face is at z 0.086 or more here), so the lowered visor, mirror and all, covers it and swings
+  // clear of it: nothing of the bar stands in front of the mirror, and look.js leaves the buttons out of what she can point at
+  // while the visor is down.
+  const ARC = { x: 0.38, y: 1.245, z: 0.045 }; // the middle of the bar's back, which faces her (+z)
   const ARC_PITCH = 0.056;
   const ARC_CAP = 0.032;
-  const ARC_UP = 0.0095; // how far a cap stands out of its bezel
-  const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC.z + 0.036 + ARC_UP / 2 };
+  const ARC_BAR = 0.014; // the bar's depth
+  const ARC_BEZEL = 0.004;
+  const ARC_UP = 0.0065; // how far a cap stands out of its bezel
+  const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC.z + ARC_BAR + ARC_BEZEL + ARC_UP / 2 };
   const barW = LINKS.length * ARC_PITCH + 0.012;
-  cabin.add(chamfer(barW, 0.058, 0.032, 0.006), C.black, { at: [ARC.x, ARC.y, ARC.z + 0.016], edge: true });
-  for (const s of [-1, 1]) cabin.rod(V(ARC.x + s * barW * 0.36, ARC.y + 0.027, ARC.z + 0.012), V(ARC.x + s * barW * 0.36, ARC.y + 0.052, ARC.z + 0.012), 0.0042, C.black, { sides: 6 }); // two posts up to the header
+  cabin.add(chamfer(barW, 0.052, ARC_BAR, 0.003), C.black, { at: [ARC.x, ARC.y, ARC.z + ARC_BAR / 2], edge: true });
+  // Two short feet from the bar's back to the glass, at its top edge.
+  for (const s of [-1, 1]) cabin.rod(V(ARC.x + s * barW * 0.36, ARC.y + 0.019, ARC.z + 0.002), V(ARC.x + s * barW * 0.36, ARC.y + 0.019, 0.02), 0.004, C.black, { sides: 6 });
   LINKS.forEach((link, i) => {
     const x = ARC.x + (i - (LINKS.length - 1) / 2) * ARC_PITCH;
-    cabin.add(chamfer(0.044, 0.044, 0.008, 0.002), C.dark, { at: [x, ARC.y, ARC.z + 0.033], edge: true }); // the bezel
+    cabin.add(chamfer(0.044, 0.044, ARC_BEZEL, 0.0015), C.dark, { at: [x, ARC.y, ARC.z + ARC_BAR + ARC_BEZEL / 2], edge: true }); // the bezel
     const mat = std(link.colour, 0.3, 0, { emissive: '#000000' }).clone();
-    const cap = mesh(chamfer(ARC_CAP, ARC_CAP, ARC_UP, 0.004), mat, x, ARC.y, arcade.restZ, body);
+    const cap = mesh(chamfer(ARC_CAP, ARC_CAP, ARC_UP, 0.003), mat, x, ARC.y, arcade.restZ, body);
     cap.userData.live = true;
-    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.06), new THREE.MeshBasicMaterial()); // its top (y 1.2745) stays under the stowed visor's hit box (from 1.275)
-    hit.position.set(x, ARC.y, ARC.z + 0.04);
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.05), new THREE.MeshBasicMaterial());
+    hit.position.set(x, ARC.y, ARC.z + 0.03);
     hit.layers.set(HIT_LAYER);
     hit.userData.part = `link-${link.id}`;
     body.add(hit);

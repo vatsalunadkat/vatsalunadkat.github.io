@@ -856,6 +856,7 @@ def run(p):
             ink = title_ink(plate, 0.28, 20)
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
         check('T13 and the lettering is upright: the P is taller than the s, the j hangs below the line, its dot is lighter than its hook', ink['upright'], str(ink))
+        check('T13 and the lettering takes shadow like the cover under it (a shadow across the book darkens the gold too)', bool(view) and view['shadowed'] is True, str(view and view['shadowed']))
         check('T13 and her fingers stop short of the title (under 100 skin-coloured pixels inside its frame)', bool(view) and ink['skin'] < 100, f"{ink['skin']} skin pixels")
         check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
               ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
@@ -985,7 +986,7 @@ def run(p):
         check('T16 three arcade buttons run LinkedIn, GitHub, YouTube from left to right', [b['id'] for b in by_x] == ['linkedin', 'github', 'youtube'], str([b['id'] for b in by_x]))
         gaps = [round((b['x'] - a['x']) * 1000) for a, b in zip(by_x, by_x[1:])]
         mid = sum(b['x'] for b in bars) / len(bars)
-        check('T16 they are 5 cm or more apart and centred under her visor (x 0.38, within 2 cm)', all(g >= 50 for g in gaps) and abs(mid - 0.38) <= 0.02, f'gaps {gaps} mm, middle {mid * 1000:.0f} mm')
+        check('T16 they are 5.6 cm apart (within 2 mm) and centred under her visor (x 0.38, within 2 cm)', all(54 <= g <= 58 for g in gaps) and abs(mid - 0.38) <= 0.02, f'gaps {gaps} mm, middle {mid * 1000:.0f} mm')
         rgb = {b['id']: ((b['colour'] >> 16) & 255, (b['colour'] >> 8) & 255, b['colour'] & 255) for b in bars}
         r, g, b_ = rgb['linkedin']
         check('T16 LinkedIn is blue, GitHub a light off-white, YouTube red',
@@ -1005,8 +1006,9 @@ def run(p):
             i = info(pg)
             tip = pg.evaluate("(() => { const t = document.getElementById('tip'); return t.hidden ? null : t.innerText.trim(); })()")
             glow = [x['glow'] for x in pg.evaluate('__pp.arcade()') if x['id'] == bar['id']][0]
+            ring = pg.evaluate("document.getElementById('dot').classList.contains('on')")
             check(f"T16 pointing at {bar['label']} lights it, rings the dot and names it ('Open {bar['label']}')",
-                  i['hovered'] == f"link-{bar['id']}" and i['lit'] == [f"link-{bar['id']}"] and glow != 0 and tip == f"Open {bar['label']}", f"{i['hovered']}, lit {i['lit']}, glow {glow:#x}, label {tip}")
+                  i['hovered'] == f"link-{bar['id']}" and i['lit'] == [f"link-{bar['id']}"] and glow != 0 and ring and tip == f"Open {bar['label']}", f"{i['hovered']}, lit {i['lit']}, glow {glow:#x}, ring {ring}, label {tip}")
             pg.evaluate('__pp.freeze(true)')
             pg.mouse.down()
             pg.mouse.up()
@@ -1017,20 +1019,59 @@ def run(p):
             back = [x['sunk'] for x in pg.evaluate('__pp.arcade()') if x['id'] == bar['id']][0]
             check(f"T16 a click on {bar['label']} opens {bar['url']} in a new tab, once",
                   len(opened) == n + 1 and opened[-1][0] == bar['url'] and opened[-1][1] == '_blank' and 'noopener' in (opened[-1][2] or ''), str(opened))
-            check(f"T16 and the {bar['label']} button sinks at least 5 mm and comes back", sunk >= 0.005 and abs(back) < 0.0005, f'sunk {sunk * 1000:.1f} mm, then {back * 1000:.1f} mm')
-        # The black bar the buttons sit on: seen straight on from 30 cm, the strips between the buttons and under them are plain dark.
+            check(f"T16 and the {bar['label']} button sinks 3.5 to 6 mm and comes back", 0.0035 <= sunk <= 0.006 and abs(back) < 0.0005, f'sunk {sunk * 1000:.1f} mm, then {back * 1000:.1f} mm')
+        # With her sun visor down the buttons are behind it and the makeup mirror shows her face, whole: the visor, not a button, is
+        # what she points at anywhere on the visor (so a click there stows it), and looking at the middle of the mirror shows a bright
+        # reflection, not the black bar. The visor hangs from (0.38, 1.308, 0.12) and swings 108 degrees: a point d metres along it
+        # (0.076 is the middle of the mirror) is then 0.951 d below the hinge and 0.309 d forward of it.
+        # While the visor is not stowed (here a third of the way down) the buttons are out of reach: pointing where one is does not
+        # light it or open it.
+        pg.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.freeze(true); __pp.visorTo(0.3); __pp.step(1/60)")
+        mid = {}
+        for b in bars:
+            for _ in range(3):
+                pg.evaluate(f"(() => {{ const a = __pp.aimAt({b['x']}, {b['y']}, {b['z']}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            mid[b['id']] = info(pg)['hovered']
+        check('T16 while the visor is part way down, pointing at where a button is does not reach it', all(not (v or '').startswith('link-') for v in mid.values()), str(mid))
+        pg.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.freeze(true); __pp.visorTo(1); __pp.step(1/60)")
+        on_visor = lambda x, d: (0.38 + x, 1.308 + 0.0015 * math.cos(math.radians(108)) - d * math.sin(math.radians(108)), 0.12 + 0.0015 * math.sin(math.radians(108)) + d * math.cos(math.radians(108)))
+        seen = {}
+        for x in (-0.12, -0.06, 0, 0.06, 0.12):
+            for d in (0.04, 0.076, 0.11):
+                px, py, pz = on_visor(x, d)
+                for _ in range(3):
+                    pg.evaluate(f"(() => {{ const a = __pp.aimAt({px}, {py}, {pz}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+                seen[(x, d)] = info(pg)['hovered']
+        check('T16 with the visor down, pointing anywhere on it (15 spots) is the visor and never a button', all(v == 'visor' for v in seen.values()), str({k: v for k, v in seen.items() if v != 'visor'}))
+        # And the buttons really lie behind it: each cap's front, at the top and the bottom of the cap, is at least 1 cm behind the back
+        # face of the lowered visor (an 11 mm thick panel) at that height, and under its 29 cm width.
+        back = lambda y: 0.12 - 0.309 * ((1.308 - y) / 0.951) - 0.0055
+        gaps_behind = {b['id']: round((min(back(b['y'] - 0.016), back(b['y'] + 0.016)) - (b['z'] + 0.004)) * 1000) for b in bars}
+        check('T16 with the visor down, every button lies at least 1 cm behind it, under its width (mm of room shown)',
+              all(g >= 10 for g in gaps_behind.values()) and all(abs(b['x'] - 0.38) + 0.016 <= 0.145 for b in bars) and all(1.17 <= b['y'] - 0.016 and b['y'] + 0.016 <= 1.3 for b in bars), str(gaps_behind))
+        shines = {}
+        for d in (0.05, 0.076, 0.1):  # the upper part of the mirror, its middle, its lower part
+            mx, my, mz = on_visor(0, d)
+            for _ in range(3):
+                pg.evaluate(f"(() => {{ const a = __pp.aimAt({mx}, {my}, {mz}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            pg.wait_for_timeout(250)
+            mirror_shot = pg.screenshot(path=os.path.join(SHOTS, f't16-visor-down-{int(d * 1000)}.png'))
+            shines[d] = max(Image.open(io.BytesIO(mirror_shot)).convert('L').crop((690, 420, 750, 480)).tobytes())
+        check('T16 and the makeup mirror shows her reflection all down its height (a pixel of 120 or more of 255 at its upper part, middle and lower part), not the black bar', min(shines.values()) >= 120, f'brightest {shines}')
+        pg.evaluate("__pp.visorTo(0); __pp.step(1/60); document.getElementById('dot').style.visibility = ''; __pp.look(0, 0)")
+        # The black bar the buttons sit on: seen straight on from 30 cm, the strips between the buttons and at its two ends are plain dark.
         # (With the bar gone the forest shows through: brightest 150 to 210.) The page's own dot is hidden for it.
         d, fov = 0.30, 20
-        pg.evaluate(f"document.getElementById('dot').style.visibility = 'hidden'; __pp.cam(0.38, 1.252, {by_x[0]['z'] + d}, 0.38, 1.252, {by_x[0]['z']}, {fov}); __pp.step(1/60)")
+        pg.evaluate(f"document.getElementById('dot').style.visibility = 'hidden'; __pp.cam(0.38, {by_x[0]['y']}, {by_x[0]['z'] + d}, 0.38, {by_x[0]['y']}, {by_x[0]['z']}, {fov}); __pp.step(1/60)")
         pg.wait_for_timeout(200)
         shot = pg.screenshot(path=os.path.join(SHOTS, 't16-the-arcade-bar.png'))
         per_m = 450 / (d * math.tan(math.radians(fov / 2)))
         gray = Image.open(io.BytesIO(shot)).convert('L')
         brightest = lambda dx, dy, w, h: max(gray.crop((int(720 + (dx - w / 2) * per_m), int(450 - (dy + h / 2) * per_m), int(720 + (dx + w / 2) * per_m), int(450 - (dy - h / 2) * per_m))).tobytes())
         between = max(brightest(-0.028, 0, 0.006, 0.04), brightest(0.028, 0, 0.006, 0.04))
-        under = brightest(0, -0.0245, 0.14, 0.002)  # the bar's lower rim, between the bezels' lower edge (0.022) and its own (0.029, in perspective about 0.027)
+        ends = max(brightest(-0.0835, 0, 0.004, 0.03), brightest(0.0835, 0, 0.004, 0.03))  # the bar's two ends, past the outer bezels (0.078) and inside its rounded rim (0.09)
         pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.cam()")
-        check('T16 the buttons sit on a black bar (no pixel above 60 of 255 between them or under them)', between < 60 and under < 60, f'between {between}, under {under}')
+        check('T16 the buttons sit on a black bar (no pixel above 60 of 255 between them or at its two ends)', between < 60 and ends < 60, f'between {between}, ends {ends}')
         pg.evaluate('__pp.look(0, 0); __pp.step(0.05)')
         check('T16 pointing away takes the label away and puts every button back to its own shade',
               info(pg)['hovered'] is None and pg.evaluate("document.getElementById('tip').hidden") and all(x['glow'] == 0 for x in pg.evaluate('__pp.arcade()')), str(pg.evaluate('__pp.arcade()')))
