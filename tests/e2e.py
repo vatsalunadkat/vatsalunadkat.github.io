@@ -879,21 +879,24 @@ def run(p):
         # And from where she sits: her eyes look at the lettering (the head tips down to it) and the word is there, whole, in the middle
         # of the picture, not behind her fingers or forearms or lost to the slant of the pile. (With the lettering gone the same strip
         # holds no gold at all.)
-        seat, reach, sixths = 0, 0, [0] * 6
-        if view:
-            pg.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
+        def seat_title(page, at, tag):
+            """The lettering as she sees it from her seat: the gold pixels in the strip across the middle of her view of it, how far across
+            they reach, and how many lie in each sixth of that reach."""
+            page.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
             for _ in range(3):
-                pg.evaluate(f"(() => {{ const a = __pp.aimAt({', '.join(f'{v:.4f}' for v in view['at'])}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
-            pg.wait_for_timeout(250)
-            seat_png = pg.screenshot(path=os.path.join(SHOTS, 't13-the-title-from-her-seat.png'))
-            pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.look(0, 0); __pp.step(1/60)")
+                page.evaluate(f"(() => {{ const a = __pp.aimAt({', '.join(f'{v:.4f}' for v in at)}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            page.wait_for_timeout(250)
+            seat_png = page.screenshot(path=os.path.join(SHOTS, f't13-the-title-from-her-seat{tag}.png'))
+            page.evaluate("document.getElementById('dot').style.visibility = ''; __pp.look(0, 0); __pp.step(1/60)")
             strip = Image.open(io.BytesIO(seat_png)).convert('RGB').crop((720 - 110, 450 - 30, 720 + 110, 450 + 30)).tobytes()
             gold = [[1 if (strip[(y * 220 + x) * 3] > 170 and strip[(y * 220 + x) * 3 + 1] > 140 and strip[(y * 220 + x) * 3 + 2] < 150 and strip[(y * 220 + x) * 3] > strip[(y * 220 + x) * 3 + 2] + 60) else 0 for x in range(220)] for y in range(60)]
             cols = [sum(gold[y][x] for y in range(60)) for x in range(220)]
-            seat = sum(cols)
             lit_cols = [x for x, c in enumerate(cols) if c]
             reach = (lit_cols[-1] - lit_cols[0] + 1) if lit_cols else 0
             sixths = [sum(cols[lit_cols[0] + k * reach // 6: lit_cols[0] + (k + 1) * reach // 6]) for k in range(6)] if lit_cols else [0] * 6
+            return sum(cols), reach, sixths
+
+        seat, reach, sixths = seat_title(pg, view['at'], '') if view else (0, 0, [0] * 6)
         check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,695 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
               seat >= 1500 and reach >= 170 and min(sixths) >= 150, f'{seat} gold pixels, {reach} across, sixths {sixths}')
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
@@ -902,9 +905,13 @@ def run(p):
         check('T13 and her fingers stop short of the title (under 100 skin-coloured pixels inside its frame)', bool(view) and ink['skin'] < 100, f"{ink['skin']} skin pixels")
         # The look's own materials: in the toon look the lettering is cel-shaded like the rest of the book (the default look is not).
         tctx, tpg, tlogs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+        tpg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(2)")
         tview = tpg.evaluate('__pp.hands().books.title')
+        toon_seat = seat_title(tpg, tview['at'], '-toon') if tview else (0, 0, [0] * 6)
         tctx.close()
         check('T13 and the lettering is made like the rest of the look (a standard material by default, a toon one at ?style=toon)', bool(view) and view['material'] == 'MeshStandardMaterial' and bool(tview) and tview['material'] == 'MeshToonMaterial', f"{view and view['material']}, toon look {tview and tview['material']}")
+        check('T13 and the lettering still reads in the toon look, from her seat (the whole word again, a little looser: 1,000 gold pixels, 150 across, 100 in each sixth)',
+              toon_seat[0] >= 1000 and toon_seat[1] >= 150 and min(toon_seat[2]) >= 100, f'{toon_seat[0]} gold pixels, {toon_seat[1]} across, sixths {toon_seat[2]}')
         logs.extend(tlogs)
         check('T13 and all three covers show from above (each fills at least 0.4% of the picture)', all(v >= 0.4 for v in shares.values()),
               ', '.join(f'{k} {v:.2f}%' for k, v in shares.items()))
@@ -1076,12 +1083,14 @@ def run(p):
             check(f"T16 and a second click on {bar['label']} while it is still sinking opens nothing more (a double click is one tab)", again == n + 1, f'{again} opened, {n + 1} expected')
         # Pointing at the edge of a cap picks that cap, not its neighbour: she looks up from the side, so a hit box that hangs deep below
         # the panel would sit in front of the next button's. Each button is aimed at in four places on its own cap: the middle of its front
-        # wall (the side toward her), the front corner on her side, the front corner away from her, and the middle of its right wall.
+        # wall (the side toward her), the front corner on her side, the front corner away from her, and its right wall, in the middle and at its foot
+        # (the part nearest the panel, where the next button's box reaches furthest).
         pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
         edge_misses = []
         for bar in by_x:
-            for label, (dx, dz) in {'front': (0, 0.0145), 'front near corner': (0.012, 0.0145), 'front far corner': (-0.012, 0.0145), 'right wall': (0.0145, 0)}.items():
-                at = (bar['x'] + dx, bar['y'], bar['z'] + dz)
+            for label, (dx, dy, dz) in {'front': (0, 0, 0.0145), 'front near corner': (0.012, 0, 0.0145), 'front far corner': (-0.012, 0, 0.0145),
+                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0.0027, 0)}.items():
+                at = (bar['x'] + dx, bar['y'] + dy, bar['z'] + dz)
                 for _ in range(3):
                     pg.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
                 target = pg.evaluate(f'__pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f})')
@@ -1092,7 +1101,7 @@ def run(p):
                 if got != f"link-{bar['id']}":
                     edge_misses.append(f"{bar['label']} {label}: {got}")
         pg.evaluate('__pp.look(0, 0); __pp.freeze(true)')
-        check('T16 pointing at the front or the side of a cap picks that button, not its neighbour (12 places: 4 on each of the 3 caps, from her seat)', not edge_misses, '; '.join(edge_misses))
+        check('T16 pointing at the front or the side of a cap picks that button, not its neighbour (15 places: 5 on each of the 3 caps, from her seat)', not edge_misses, '; '.join(edge_misses))
         # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
         # at least 1 mm over the console's highest corner), and the roof is there to be met.
         con = pg.evaluate('__pp.arcadeBar()')

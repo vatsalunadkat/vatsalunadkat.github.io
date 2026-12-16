@@ -938,9 +938,9 @@ export function buildInterior(car, env) {
     logo.position.z = ARC_UP / 2 + 0.0004;
     logo.name = `logo:${link.id}`;
     cap.add(logo);
-    // The hit box is only as deep as the button (16 mm: the bezel, the cap and the room it sinks into). She looks up at the panel from the side,
-    // so a box that hung deep below it would stand in front of the next button's and take its clicks.
-    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.016), new THREE.MeshBasicMaterial());
+    // The hit box fits the button: 16 mm deep (the bezel, the cap and the room it sinks into) and 36 mm across (the cap is 32). She looks up
+    // at the panel from the side, so a box that was deeper or wider would stand in front of the next button's and take its clicks.
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.045, 0.016), new THREE.MeshBasicMaterial());
     hit.position.set(x, 0, ARC_BAR / 2 + 0.008);
     hit.layers.set(HIT_LAYER);
     hit.userData.part = `link-${link.id}`;
