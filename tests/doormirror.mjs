@@ -6,6 +6,7 @@
 // pane is turned in so that, from either seat, it shows what is straight behind the car (not the side of the
 // road, not the sky), and the pod stands clear of the car's own skin. The numbers are in metres, written in
 // full: a bezel is a centimetre wide, a pod a hand across.
+import './look.mjs'; // first: it sets the look that src/util.js reads when it loads
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import * as THREE from 'three';

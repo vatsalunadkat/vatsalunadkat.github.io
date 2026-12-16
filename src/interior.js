@@ -804,8 +804,9 @@ export function buildInterior(car, env) {
   rv.add(rear.mesh);
 
   // ---- The dash face on her side, as in 6-top-down.jpg and 8-straight-ahead.jpg: a row of five toggles under the gauges and the
-  // glove box (a long lid in a raised frame, hinged at its foot, centred on her seat). Built last: the shades are drawn in turn, so
-  // that everything built before it comes out as it did.
+  // glove box (a long lid in a raised frame, hinged at its foot, centred on her seat). Built late: the shades are drawn in turn, so
+  // that everything built before it comes out as it did, and what is built after it (the pod's lamp housing and button, below)
+  // takes different draws when a part here is added or taken away, as it did when the round vent went.
   // The face leans back from the driver: 0.014 m over 0.2 m. These put a part on it: `x` across, `y` up the face, `w` out of it.
   const FA = Math.atan(0.07);
   const faceUp = V(0, Math.cos(FA), -Math.sin(FA));
