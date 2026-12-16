@@ -12,6 +12,13 @@ function h(tag, attrs = {}, ...kids) {
 }
 const N = PROJECTS.length;
 const mod = (i) => ((i % N) + N) % N;
+// Where book i stands when book `cur` is in the middle: -1 or 1 beside it, and +-2 for any other book (kept out of sight, so a
+// longer shelf still reads as a middle book and its two neighbours). With three books every book is -1, 0 or 1.
+export function slotOf(i, cur, n) {
+  let d = (((i - cur) % n) + n) % n; // 0..n-1, counted to the right of the middle
+  if (d > n / 2) d -= n; // the short way round
+  return Math.max(-2, Math.min(2, d));
+}
 const ARROW = {
   prev: '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M12.5 3.5L6 10l6.5 6.5"/></svg>',
   next: '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7.5 3.5L14 10l-6.5 6.5"/></svg>',
@@ -77,11 +84,12 @@ export function buildShelf({ root, onClose }) {
 
   function place(jump) {
     covers.forEach((b, i) => {
-      const r = ((i - cur + 1 + N * 2) % N) - 1; // -1, 0 or 1: left of, in, right of the middle
+      const r = slotOf(i, cur, N); // left of, in, right of the middle (+-2: out of sight)
       const was = b.style.getPropertyValue('--r');
       const wraps = was !== '' && Math.abs(Number(was) - r) > 1; // it goes round the back, not across the front
       b.classList.toggle('jump', jump || wraps);
       b.style.setProperty('--r', String(r));
+      b.classList.toggle('far', Math.abs(r) > 1);
       b.tabIndex = r === 0 ? 0 : -1;
       b.setAttribute('aria-current', String(r === 0));
     });
@@ -89,9 +97,16 @@ export function buildShelf({ root, onClose }) {
   }
 
   function go(i) {
+    const was = document.activeElement;
+    const onCover = covers.includes(was);
+    const inPages = opened !== null && bookEl.querySelector('.pages').contains(was);
     cur = mod(i);
     if (opened !== null) fill(cur);
     place(false);
+    // The keyboard goes with the book: from a cover to the one that comes to the middle, from a page to the new README, so
+    // that Enter opens the book you see and Page Down scrolls the one you read.
+    if (inPages) bookEl.querySelector('.read').focus({ preventScroll: true });
+    else if (onCover) covers[cur].focus({ preventScroll: true });
   }
   const move = (d) => go(cur + d);
   prev.addEventListener('click', () => move(-1));

@@ -91,8 +91,9 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 #sh-stage{position:absolute;inset:0;pointer-events:none}
 .book{position:absolute;left:50%;top:46%;width:var(--bw);height:calc(var(--bw)*1.36);margin:0;padding:0;border:0;border-radius:14px;background:none;color:#2a2238;font:inherit;text-align:left;cursor:pointer;pointer-events:auto;
   display:grid;grid-template-columns:12% minmax(0,1fr);
-  transform:translate(-50%,-50%) translateX(calc(var(--r,0)*var(--bw)*1.22)) scale(calc(1 - .28*var(--r,0)*var(--r,0)));
-  box-shadow:5px 5px 0 #fffdf6,5px 5px 0 2px var(--edge),10px 10px 0 #fffdf6,10px 10px 0 2px var(--edge);transition:transform .35s cubic-bezier(.3,.8,.3,1)}
+  transform:translate(-50%,-50%) translateX(calc(var(--r,0)*var(--bw)*1.22)) scale(max(.4,calc(1 - .28*var(--r,0)*var(--r,0))));
+  box-shadow:5px 5px 0 #fffdf6,5px 5px 0 2px var(--edge),10px 10px 0 #fffdf6,10px 10px 0 2px var(--edge);transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .35s,visibility 0s}
+.book.far{opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .35s,visibility 0s .35s} /* a shelf of more than three keeps only the middle book and its two neighbours in sight */
 .book.jump{transition:none}
 .book:focus-visible{outline:3px solid var(--chk);outline-offset:14px}
 .book .spine{position:relative;background:var(--spine);border:2px solid var(--edge);border-right:0;border-radius:14px 0 0 14px}
@@ -115,15 +116,16 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .pill kbd{font:800 12px/1.5 var(--rounded);margin:0 2px 0 6px;padding:0 4px;border:2px solid var(--edge);border-radius:6px;background:var(--bg)}
 .pill .in-book{display:none}
 .is-open .pill .on-shelf{display:none}.is-open .pill .in-book{display:inline}
+@media (max-height:520px){.pill.keys{bottom:auto;top:12px;left:12px;transform:none}} /* a short window: under the label there is no room */
 .is-open .pill.keys{left:auto;right:max(16px,2vw);transform:none;bottom:12px} /* the ribbon hangs from the middle of the book */
 .is-open #sh-status{top:12px}
 .x.round{position:absolute;right:max(16px,2vw);top:max(16px,3vh);z-index:3;width:48px;height:48px;padding:0;border-radius:50%;display:grid;place-items:center;pointer-events:auto}
-.open{position:absolute;left:50%;top:50%;width:min(1180px,calc(100% - 130px));height:min(700px,calc(100% - 100px));transform:translate(-50%,-50%);padding:12px;
+.open{position:absolute;left:50%;top:50%;width:min(1180px,calc(100% - 2*(clamp(8px,3.4vw,50px) + 72px)));height:min(700px,calc(100% - 100px));transform:translate(-50%,-50%);padding:12px;
   background:var(--cover);border:2px solid var(--edge);border-radius:22px;box-shadow:var(--float);pointer-events:auto}
 .open[hidden]{display:none}
 .open::after{content:"";position:absolute;left:calc(50% - 10px);bottom:-46px;width:20px;height:84px;background:var(--paint);border:2px solid var(--edge);border-top:0;clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%)}
 /* The pages are paper: the tokens go back to their day values inside them, so the text and the link buttons read the same in the dark. */
-.pages{--fg:#2a2238;--mut:#5b5368;--edge:#2a2238;--panel:#fff;--line:#e3dcd3;--chk:#2a48a0;position:relative;height:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+.pages{--fg:#2a2238;--mut:#5b5368;--edge:#2a2238;--panel:#fff;--line:#e3dcd3;--chk:#2a48a0;--kbg:#ffefb8;--kfg:#5e3f00;position:relative;height:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
   background:#fffdf6;color:var(--fg);border:2px solid var(--edge);border-radius:12px;overflow:hidden}
 .pages::after{content:"";position:absolute;left:calc(50% - 1px);top:0;bottom:0;width:2px;background:var(--line);pointer-events:none}
 .page{min-height:0;overflow:auto;padding:20px 26px;display:grid;gap:12px;align-content:start}
@@ -133,7 +135,7 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .page p{margin:0;font-size:16px;line-height:1.5}
 .page .sub{color:var(--mut)}
 .page ul{margin:0;padding-left:22px;display:grid;gap:8px;font-size:16px;line-height:1.45}
-.tag{justify-self:start;padding:2px 12px;border:2px solid var(--edge);border-radius:999px;font:700 13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.read .tag{justify-self:start;padding:2px 12px;border:2px solid var(--edge);border-radius:999px;font:700 13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip2{padding:2px 12px;border:2px solid var(--edge);border-radius:999px;background:var(--kbg);color:var(--kfg);font-size:13px;line-height:1.5;font-weight:800}
 .shot{margin:0;display:grid;gap:6px}
@@ -147,6 +149,9 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .out{font-size:17px}
 @media (max-width:899px),(max-aspect-ratio:5/4){
   #projects{--bw:clamp(176px,min(62vw,36vh),300px)}
+  .book:not([aria-current="true"]){opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .35s,visibility 0s .35s} /* one book at a time */
+  .arrow{top:calc(46% - 24px);width:48px;height:48px}
+  #sh-prev{left:8px}#sh-next{right:8px}
   .open{left:8px;right:8px;top:64px;bottom:8px;width:auto;height:auto;transform:none}
   .open::after{display:none}
   .pages{display:block;overflow:auto}
@@ -154,9 +159,9 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
   .page{overflow:visible}
   .is-open .arrow{top:8px;width:48px;height:48px}
   .is-open #sh-prev{left:8px}.is-open #sh-next{left:64px;right:auto}
-  .is-open #sh-status{top:16px;left:calc(50% + 12px)}
+  .is-open #sh-status{top:8px;left:120px;right:64px;margin-inline:auto;transform:none;width:fit-content;max-width:none;min-height:48px;display:grid;align-content:center;padding:2px 10px;font-size:13px;line-height:1.25;white-space:normal;text-wrap:balance}
   .is-open .pill.keys{display:none}
   .pill .more{display:none}
   .x.round{right:8px;top:8px}
 }
-@media (prefers-reduced-motion:reduce){.book{transition:none}}
+@media (prefers-reduced-motion:reduce){.book,.book.far,.book:not([aria-current="true"]){transition:none}}

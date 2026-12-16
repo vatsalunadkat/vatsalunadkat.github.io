@@ -8,6 +8,7 @@ import io
 import math
 import os
 import sys
+from urllib.parse import urljoin
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -1287,7 +1288,7 @@ def run(p):
         check('T17 it says who he is, offers a prompt to paste into an assistant that carries the facts itself, and shows no about.md card until he agrees',
               text[0] == 'Vatsal Unadkat' and text[1].startswith('Use only the facts below') and 'Georgia Tech' in text[1] and text[2] is False, str(text)[:200])
         if URL.startswith('http'):
-            md = pg.request.get(URL.rsplit('/', 1)[0] + '/about.md').status  # not through the page: the browser logs a 404 it fetches as a console error
+            md = pg.request.get(urljoin(URL, 'about.md')).status  # not through the page: the browser logs a 404 it fetches as a console error
             check('T17 no about.md is published (the live site answers 404) until the owner says yes', md == 404, f'status {md}')
         else:
             check('T17 the build leaves no about.md beside the page until the owner says yes', not os.path.exists(os.path.join(os.path.dirname(URL[len('file://'):]), 'about.md')))
@@ -1334,6 +1335,8 @@ def run(p):
         bars = pg.evaluate("[...document.querySelectorAll('.bar')].map((e) => [e.className, getComputedStyle(e).borderStyle])")
         dashed = [b for b in bars if b[1] == 'dashed']
         check('T17 only the bars with no known start or end are dashed (COEP, whose start the draft does not give, and Uppsala past the end of 2026)', len(dashed) == 2 and any('study' in b[0] for b in dashed), str(bars))
+        chip = pg.evaluate("(() => { const t = document.querySelector('.stop .tag'), s = document.querySelector('.stop'); const c = getComputedStyle(t), p = getComputedStyle(s); const ratio = (x) => Math.round(parseFloat(x.lineHeight) / parseFloat(x.fontSize) * 100) / 100; return [c.fontFamily === p.fontFamily, ratio(c) === ratio(p), c.fontFamily, ratio(c), ratio(p)]; })()")
+        check('T17 the stop chip in the Timeline keeps the page\'s own face and line spacing (not the README tag\'s monospace)', chip[0] and chip[1], str(chip))
         mid = (geo['road'][0] + geo['road'][1]) / 2
         check('T17 the Timeline is a road: study stops (3) stand left of it, work stops (5) right of it, the car sits on its centre line above the 2026 mark, and the chip says "Now: end of 2026"',
               len(geo['study']) == 3 and len(geo['work']) == 5 and all(x < geo['road'][0] for x in geo['study']) and all(x > geo['road'][1] for x in geo['work'])
@@ -1603,7 +1606,21 @@ def run(p):
         check('T18 a click on a book at the side brings it to the middle and does not open it', mid(pg) == 'JSON Object Editor' and pg.evaluate('__pp.page().book') is None, f"{mid(pg)} {pg.evaluate('__pp.page()')}")
         pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600)
         pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
-        check('T18 (the keys still work after a click) back on ERICK', mid(pg) == 'JSON Object Editor', mid(pg))
+        check('T18 the keys still work after a click: left then right leaves the same book (JSON Object Editor) in the middle', mid(pg) == 'JSON Object Editor', mid(pg))
+        # The keyboard path: the keyboard goes with the book that comes to the middle, so Enter opens the book you see.
+        pg.evaluate("document.querySelector('.book[aria-current=true]').focus()")
+        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
+        fk = pg.evaluate("(() => { const a = document.activeElement; return [a.classList.contains('book') && a.getAttribute('aria-current') === 'true', a.getAttribute('aria-label')]; })()")
+        seen_mid = mid(pg)
+        pg.keyboard.press('Enter'); pg.wait_for_timeout(600)
+        got = pg.evaluate('__pp.page().book')
+        check('T18 on the shelf the keyboard goes with the book that moves to the middle, and Enter opens the book you see', fk[0] and got == {'ERICK': 'erick', 'JSON Object Editor': 'joe', 'Rally Pioneers': 'rally'}[seen_mid], f'{fk} {seen_mid} {got}')
+        if got is not None:
+            pg.keyboard.press('Escape'); pg.wait_for_timeout(400)
+        for _ in range(3):  # back to JSON Object Editor in the middle, whatever happened above
+            if mid(pg) == 'JSON Object Editor':
+                break
+            pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
         pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600)
         pg.click('.book[aria-current=true]')
         pg.wait_for_timeout(700)
@@ -1627,6 +1644,8 @@ def run(p):
             if pid != 'rally':
                 pg.keyboard.press('ArrowRight')
                 pg.wait_for_timeout(500)
+                fc = pg.evaluate("(() => { const L = document.querySelector('#sh-book .read'); return [document.activeElement === L, L.querySelector('h1').textContent]; })()")
+                check(f'T18 after an arrow key turns the {pid} book, the keyboard is on the new README page', fc[0] and fc[1] == {'erick': 'JSON Object Editor (Joe)', 'joe': 'Rally Pioneers!'}[pid], str(fc))
                 if pid == 'erick':
                     top = pg.evaluate("document.querySelector('#sh-book .read').scrollTop")
                     check('T18 in the open book the arrow keys turn to the next book, and its README starts at the top', top == 0 and pg.evaluate('__pp.page().book') == 'joe', f"scrollTop {top}")
@@ -1687,6 +1706,7 @@ def run(p):
         ctx.close()
 
         # In the light and in the dark: the books are outlined in the look's edge colour, and the pages stay paper (dark ink on cream) either way.
+        paper = {}
         for scheme, edge in (('light', 'rgb(42, 34, 56)'), ('dark', 'rgb(141, 132, 176)')):
             ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK, scheme=scheme)
             ask_pile(pg, 1440, 810)
@@ -1697,8 +1717,11 @@ def run(p):
             pp = pg.evaluate("(() => { const p = document.querySelector('#sh-book .pages'); const c = getComputedStyle(p); const t = getComputedStyle(document.querySelector('#sh-book .read h1')); return [c.backgroundColor, t.color, getComputedStyle(document.querySelector('#sh-book .links .plain')).backgroundColor, getComputedStyle(document.querySelector('#sh-book .links .plain')).borderTopColor]; })()")
             check(f'T18 in the {scheme} the books are outlined in the look\'s edge colour ({edge}), the pages are cream with dark ink and the plain link button is white with a dark outline',
                   sh == [edge, edge] and pp == ['rgb(255, 253, 246)', 'rgb(42, 34, 56)', 'rgb(255, 255, 255)', 'rgb(42, 34, 56)'], f'{sh} {pp}')
+            paper[scheme] = pg.evaluate("[...document.querySelectorAll('#sh-book .pages *')].filter((e) => e.tagName !== 'IMG' && !e.closest('svg')).map((e) => { const c = getComputedStyle(e); return [e.tagName + '.' + e.className, c.color, c.backgroundColor, c.borderTopColor, c.boxShadow]; })")
             check(f'T18 no console errors or warnings in the {scheme}', not logs, '; '.join(logs[:3]))
             ctx.close()
+        diff = [(x, y) for x, y in zip(paper['light'], paper['dark']) if x != y]
+        check('T18 the pages are paper: every colour, outline and shadow on them (text, chips, tags, buttons) is the same in the dark as in the light', len(paper['light']) > 30 and len(paper['light']) == len(paper['dark']) and not diff, f"{len(paper['light'])} elements, differing: {diff[:2]}")
 
         # The window turns narrow while the shelf is open: the books are framed again for it.
         ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK)
@@ -1729,6 +1752,35 @@ def run(p):
               ob['book'][0] >= 0 and ob['book'][1] <= 390 and ob['book'][2] <= 844 and ob['stacked'] and not ob['clash'] and ob['topBottom'] <= ob['bookTop'] + 1 and ob['wide'] and ob['size'] == '16px', str(ob))
         check('T18 no console errors or warnings at 390 px', not logs, '; '.join(logs[:3]))
         ctx.close()
+
+        # Other sizes: a narrow window shows one book at a time, an arrow never touches a book or the open page, and nothing in the top row hides under another.
+        def meet(a, b):
+            return a[0] < b[1] - 0.5 and b[0] < a[1] - 0.5 and a[2] < b[3] - 0.5 and b[2] < a[3] - 0.5
+        GEO = """(sels) => sels.map((q) => { const e = document.querySelector(q); if (!e || getComputedStyle(e).display === 'none') return null; const r = e.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; })"""
+        SEEN = """[...document.querySelectorAll('.book')].filter((b) => { const c = getComputedStyle(b); return c.visibility !== 'hidden' && parseFloat(c.opacity) > 0.01; }).length"""
+        for w, h, narrow in ((390, 844, True), (360, 740, True), (320, 568, True), (768, 1024, True), (844, 390, True), (1024, 768, False), (1280, 720, False)):
+            ctx, pg, logs = fresh(browser, w, h, NO_LOCK)
+            ask_pile(pg, w, h)
+            pg.wait_for_timeout(1700)
+            seen_books = pg.evaluate(SEEN)
+            sels = ['.book[aria-current=true]', '#sh-prev', '#sh-next', '#sh-status', '.pill.keys', '#sh-close']
+            g = dict(zip(sels, pg.evaluate(GEO, sels)))
+            clash = [(x, y) for i, x in enumerate(sels) for y in sels[i + 1:] if g[x] and g[y] and meet(g[x], g[y])]
+            inside = all(v[0] >= 0 and v[1] <= w and v[2] >= 0 and v[3] <= h for v in g.values() if v)
+            check(f'T18 at {w}x{h} the shelf shows {"one book" if narrow else "three books"}, and the book, the arrows, the label, the hint and the X do not touch each other and stay inside the screen',
+                  seen_books == (1 if narrow else 3) and not clash and inside, f'{seen_books} books, touching {clash}, inside {inside}')
+            pg.keyboard.press('ArrowRight')
+            pg.wait_for_timeout(600)
+            pg.click('.book[aria-current=true]')
+            pg.wait_for_timeout(800)
+            sels = ['.open', '#sh-prev', '#sh-next', '#sh-status', '.pill.keys', '#sh-close']
+            g = dict(zip(sels, pg.evaluate(GEO, sels)))
+            clash = [(x, y) for i, x in enumerate(sels) for y in sels[i + 1:] if g[x] and g[y] and meet(g[x], g[y])]
+            label = pg.evaluate("(() => { const s = document.getElementById('sh-status'); return [s.textContent, s.scrollWidth <= s.clientWidth + 1, s.scrollHeight <= s.clientHeight + 1]; })()")
+            check(f'T18 at {w}x{h} with "JSON Object Editor, 2 of 3" open, the arrows, the label, the hint, the X and the book do not touch each other, and the label is not cut off',
+                  not clash and label[1] and label[2] and label[0] == 'JSON Object Editor, 2 of 3', f'touching {clash}, label {label}')
+            check(f'T18 no console errors or warnings at {w}x{h}', not logs, '; '.join(logs[:3]))
+            ctx.close()
 
         # With motion allowed the books take a moment to rise; with reduced motion they are up at once.
         for reduced, up in (('reduce', True), ('no-preference', False)):
