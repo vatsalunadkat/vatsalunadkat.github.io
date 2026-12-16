@@ -5,6 +5,7 @@ import { std, mesh, deg, rng, canvasTexture } from './util.js';
 import { surfaces, boxUVs, PLAIN, METAL_PLAIN, TILE } from './surfaces.js';
 import { Mirror } from './mirror.js';
 import { LINKS } from './links.js';
+import { logoTexture } from './logos.js';
 
 export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 
@@ -888,36 +889,60 @@ export function buildInterior(car, env) {
   cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
   cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
 
-  // ---- The arcade buttons: a slim black bar on the inside of the windscreen, under the passenger's visor when it is stowed, with a
-  // square retro button for each link in links.js. The bar and bezels are cabin; each cap is a piece of its own (live, with its
-  // own glossy plastic) so that it can light up when she points at it and sink when it is pressed. Built last: the shades are drawn
-  // in turn, so that everything built before it comes out as it did.
-  // It lies in the room between the glass (which leans back as it rises: z 0.03 at the bar's top edge) and the passenger visor
-  // when that hangs down (its glass-side face is at z 0.080 or more over the bar's height, 11 mm in front of the mirror side), so the
-  // lowered visor, mirror and all, covers it and swings clear of it: nothing of the bar stands in front of the mirror, and look.js
-  // leaves the buttons out of what she can point at while the visor is down.
-  const ARC = { x: 0.38, y: 1.245, z: 0.045 }; // the middle of the bar's back, which faces her (+z)
+  // ---- The arcade buttons: a small black overhead console on the roof above the rear-view mirror, its face leaning down toward her
+  // seat, with a square retro button for each link in links.js and that site's logo on it. The console and bezels are cabin; each cap
+  // is a piece of its own (live, with its own glossy plastic, and its logo) so that it can light up when she points at it and sink
+  // into the console when it is pressed. Built last: the shades are drawn in turn, so that everything built before it comes out as
+  // it did.
   const ARC_PITCH = 0.056;
   const ARC_CAP = 0.032;
-  const ARC_BAR = 0.014; // the bar's depth
+  const ARC_BAR = 0.014; // the console's depth
   const ARC_BEZEL = 0.004;
   const ARC_UP = 0.0065; // how far a cap stands out of its bezel
-  const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC.z + ARC_BAR + ARC_BEZEL + ARC_UP / 2 };
+  const ARC_H = 0.052; // the console's height (up its face)
+  const LIFT = 2.2; // the plastic is lifted (a colour over 1 is fine to a shader) so that the shade it sits in leaves the brand colours
+  const ROOF_UNDER = 1.338; // the lowest the roof's underside is over the console (decoded from the car model: 1.338 to 1.349 at z 0.14 to 0.3)
   const barW = LINKS.length * ARC_PITCH + 0.012;
-  cabin.add(chamfer(barW, 0.052, ARC_BAR, 0.003), C.black, { at: [ARC.x, ARC.y, ARC.z + ARC_BAR / 2], edge: true });
-  // Two short feet from the bar's back to the glass, at its top edge.
-  for (const s of [-1, 1]) cabin.rod(V(ARC.x + s * barW * 0.36, ARC.y + 0.019, ARC.z + 0.002), V(ARC.x + s * barW * 0.36, ARC.y + 0.019, 0.02), 0.004, C.black, { sides: 6 });
+  const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC_BAR / 2 + ARC_BEZEL + ARC_UP / 2, console: null };
+  // The console's own frame: x along it, y up its face, z out of it, toward her eyes; its back edge is tucked up under the roof.
+  const con = new THREE.Group();
+  con.userData.live = true;
+  con.position.set(0, 1.31, 0.2);
+  const toEyes = V(0.38, 1.1, 0.54).sub(con.position);
+  con.rotation.set(Math.atan2(-toEyes.y, Math.hypot(toEyes.x, toEyes.z)), Math.atan2(toEyes.x, toEyes.z), 0, 'YXZ');
+  const corners = [];
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) corners.push(V(sx * barW / 2, sy * ARC_H / 2, sz * ARC_BAR / 2).applyEuler(con.rotation));
+  con.position.y = ROOF_UNDER - 0.003 - Math.max(...corners.map((c) => c.y));
+  body.add(con);
+  const inCon = (x, y, z) => V(x, y, z).applyQuaternion(con.quaternion).add(con.position).toArray();
+  arcade.console = {
+    centre: con.position.clone(),
+    normal: V(0, 0, 1).applyQuaternion(con.quaternion),
+    corners: corners.map((c) => c.clone().add(con.position)),
+    halfW: barW / 2, halfH: ARC_H / 2, quaternion: con.quaternion.clone(),
+  };
+  cabin.add(chamfer(barW, ARC_H, ARC_BAR, 0.003), C.black, { at: con.position.toArray(), quat: con.quaternion, edge: true });
   LINKS.forEach((link, i) => {
-    const x = ARC.x + (i - (LINKS.length - 1) / 2) * ARC_PITCH;
-    cabin.add(chamfer(0.044, 0.044, ARC_BEZEL, 0.0015), C.dark, { at: [x, ARC.y, ARC.z + ARC_BAR + ARC_BEZEL / 2], edge: true }); // the bezel
+    const x = (i - (LINKS.length - 1) / 2) * ARC_PITCH;
+    cabin.add(chamfer(0.044, 0.044, ARC_BEZEL, 0.0015), C.dark, { at: inCon(x, 0, ARC_BAR / 2 + ARC_BEZEL / 2), quat: con.quaternion, edge: true }); // the bezel
     const mat = std(link.colour, 0.3, 0, { emissive: '#000000' }).clone();
-    const cap = mesh(chamfer(ARC_CAP, ARC_CAP, ARC_UP, 0.003), mat, x, ARC.y, arcade.restZ, body);
+    mat.color.multiplyScalar(LIFT);
+    const cap = mesh(chamfer(ARC_CAP, ARC_CAP, ARC_UP, 0.003), mat, x, 0, arcade.restZ, con);
     cap.userData.live = true;
+    // The logo, a thin transparent sheet on the cap's face (it sinks with the cap).
+    const logoMat = new THREE.MeshStandardMaterial({ map: logoTexture(link.id, link.ink), transparent: true, roughness: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    logoMat.color.setScalar(LIFT);
+    logoMat.emissive.set(link.ink); // a little of its own light: a white logo in the roof's shade would otherwise read as grey
+    logoMat.emissiveIntensity = 0.55;
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(0.026, 0.026), logoMat);
+    logo.position.z = ARC_UP / 2 + 0.0004;
+    logo.name = `logo:${link.id}`;
+    cap.add(logo);
     const hit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.05), new THREE.MeshBasicMaterial());
-    hit.position.set(x, ARC.y, ARC.z + 0.03);
+    hit.position.set(x, 0, ARC_BAR / 2 + 0.025);
     hit.layers.set(HIT_LAYER);
     hit.userData.part = `link-${link.id}`;
-    body.add(hit);
+    con.add(hit);
     arcade.caps[link.id] = cap;
     arcade.mats[link.id] = mat;
     arcade.hits.push(hit);

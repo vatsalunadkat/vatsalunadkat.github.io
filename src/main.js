@@ -295,16 +295,34 @@ async function run(renderer) {
       })(),
       needles: { speed: r4(interior.needles.speed.position.x), revs: r4(interior.needles.revs.position.x) },
     }),
-    // Where the lowered passenger visor's glass-side face is (z in car-body space), seen from the front at (x, y): the nearest thing
-    // its panel and mirror put in a ray along +z from in front of the glass. Null when nothing is there.
-    visorFront: (x, y) => {
-      const hinge = interior.visors.passenger;
+    // The roof's top in car-body space over (x, z): the y of the first solid thing met from above (null if none). A thing hung under
+    // the roof stays below it, so it is never what a ray from above meets first.
+    roofTop: (x, z) => {
       car.body.updateWorldMatrix(true, true);
-      hinge.updateWorldMatrix(true, true);
-      const o = car.body.localToWorld(new THREE.Vector3(x, y, -0.3));
-      const d = new THREE.Vector3(0, 0, 1).transformDirection(car.body.matrixWorld);
-      const hit = new THREE.Raycaster(o, d, 0, 1).intersectObject(hinge, true)[0];
-      return hit ? r4(car.body.worldToLocal(hit.point.clone()).z) : null;
+      const o = car.body.localToWorld(new THREE.Vector3(x, 2.5, z));
+      const d = new THREE.Vector3(0, -1, 0).transformDirection(car.body.matrixWorld);
+      const hit = new THREE.Raycaster(o, d, 0, 5).intersectObject(car.body, true).find((h) => h.object.isMesh && h.object.material !== car.parts.glass);
+      return hit ? r4(car.body.worldToLocal(hit.point.clone()).y) : null;
+    },
+    // A ray at the console's face, `dx` along it and `dy` up it from its middle, from 30 cm out along its normal straight at it: the
+    // distance to the first solid thing it meets (null if none).
+    consoleRay: (dx, dy) => {
+      const c = interior.arcade.console;
+      car.body.updateWorldMatrix(true, true);
+      const n = c.normal.clone();
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(c.quaternion);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion);
+      const o = c.centre.clone().addScaledVector(n, 0.3).addScaledVector(right, dx).addScaledVector(up, dy);
+      const wo = car.body.localToWorld(o.clone());
+      const wd = n.clone().negate().transformDirection(car.body.matrixWorld);
+      const hit = new THREE.Raycaster(wo, wd, 0, 2).intersectObject(car.body, true).find((h) => h.object.isMesh && h.object.material !== car.parts.glass);
+      return hit ? r4(hit.distance) : null;
+    },
+    // The overhead console as built, in car-body space: its middle, the way its face points, its eight corners and half sizes.
+    arcadeBar: () => {
+      const c = interior.arcade.console;
+      const a = (v) => [r4(v.x), r4(v.y), r4(v.z)];
+      return { centre: a(c.centre), normal: a(c.normal), corners: c.corners.map(a), halfW: c.halfW, halfH: c.halfH };
     },
     // A sheet hung in the sun's way, 30 cm up the sun's ray from a point in car-body space (so that its shadow falls there), or taken
     // away with no point. It draws nothing; it only shades.
@@ -324,10 +342,14 @@ async function run(renderer) {
       shadeSheet.updateMatrixWorld(true);
     },
     // The arcade buttons: each one's link, where its cap is in car-body space, how far it has sunk (m), its colour and its glow.
-    arcade: () => LINKS.map((l) => {
-      const cap = interior.arcade.caps[l.id];
-      return { id: l.id, label: l.label, url: l.url, x: r4(cap.position.x), y: r4(cap.position.y), z: r4(cap.position.z), sunk: r4(interior.arcade.restZ - cap.position.z), colour: cap.material.color.getHex(), glow: cap.material.emissive.getHex() };
-    }),
+    arcade: () => {
+      car.body.updateWorldMatrix(true, true);
+      return LINKS.map((l) => {
+        const cap = interior.arcade.caps[l.id];
+        const p = car.body.worldToLocal(cap.getWorldPosition(new THREE.Vector3()));
+        return { id: l.id, label: l.label, url: l.url, x: r4(p.x), y: r4(p.y), z: r4(p.z), sunk: r4(interior.arcade.restZ - cap.position.z), colour: cap.material.color.getHex(), glow: cap.material.emissive.getHex() };
+      });
+    },
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
     aimAt(x, y, z) {
       car.body.updateWorldMatrix(true, true);

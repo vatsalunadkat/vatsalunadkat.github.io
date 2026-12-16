@@ -5,7 +5,7 @@ A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless
 Play it: <https://vatsalunadkat.github.io/>
 
 - Move the mouse to look around. Esc gives the pointer back.
-- Click the window crank, a sun visor, the glove box or the CAM switch on the console (it changes the camera, like C), or one of the arcade buttons under her sun visor (they open LinkedIn, GitHub and YouTube in a new tab; the list is `src/links.js`).
+- Click the window crank, a sun visor, the glove box or the CAM switch on the console (it changes the camera, like C), or one of the three arcade buttons on the little console in the roof above the rear-view mirror (LinkedIn in blue, GitHub in white and YouTube in red, each with its logo; they open the page in a new tab; the list, with each colour, is `src/links.js` and the logos are drawn in `src/logos.js`).
 - C switches to the camera behind the car. F shows the frame rate.
 
 ## Work on it

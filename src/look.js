@@ -178,9 +178,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit];
-  // The arcade buttons hang behind the passenger visor when it is down: while it is (or is on its way), only the visor can be pointed at there.
-  const buttonsOut = () => s.visorT > 0.02;
+  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit, ...interior.arcade.hits];
   const CENTRE = new THREE.Vector2(0, 0);
 
   function act() {
@@ -215,10 +213,9 @@ export function buildLook({ canvas, body, scene, interior, car, ui, ready = () =
       // The ray and what it hits must be from the same moment: the car sways, and matrices
       // are otherwise only brought up to date when a frame is drawn.
       eyes.updateWorldMatrix(true, false);
-      const live = buttonsOut() ? targets : [...targets, ...interior.arcade.hits];
-      for (const t of live) t.updateWorldMatrix(true, false);
+      for (const t of targets) t.updateWorldMatrix(true, false);
       ray.setFromCamera(s.looking === 'locked' ? CENTRE : pointer, eyes);
-      const h = ray.intersectObjects(live, false)[0];
+      const h = ray.intersectObjects(targets, false)[0];
       hit = h ? h.object.userData.part : null;
     }
     if (hit !== s.hovered) {
