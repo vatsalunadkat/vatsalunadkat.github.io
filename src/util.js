@@ -3,12 +3,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 // ---- The look, from the page's ?style= setting (a preview switch while the owner chooses).
-// low: flat-shaded low poly (the default). smooth: rounder shapes with several times the
-// polygons, smooth shading, ambient occlusion. toon: cel shading with outlines. paint: an
-// oil-paint filter over the low-poly scene.
+// smooth: rounder shapes with several times the polygons, smooth shading, ambient occlusion
+// (the default, the owner's choice). low: flat-shaded low poly. toon: cel shading with
+// outlines. paint: an oil-paint filter over the low-poly scene.
 export const STYLE = (() => {
   const s = new URLSearchParams(globalThis.location?.search ?? '').get('style'); // no page in the node tests
-  return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : 'low';
+  return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : 'smooth';
 })();
 export const SMOOTH = STYLE === 'smooth';
 const TOON = STYLE === 'toon';

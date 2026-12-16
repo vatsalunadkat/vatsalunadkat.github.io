@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import * as THREE from 'three';
 
 const SMOOTH = process.argv.includes('smooth');
-globalThis.location = { search: SMOOTH ? '?style=smooth' : '' }; // src/util.js reads the page's address when it loads
+globalThis.location = { search: SMOOTH ? '?style=smooth' : '?style=low' }; // src/util.js reads the page's address when it loads
 const quiet = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'length' ? 0 : quiet()), apply: () => quiet(), set: () => true });
 globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => quiet() }) };
 const { pine, stub, buildForest, PLANT_RANGE, PLANT_FADE } = await import('../src/pines.js');
