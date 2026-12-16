@@ -5,7 +5,8 @@
   --okbg:light-dark(#d6f2dd,#1e3a2a);--okfg:light-dark(#14532d,#bdf0cb);
   --soonbg:light-dark(#d3ebff,#1b3049);--soonfg:light-dark(#0b467a,#c2e1ff);
   --tbg:light-dark(#ffe1cc,#3d2a24);--tfg:light-dark(#7a3410,#ffd2b8);
-  --road:light-dark(#675e75,#4a4368);--float:0 6px 0 rgba(42,34,56,.2)}
+  --road:light-dark(#675e75,#4a4368);--float:0 6px 0 rgba(42,34,56,.2);
+  --bush:light-dark(#5fbf7a,#2f7d4b);--lane:light-dark(#fff,#f3eeff);--paint:#e84a5f;--paint-dark:#c93a4d}
 body.screen-open #c{pointer-events:none}
 body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 #screens{position:fixed;inset:0;z-index:5;pointer-events:none}
@@ -52,8 +53,17 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .chip.work{justify-self:end;background:var(--tbg);color:var(--tfg)}
 .chip.now{background:var(--key);color:var(--ink)}
 .tl-grid{position:relative;width:100%}
-.tl-grid .road{position:absolute;left:calc(50% - 80px);top:0;width:160px;display:block;overflow:visible}
-.tl-grid .road .grass{fill:var(--okbg)}.tl-grid .road .asphalt{fill:var(--road)}
+/* Every outline is the `edge` token, so the drawing keeps its outline in the dark too; the shapes that run the road's length are as tall as the grid. */
+.tl-grid .road{position:absolute;left:calc(50% - 80px);top:0;width:160px;display:block;overflow:hidden}
+.road .grass,.road .asphalt,.road .bush,.road .car rect{stroke:var(--edge);stroke-width:2}
+.road .grass,.road .asphalt{height:100%}
+.road .grass{fill:var(--okbg)}.road .asphalt{fill:var(--road)}
+.road .lane{stroke:var(--lane);stroke-width:3}
+.road .centre{stroke:var(--key);stroke-width:4;stroke-dasharray:16 12}
+.road .bush{fill:var(--bush)}
+.road .car{stroke-linejoin:round}
+.road .car .wheel{fill:var(--ink)}.road .car .paint{fill:var(--paint)}.road .car .roof{fill:var(--paint-dark)}.road .car .glass{fill:var(--soonbg)}
+.road .car .lamp{fill:var(--key);stroke-width:1.5}
 .yr{position:absolute;left:50%;transform:translate(-50%,-50%);padding:0 8px;border:2px solid var(--bg);border-radius:999px;background:var(--fg);color:var(--bg);font:800 12px/18px var(--rounded)}
 .bar{position:absolute;width:10px;border:2px solid var(--edge);border-radius:6px}
 .bar.study{left:calc(50% - 84px);background:var(--soonbg)}
@@ -66,7 +76,7 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .stop .tag{justify-self:start;margin-top:4px;padding:0 10px;border:2px solid var(--edge);border-radius:999px;background:var(--kbg);color:var(--kfg);font-size:13px;font-weight:800}
 .tl-links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .tl-links path{fill:none;stroke:var(--edge);stroke-width:2}
-/* A narrow screen gets the stops as a list, newest first, with the car above them. */
+/* Too narrow for a card on each side of the road (under 480 px): the stops as a plain list, newest first, and no road. */
 .tl-grid[data-narrow]{display:grid;gap:12px}
 .tl-grid[data-narrow] .road,.tl-grid[data-narrow] .yr,.tl-grid[data-narrow] .bar,.tl-grid[data-narrow] .tl-links{display:none}
 .tl-grid[data-narrow] .stop{position:static;width:auto;text-align:left}

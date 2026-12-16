@@ -213,6 +213,36 @@ def wants(t):
     return not ONLY or t in ONLY
 
 
+NO_LOCK = "HTMLCanvasElement.prototype.requestPointerLock = function () { return Promise.reject(new Error('no')); };"
+
+
+def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference'):
+    """A page at the given size and colour setting, past the loader and the start card, looking."""
+    ctx = browser.new_context(viewport={'width': w, 'height': h}, color_scheme=scheme, reduced_motion=reduced)
+    if init:
+        ctx.add_init_script(init)
+    pg = ctx.new_page()
+    logs = []
+    pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
+    pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
+    pg.goto(URL)
+    pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+    pg.wait_for_timeout(500)
+    pg.click('#go')
+    pg.wait_for_timeout(400)
+    return ctx, pg, logs
+
+
+def ask_driver(pg, w, h):
+    """Aim at the driver's face and click: with the pointer free (no lock) the mouse sits in the middle of the view."""
+    for _ in range(3):
+        pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+    pg.mouse.move(w // 2, h // 2)
+    pg.evaluate('__pp.step(1/60)')
+    pg.mouse.down()
+    pg.mouse.up()
+
+
 def run(p):
     browser = p.chromium.launch(channel='chrome', headless=not HEADED,
                                 args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'])
@@ -1234,7 +1264,6 @@ def run(p):
     if wants('T17'):
         # His page: pointing at the driver names him; a click makes him face her and opens the About page as a sheet his glasses project
         # (a beam from the top outer corner of the lens to the sheet's edge), with a Timeline tab laid out as a road, the car at the end of 2026.
-        NO_LOCK = "HTMLCanvasElement.prototype.requestPointerLock = function () { return Promise.reject(new Error('no')); };"
         ctx, pg, logs = open_page(browser, init=NO_LOCK)
         ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
         pg.click('#go')
@@ -1270,6 +1299,8 @@ def run(p):
               len(pts) == 3 and g and math.dist(pts[0], g) <= 6 and all(abs(q[0] - left) <= 1 for q in pts[1:]), f'{pts}, glasses {g}, sheet left {left}')
         check('T17 while it is open a click on the scene lands on the page, not the canvas, and the camera button is out of the way',
               pg.evaluate("getComputedStyle(document.getElementById('c')).pointerEvents") == 'none' and not vis('#cam'))
+        keys = pg.evaluate("[...document.querySelectorAll('#about .key')].filter((e) => e.getClientRects().length).length")
+        check('T17 the About view has one yellow `key` button, as the look allows (two if the about.md link is shown)', keys == 1, f'{keys}')
         pg.click('#ab-copy')
         pg.wait_for_timeout(300)
         said = pg.inner_text('#ab-say')
@@ -1290,6 +1321,16 @@ def run(p):
           return { road: [road.left, road.right], carTop: car.top, carCentreX: (car.left + car.right) / 2, firstYear: Math.min(...yr), study: r('.stop.study').map((q) => q.right), work: r('.stop.work').map((q) => q.left),
                    now: document.getElementById('tl-now').textContent, years: document.querySelectorAll('.yr').length };
         })()""")
+        # The facts as the owner-checked draft in the vault has them (Personal/Projects/portfolio-site/about-draft.md, 2026-12-08, "Yes to all"), newest first.
+        want = [['Svea Solar', 'Full Stack Engineer', 'May 2026 - now'], ['Uppsala University', "Master's in Information Systems", 'Aug 2025 - 2027'],
+                ['Syneos Health', 'Lead Engineer', 'Sep 2024 - Aug 2025'], ['Georgia Tech', "Master's in Computer Science", '2023 - 2025'],
+                ['Ridecell', 'Associate Backend Engineer', 'Sep 2022 - Aug 2024', 'Won the 2023 hackathon'], ['Mindstix Software Labs', 'Member of Technical Staff', 'Jun 2021 - Aug 2022'],
+                ['iSynergy TechSys', 'Software Trainee', 'Nov 2020 - Jun 2021'], ['COEP, Pune', "Bachelor's in Computer Engineering", 'Graduated 2021']]
+        got = pg.evaluate("[...document.querySelectorAll('.stop')].map((e) => [...e.children].map((c) => c.textContent))")
+        check('T17 the eight stops say what the owner-checked draft says, newest first (Mindstix from Jun 2021, Syneos "Lead Engineer", COEP only "Graduated 2021")', got == want, str(got))
+        bars = pg.evaluate("[...document.querySelectorAll('.bar')].map((e) => [e.className, getComputedStyle(e).borderStyle])")
+        dashed = [b for b in bars if b[1] == 'dashed']
+        check('T17 only the bars with no known start or end are dashed (COEP, whose start the draft does not give, and Uppsala past the end of 2026)', len(dashed) == 2 and any('study' in b[0] for b in dashed), str(bars))
         mid = (geo['road'][0] + geo['road'][1]) / 2
         check('T17 the Timeline is a road: study stops (3) stand left of it, work stops (5) right of it, the car sits on its centre line above the 2026 mark, and the chip says "Now: end of 2026"',
               len(geo['study']) == 3 and len(geo['work']) == 5 and all(x < geo['road'][0] for x in geo['study']) and all(x > geo['road'][1] for x in geo['work'])
@@ -1297,14 +1338,17 @@ def run(p):
         overlap = pg.evaluate("""(() => { const c = [...document.querySelectorAll('.stop')].map((e) => e.getBoundingClientRect()); let n = 0;
           for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) if (c[i].left < c[j].right && c[j].left < c[i].right && c[i].top < c[j].bottom && c[j].top < c[i].bottom) n++; return n; })()""")
         check('T17 no two stops overlap', overlap == 0, f'{overlap} overlapping pairs')
+        prompt_text = pg.evaluate("document.getElementById('ab-prompt').textContent")
+        check('T17 the prompt a visitor pastes carries the same facts (Jun 2021, "Lead Engineer", "Graduated 2021") and none of the old ones', 'Jun 2021 - Aug 2022: Mindstix' in prompt_text and 'Lead Engineer' in prompt_text and 'Graduated 2021: COEP' in prompt_text and 'Jul 2021' not in prompt_text and 'Lead Software' not in prompt_text and '2017' not in prompt_text, prompt_text[-700:])
         pg.keyboard.press('Escape')
         pg.wait_for_timeout(1000)
         after = pg.evaluate('__pp.page()')
         i2 = info(pg)
         check('T17 Esc closes it: the sheet is gone, the view is back (field of view 70, the same yaw and pitch within a degree) and he looks away again',
-              not after['shown'] and after['screen'] is None and after['fov'] == 70 and abs(i2['yaw'] - before['yaw']) < 1 and abs(i2['pitch'] - before['pitch']) < 1 and not vis('#about'),
+              not after['shown'] and after['screen'] is None and after['fov'] == 70 and abs(i2['yaw'] - before['yaw']) < 1 and abs(i2['pitch'] - before['pitch']) < 1 and not vis('#about') and i2['driver']['target'] != 'you',
               f"{after}, yaw {before['yaw']} to {i2['yaw']}, pitch {before['pitch']} to {i2['pitch']}")
-        check('T17 and Esc leaves the start card up, as Esc does anywhere in the game (the view is still, ready to be resumed)', vis('#card') and i2['looking'] == 'idle', f"card {vis('#card')}, looking {i2['looking']}")
+        focus_on = pg.evaluate('document.activeElement && document.activeElement.id')
+        check('T17 and Esc leaves the start card up, as Esc does anywhere in the game, with the keyboard on its button (the view is still, ready to be resumed)', vis('#card') and i2['looking'] == 'idle' and focus_on == 'go', f"card {vis('#card')}, looking {i2['looking']}, focus {focus_on!r}")
         # Again, and closed with the X (which asks for the view back, so the card stays down).
         pg.click('#go')
         pg.wait_for_timeout(300)
@@ -1341,9 +1385,127 @@ def run(p):
             pg.wait_for_timeout(400)
             m = pg.evaluate("""(() => { const r = document.getElementById('about').getBoundingClientRect();
               return { scroll: [document.documentElement.scrollWidth, innerWidth], sheet: [Math.round(r.left), Math.round(r.right), Math.round(r.bottom)], beam: document.querySelector('#beam polygon').getAttribute('points'),
-                       over: [...document.querySelectorAll('#about *')].filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > r.right + 1 && !e.closest('.pane[hidden]') && getComputedStyle(e.closest('.pane') || e).overflowX === 'visible').length }; })()""")
+                       over: [...document.querySelectorAll('.pane:not([hidden]) *')].filter((e) => e.getClientRects().length && !e.closest('svg') && e.getBoundingClientRect().right > r.right + 1).length }; })()""")
             check(f'T17 at 390 px the {tab} page is a bottom sheet inside the screen, without the beam, and does not run off the side',
-                  m['scroll'][0] == m['scroll'][1] and m['sheet'][0] >= 0 and m['sheet'][1] <= 390 and m['sheet'][2] <= 844 and not m['beam'], str(m))
+                  m['scroll'][0] == m['scroll'][1] and m['sheet'][0] >= 0 and m['sheet'][1] <= 390 and m['sheet'][2] <= 844 and not m['beam'] and m['over'] == 0, str(m))
+        ctx.close()
+
+        # The same page at other sizes: a laptop of 1100 px keeps the road (the sheet is a side sheet, its grid about 545 px), a tablet gets a bottom sheet that still has the road,
+        # and in both the road is as long as the stops (cards that wrap push the stops lower than the road was drawn, and it grows with them).
+        for w, h, bottom in ((1100, 800, False), (768, 1024, True)):
+            ctx, pg, logs = fresh(browser, w, h, init=NO_LOCK)
+            ask_driver(pg, w, h)
+            pg.wait_for_timeout(1500)
+            pg.click('#tab-timeline')
+            pg.wait_for_timeout(600)
+            m = pg.evaluate("""(() => {
+              const grid = document.querySelector('.tl-grid'), sheet = document.getElementById('about').getBoundingClientRect();
+              const stops = [...document.querySelectorAll('.stop')].map((e) => e.getBoundingClientRect());
+              const asphalt = document.querySelector('.road .asphalt').getBoundingClientRect();
+              let overlap = 0;
+              for (let i = 0; i < stops.length; i++) for (let j = i + 1; j < stops.length; j++) if (stops[i].left < stops[j].right && stops[j].left < stops[i].right && stops[i].top < stops[j].bottom && stops[j].top < stops[i].bottom) overlap++;
+              return { list: grid.hasAttribute('data-narrow'), gridW: Math.round(grid.clientWidth), sheetLeft: Math.round(sheet.left), roadBottom: Math.round(asphalt.bottom), lowest: Math.round(Math.max(...stops.map((q) => q.bottom))),
+                       overlap, scroll: [document.documentElement.scrollWidth, innerWidth], beam: document.querySelector('#beam polygon').getAttribute('points') };
+            })()""")
+            check(f'T17 at {w} px the Timeline keeps its road ({"bottom sheet, no beam" if bottom else "side sheet with the beam"}), no stops overlap, the road runs at least as far as the last stop, nothing runs off the side',
+                  not m['list'] and (m['sheetLeft'] < 20) == bottom and bool(m['beam']) != bottom and m['overlap'] == 0 and m['roadBottom'] >= m['lowest'] and m['scroll'][0] == m['scroll'][1], str(m))
+            check(f'T17 no console errors or warnings at {w} px', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
+        # The road's outline is the look's `edge` colour, so it holds in the dark too (the day's ink on a dark ground would vanish).
+        for scheme, edge in (('light', 'rgb(42, 34, 56)'), ('dark', 'rgb(141, 132, 176)')):
+            ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, scheme=scheme)
+            ask_driver(pg, 1440, 900)
+            pg.wait_for_timeout(1500)
+            pg.click('#tab-timeline')
+            pg.wait_for_timeout(500)
+            got = pg.evaluate("['.road .asphalt', '.road .grass', '.road .bush', '.road .car .paint'].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).stroke : null; })")
+            check(f'T17 in the {scheme} the road, its verges, bushes and the car are outlined in the look\'s edge colour ({edge})', all(c == edge for c in got), str(got))
+            ctx.close()
+
+        # Opened in a wide window and then the window gets narrow: he is framed again for the bottom sheet, and back.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(1500)
+        pg.set_viewport_size({'width': 390, 'height': 844})
+        pg.wait_for_timeout(700)
+        g = pg.evaluate('__pp.glasses()')
+        top = pg.evaluate("document.getElementById('about').getBoundingClientRect().top")
+        beam = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
+        check('T17 if the window turns narrow while it is open, his glasses stay above the bottom sheet and the beam goes', g and 0 <= g[0] <= 390 and 0 <= g[1] < top - 10 and not beam, f'glasses {g}, sheet top {top}, beam {beam!r}')
+        pg.set_viewport_size({'width': 1440, 'height': 900})
+        pg.wait_for_timeout(700)
+        g = pg.evaluate('__pp.glasses()')
+        left = pg.evaluate("document.getElementById('about').getBoundingClientRect().left")
+        beam = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
+        check('T17 and back to a wide window his glasses are left of the side sheet again and the beam returns', g and 0 <= g[0] < left - 10 and 0 <= g[1] <= 900 and bool(beam), f'glasses {g}, sheet left {left}, beam {beam!r}')
+        ctx.close()
+
+        # Esc before the page is up (the view is still swinging round) backs out of it.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(120)
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1300)
+        i3 = info(pg)
+        check('T17 Esc just after the click, before the page is up, backs out: no page, the view is back, the start card is up', not pg.evaluate('__pp.page().shown') and pg.evaluate('__pp.page().screen') is None and not vis('#about')
+              and vis('#card') and pg.evaluate('__pp.page().fov') == 70 and i3['driver']['target'] != 'you', f"{pg.evaluate('__pp.page()')}, card {vis('#card')}, driver {i3['driver']['target']}")
+        ctx.close()
+
+        # Reduced motion: the view jumps to his face and the page is up at once; with motion allowed it is not up after 150 ms.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, reduced='reduce')
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(150)
+        calm = pg.evaluate('__pp.page()')
+        ctx.close()
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(150)
+        lively = pg.evaluate('__pp.page()')
+        ctx.close()
+        check('T17 with reduced motion the view is on his face and the page is up within 150 ms; with motion allowed it is not (the swing takes 0.7 s)', calm['shown'] and calm['fov'] == 48 and not lively['shown'] and lively['fov'] > 48, f'reduced {calm}, normal {lively}')
+
+        # A browser that refuses the clipboard: the fallback must give the keyboard back to the button.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK + "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });")
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(1500)
+        pg.click('#ab-copy')
+        pg.wait_for_timeout(400)
+        on = pg.evaluate('document.activeElement && document.activeElement.id')
+        said = pg.inner_text('#ab-say')
+        check('T17 when the clipboard is refused the fallback says so or copies, and the keyboard stays on "Copy the prompt"', on == 'ab-copy' and (said.startswith('Copied') or said.startswith('Could not copy')), f'focus {on!r}, said {said!r}')
+        ctx.close()
+
+        # The real pointer lock (the tests above run without it): opening his page lets go of the pointer; the X asks for it back, and a browser that refuses a re-lock this soon gets the start card instead.
+        ctx, pg, logs = open_page(browser)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        was = info(pg)['looking']
+        for _ in range(3):
+            pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(900)
+        i4 = info(pg)
+        free = pg.evaluate('document.pointerLockElement === null')
+        check('T17 with the pointer locked, a click on him opens the page, lets go of the pointer and holds the start button for a moment', was == 'locked' and pg.evaluate('__pp.page().shown') and free and i4['looking'] == 'idle' and pg.evaluate("document.getElementById('go').disabled"), f"was {was}, {i4['looking']}, free {free}")
+        pg.click('#ab-close')
+        pg.wait_for_timeout(400)
+        check('T17 the X within 1.5 s of that cannot get the pointer back, so the start card is up (and its button waits, then works)', not pg.evaluate('__pp.page().shown') and vis('#card') and info(pg)['looking'] == 'idle', f"{info(pg)['looking']}, card {vis('#card')}")
+        pg.wait_for_timeout(1700)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        for _ in range(3):
+            pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1700)
+        pg.click('#ab-close')
+        pg.wait_for_timeout(600)
+        check('T17 the X after the wait asks for the pointer and gets it: no page, no start card, looking again', not pg.evaluate('__pp.page().shown') and not vis('#card') and info(pg)['looking'] == 'locked', f"{info(pg)['looking']}, card {vis('#card')}")
+        check('T17 no console errors or warnings with the real lock', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

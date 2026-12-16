@@ -5,6 +5,7 @@ import { ABOUT, TIMELINE, ABOUT_MD, SITE, agentPrompt } from './content.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const PPY = 48; // px per year on the road
+const ROAD_MIN = 480; // px: the least width of the timeline that still holds a card on each side of the road
 const NARROW = matchMedia('(max-width:899px), (max-aspect-ratio:5/4)'); // the same query as the CSS: a bottom sheet, no beam
 
 function h(tag, attrs = {}, ...kids) {
@@ -20,7 +21,8 @@ function svg(tag, attrs = {}, ...kids) {
   return e;
 }
 
-async function copyText(text) {
+// `back`: the button that asked; the fallback borrows focus for a moment and gives it back.
+async function copyText(text, back) {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -32,6 +34,7 @@ async function copyText(text) {
   let ok = false;
   try { ok = document.execCommand('copy'); } catch { /* refused */ }
   t.remove();
+  back?.focus();
   return ok;
 }
 
@@ -52,7 +55,7 @@ function fillAbout(pane) {
     right.append(h('div', { class: 'card2' },
       h('h2', {}, 'Read it as a file'),
       h('p', { class: 'help' }, 'The same facts, written for people and for AI assistants.'),
-      h('a', { class: 'btn key', id: 'ab-file', href: `${SITE}/about.md`, target: '_blank', rel: 'noopener noreferrer' }, 'about.md ↗'),
+      h('a', { class: 'btn', id: 'ab-file', href: `${SITE}/about.md`, target: '_blank', rel: 'noopener noreferrer' }, 'about.md ↗'),
     ));
   }
   const prompt = agentPrompt();
@@ -60,7 +63,7 @@ function fillAbout(pane) {
   const copy = h('button', { class: 'key', id: 'ab-copy', type: 'button' }, 'Copy the prompt');
   let timer = 0;
   copy.addEventListener('click', async () => {
-    const ok = await copyText(prompt);
+    const ok = await copyText(prompt, copy);
     say.textContent = ok ? 'Copied. Paste it into your assistant.' : 'Could not copy. Select the text above and copy it.';
     clearTimeout(timer);
     timer = setTimeout(() => { say.textContent = ''; }, 4000);
@@ -75,14 +78,14 @@ function fillAbout(pane) {
   pane.append(left, right);
 }
 
-// A small top-down car, pointing up the road: the end of 2026 is where it stands.
+// A small top-down car, pointing up the road: the end of 2026 is where it stands. Its colours are in screens.css.
 function car(x, y) {
-  const r = (a, b, w, hh, rx, fill, extra = {}) => svg('rect', { x: a, y: b, width: w, height: hh, rx, fill, ...extra });
-  return svg('g', { transform: `translate(${x},${y}) scale(1.15)`, stroke: '#2a2238', 'stroke-width': '2.5', 'stroke-linejoin': 'round', class: 'car' },
-    r(-19, -24, 6, 14, 2, '#2a2238'), r(13, -24, 6, 14, 2, '#2a2238'), r(-19, 10, 6, 14, 2, '#2a2238'), r(13, 10, 6, 14, 2, '#2a2238'),
-    r(-15, -32, 30, 64, 11, '#e84a5f'),
-    r(-11, -17, 22, 10, 3, '#d3ebff'), r(-11, -5, 22, 13, 3, '#c93a4d'), r(-11, 12, 22, 8, 3, '#d3ebff'),
-    r(-12, -33, 7, 4, 1, '#ffc93d', { 'stroke-width': '1.5' }), r(5, -33, 7, 4, 1, '#ffc93d', { 'stroke-width': '1.5' }),
+  const r = (a, b, w, hh, rx, cls) => svg('rect', { x: a, y: b, width: w, height: hh, rx, class: cls });
+  return svg('g', { transform: `translate(${x},${y}) scale(1.15)`, class: 'car' },
+    r(-19, -24, 6, 14, 2, 'wheel'), r(13, -24, 6, 14, 2, 'wheel'), r(-19, 10, 6, 14, 2, 'wheel'), r(13, 10, 6, 14, 2, 'wheel'),
+    r(-15, -32, 30, 64, 11, 'paint'),
+    r(-11, -17, 22, 10, 3, 'glass'), r(-11, -5, 22, 13, 3, 'roof'), r(-11, 12, 22, 8, 3, 'glass'),
+    r(-12, -33, 7, 4, 1, 'lamp'), r(5, -33, 7, 4, 1, 'lamp'),
   );
 }
 
@@ -94,13 +97,15 @@ function fillTimeline(pane) {
   const links = svg('svg', { class: 'tl-links', 'aria-hidden': 'true', focusable: 'false' });
 
   const bushes = [];
-  for (let ty = 40; ty < H - 20; ty += 78) for (const x of [13, 147]) bushes.push(svg('circle', { cx: x, cy: ty + 10, r: 8, fill: '#5fbf7a', stroke: '#2a2238', 'stroke-width': 2 }));
-  const road = svg('svg', { class: 'road', viewBox: `0 0 160 ${H}`, height: H, 'aria-hidden': 'true', focusable: 'false' },
-    svg('rect', { class: 'grass', x: 20, y: 0, width: 16, height: H, stroke: '#2a2238', 'stroke-width': 2 }),
-    svg('rect', { class: 'grass', x: 124, y: 0, width: 16, height: H, stroke: '#2a2238', 'stroke-width': 2 }),
-    svg('rect', { class: 'asphalt', x: 36, y: 0, width: 88, height: H, stroke: '#2a2238', 'stroke-width': 2 }),
-    svg('path', { d: `M44 0V${H}M116 0V${H}`, stroke: '#fff', 'stroke-width': 3 }),
-    svg('path', { d: `M80 0V${H}`, stroke: '#ffc93d', 'stroke-width': 4, 'stroke-dasharray': '16 12' }),
+  // Bushes run on well past the road's drawn length: a grid that grows (cards that wrap) is clipped to its own height.
+  for (let ty = 40; ty < H + 700; ty += 78) for (const x of [13, 147]) bushes.push(svg('circle', { class: 'bush', cx: x, cy: ty + 10, r: 8 }));
+  const road = svg('svg', { class: 'road', width: 160, height: H, 'aria-hidden': 'true', focusable: 'false' },
+    svg('rect', { class: 'grass', x: 20, y: 0, width: 16 }),
+    svg('rect', { class: 'grass', x: 124, y: 0, width: 16 }),
+    svg('rect', { class: 'asphalt', x: 36, y: 0, width: 88 }),
+    svg('line', { class: 'lane', x1: 44, y1: 0, x2: 44, y2: '100%' }),
+    svg('line', { class: 'lane', x1: 116, y1: 0, x2: 116, y2: '100%' }),
+    svg('line', { class: 'centre', x1: 80, y1: 0, x2: 80, y2: '100%' }),
     ...bushes,
     car(80, y(TIMELINE.now)),
   );
@@ -112,7 +117,7 @@ function fillTimeline(pane) {
   for (const s of [...TIMELINE.stops].sort((p, q) => q.from - p.from)) {
     const to = s.to ?? TIMELINE.now;
     const solidTo = Math.min(to, TIMELINE.now);
-    const bar = h('i', { class: `bar ${s.kind}`, style: `top:${y(solidTo)}px;height:${y(s.from) - y(solidTo)}px` });
+    const bar = h('i', { class: `bar ${s.kind}${s.approx ? ' future' : ''}`, style: `top:${y(solidTo)}px;height:${y(s.from) - y(solidTo)}px` });
     grid.append(bar);
     if (to > TIMELINE.now) grid.append(h('i', { class: `bar ${s.kind} future`, style: `top:${y(to)}px;height:${y(TIMELINE.now) - y(to)}px` }));
     const el = h('div', { class: `stop ${s.kind}` }, h('b', {}, s.name), h('span', {}, s.line), h('span', {}, s.dates));
@@ -129,7 +134,7 @@ function fillTimeline(pane) {
   // Stand every card beside its bar, and push it down only as far as the card above needs; then tie it to its bar.
   function layout() {
     if (!grid.clientWidth) return; // not shown
-    const narrow = grid.clientWidth < 560;
+    const narrow = grid.clientWidth < ROAD_MIN; // too little room for a card, the road and a card: a plain list
     grid.toggleAttribute('data-narrow', narrow);
     links.replaceChildren();
     if (narrow) { grid.style.height = ''; return; }
@@ -152,7 +157,6 @@ function fillTimeline(pane) {
     }
     grid.style.height = `${low}px`;
     road.setAttribute('height', low);
-    road.setAttribute('viewBox', `0 0 160 ${low}`);
   }
   new ResizeObserver(layout).observe(grid);
   return { layout };

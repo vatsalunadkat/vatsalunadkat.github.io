@@ -51,10 +51,11 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false,
-    screen: null, swing: 0, ret: 0, before: null, frame: null, // the page that is open, and the camera swing to and from it
+    screen: null, swing: 0, ret: 0, before: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
   const FOV = eyes.fov;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view jumps to his face instead of swinging
   const FOV_PAGE = 48; // the close shot while his page is open
 
   const linkOf = (part) => LINKS.find((l) => `link-${l.id}` === part);
@@ -163,10 +164,20 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
 
   // ---- Keys.
   window.addEventListener('keydown', (e) => {
-    if (!ready() || e.repeat || e.ctrlKey || e.metaKey || e.altKey || s.screen) return;
+    if (!ready() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (s.screen) {
+      // Once his page is up it takes its own keys; Esc before that (the view is still swinging round) backs out of it.
+      if (e.code !== 'Escape' || screens.isOpen()) return;
+      closeAbout();
+    }
     if (e.code === 'KeyC') setMode(s.mode === 'fp' ? 'chase' : 'fp');
     else if (e.code === 'KeyF') { s.fps = !s.fps; ui.fps.hidden = !s.fps; }
     else if (e.code === 'Escape' && s.looking === 'drag') { s.looking = 'idle'; drag = null; refresh(); }
+    // Esc closed his page: the start card is up, so the keyboard goes back to its button.
+    if (e.code === 'Escape' && s.refocus) {
+      s.refocus = false;
+      if (s.looking === 'idle' && !ui.go.disabled) ui.go.focus();
+    }
   });
 
   function setMode(m) {
@@ -222,6 +233,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     if (!s.screen) return;
     s.screen = null;
     s.ret = 0.6;
+    s.refocus = !viaClick;
     driver.faceYou(false);
     refresh();
     if (viaClick && s.looking === 'idle') start();
@@ -280,7 +292,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
   // The close shot: from where she was looking to his face (and back), with the lens drawing in.
   function swing(dt) {
     if (s.screen) {
-      s.swing = Math.min(1, s.swing + dt / 0.7);
+      s.swing = calm.matches ? 1 : Math.min(1, s.swing + dt / 0.7);
       const e = easeInOut(s.swing);
       s.yaw = s.before.yaw + (s.frame.yaw - s.before.yaw) * e;
       s.pitch = s.before.pitch + (s.frame.pitch - s.before.pitch) * e;
@@ -290,7 +302,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
       screens.update();
     } else if (s.ret > 0) {
       s.ret = Math.max(0, s.ret - dt);
-      const done = s.ret === 0;
+      const done = s.ret === 0 || calm.matches;
+      if (done) s.ret = 0;
       s.yaw = done ? s.before.yaw : damp(s.yaw, s.before.yaw, 12, dt);
       s.pitch = done ? s.before.pitch : damp(s.pitch, s.before.pitch, 12, dt);
       eyes.fov = done ? FOV : damp(eyes.fov, FOV, 12, dt);
@@ -332,6 +345,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
+    if (s.screen) s.frame = frameOf(); // a window that changes shape while his page is open (side sheet or bottom sheet): frame him again
   }
 
   refresh();
