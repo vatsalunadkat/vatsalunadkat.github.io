@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util.js';
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors } from './interior.js';
+import { projectsCover } from './covers.js';
 
 const FLOOR = 0.27;
 // His left hand sits where the nine on a clock face would be, a quarter turn from the top toward his side. The
@@ -200,6 +201,20 @@ export function buildDriver(body, interior) {
 // The lettering on a cover: gold on the cover's own colour, a framed plaque at the far end of the cover (her hands lie on the
 // near part, and her fingertips stop short of it), set so that it reads upright from her seat. It lies a hair above the cover and takes no depth, so it cannot
 // fight the cover for the pixel.
+// The art over the whole top cover (people.js lays it, covers.js draws it): opaque, a hair above the cover and under the plaque, so it
+// cannot fight either for the pixel, and it takes the shadows the cover takes.
+function coverArt(w, d, top, colour, dark) {
+  const art = new THREE.Mesh(
+    new THREE.PlaneGeometry(w - 0.012, d - 0.012),
+    std('#ffffff', 0.7, 0, { map: projectsCover(colour, dark), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+  );
+  art.name = 'cover-art';
+  art.receiveShadow = true;
+  art.rotation.x = -Math.PI / 2; // its top edge toward the windscreen, like the plaque
+  art.position.set(0, top + 0.0003, 0);
+  return art;
+}
+
 function coverTitle(text, top, z) {
   const W = 0.12, H = 0.05;
   const tex = canvasTexture(768, 320, (g, w, h) => {
@@ -252,7 +267,10 @@ export function buildPassenger(body) {
     book.add(leaf);
     box(w, h, d, std(colour, 0.8), 0, 0, 0, leaf);
     box(w - 0.01, h - 0.004, d - 0.01, std('#efe6d0', 0.9), 0.006, 0, 0, leaf); // the pages, a little in from the cover
-    if (title) leaf.add((plaque = coverTitle(title, h / 2, -0.09))); // after the cover and the pages: the cover stays the leaf's first child
+    if (title) {
+      leaf.add(coverArt(w, d, h / 2, colour, '#54183a')); // after the cover and the pages: the cover stays the leaf's first child
+      leaf.add((plaque = coverTitle(title, h / 2, -0.09)));
+    }
     coverTop += h;
   }
   book.updateWorldMatrix(false, false);

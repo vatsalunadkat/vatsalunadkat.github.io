@@ -1,4 +1,4 @@
-# Passenger princess
+# Ride along with Vatsal
 
 A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless straight road through a Swedish pine forest.
 

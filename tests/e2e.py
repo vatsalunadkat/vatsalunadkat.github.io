@@ -897,6 +897,21 @@ def run(p):
             return sum(cols), reach, sixths
 
         seat, reach, sixths = seat_title(pg, view['at'], '') if view else (0, 0, [0] * 6)
+
+        # The top cover is a picture, not a plain colour: from her seat the red rally car on its plate shows between her fingers.
+        def seat_car(page, at, tag):
+            """Red pixels (the car) in the window below the title, as she sees it from her seat."""
+            page.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
+            for _ in range(3):
+                page.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1] - 0.02:.4f}, {at[2] + 0.05:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            page.wait_for_timeout(250)
+            png = page.screenshot(path=os.path.join(SHOTS, f't13-the-cover-art-from-her-seat{tag}.png'))
+            page.evaluate("document.getElementById('dot').style.visibility = ''; __pp.look(0, 0); __pp.step(1/60)")
+            win = Image.open(io.BytesIO(png)).convert('RGB').crop((720 - 160, 450 - 135, 720 + 180, 450 + 295)).tobytes()
+            return sum(1 for i in range(0, len(win), 3) if win[i] > 170 and win[i + 1] < 110 and 60 < win[i + 2] < 140)
+
+        car_px = seat_car(pg, view['at'], '') if view else 0
+        check('T13 the top book has a picture on its cover, not a plain colour: the red rally car shows from her seat (at least 300 red pixels, 700 or more seen)', car_px >= 300, f'{car_px} red pixels')
         check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,695 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
               seat >= 1500 and reach >= 170 and min(sixths) >= 150, f'{seat} gold pixels, {reach} across, sixths {sixths}')
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
