@@ -7,6 +7,7 @@
 // here on a canvas that draws nothing, must draw the frame and the rods once, on its body, with no other bar.
 // The numbers are in metres, written here in full: they are what the eye sees (a bar is two centimetres across,
 // the frame three).
+import './look.mjs'; // first: it sets the look that src/util.js reads when it loads
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import * as THREE from 'three';
@@ -215,7 +216,6 @@ test('the rods are whole: every triangle faces out of its rod, and none of it is
 // ---- What the car draws. The car is built here the way the page builds it, on a canvas that draws nothing (the
 // paint on its textures is no part of this), and read back: these tests look at what the car shows, not at how
 // src/car.js is written. The page merges the car's static meshes afterwards; that is left out here.
-globalThis.location = { search: '' }; // src/util.js reads the page's address when it loads
 const quiet = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'length' ? 0 : quiet()), apply: () => quiet(), set: () => true });
 globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => quiet() }) };
 const { buildCar } = await import('../src/car.js');

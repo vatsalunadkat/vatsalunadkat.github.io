@@ -325,5 +325,5 @@ export function buildPassenger(body) {
     meshes.forEach((m, i) => { m.material.side = sides[i]; });
     return { sink, float };
   }
-  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit };
+  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit, seatX: x0 };
 }

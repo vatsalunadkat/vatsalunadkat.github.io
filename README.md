@@ -14,6 +14,7 @@ Play it: <https://vatsalunadkat.github.io/>
 npm ci
 npm run build        # writes dist/index.html and dist/favicon.png
 uv run --with playwright --with pillow python tests/e2e.py   # needs Google Chrome
+# The node tests that build geometry (tiles, rear, doormirror) run under the page's default look; PP_STYLE=low (or toon, paint) runs them under another.
 node tests/tiles.mjs   # no browser: a shape on a repeating canvas tile comes out the same in every copy
 node tests/drive.mjs   # no browser: the driving model (wheel, heading, lane, speed) is consistent and steady at any frame rate
 node tests/rear.mjs   # no browser: the rear window's frame follows the glass's edge, every bar ends inside it and stays under the glass along its whole length, and the built car draws them once, on its body, with no other bar

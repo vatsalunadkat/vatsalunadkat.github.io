@@ -15,7 +15,7 @@ export const HIT_LAYER = 3; // invisible hit volumes for the clickable parts
 // the pod: the switch panel by his knee and the defroster slot. 8-straight-ahead.jpg sets the layout of the rest
 // of the cabin, and a control that only another picture shows is added where that picture has it: the owner later asked
 // for the face on her side to be as in 6-top-down.jpg and 8-straight-ahead.jpg, so it carries a row of four toggles and a
-// knob under the gauges, the glove box (a lid in a raised frame, hinged at its foot) and a round vent.
+// knob under the gauges and the glove box (a long lid in a raised frame, hinged at its foot, centred on her seat).
 const C = {
   shell: '#34312e', panel: '#3e3a37', light: '#4d4945', dark: '#201e1d', black: '#151312',
   metal: '#c6c3bd', steel: '#928e87', gun: '#524e48', red: '#d42a1f', stitch: '#e8392b',
@@ -803,9 +803,10 @@ export function buildInterior(car, env) {
   rear.mesh.position.z = 0.0048;
   rv.add(rear.mesh);
 
-  // ---- The dash face on her side, as in 6-top-down.jpg and 8-straight-ahead.jpg: a row of five toggles under the gauges, the
-  // glove box (a lid in a raised frame, hinged at its foot) and a round vent. Built last: the shades are drawn in turn, so
-  // that everything built before it comes out as it did.
+  // ---- The dash face on her side, as in 6-top-down.jpg and 8-straight-ahead.jpg: a row of five toggles under the gauges and the
+  // glove box (a long lid in a raised frame, hinged at its foot, centred on her seat). Built late: the shades are drawn in turn, so
+  // that everything built before it comes out as it did, and what is built after it (the pod's lamp housing and button, below)
+  // takes different draws when a part here is added or taken away, as it did when the round vent went.
   // The face leans back from the driver: 0.014 m over 0.2 m. These put a part on it: `x` across, `y` up the face, `w` out of it.
   const FA = Math.atan(0.07);
   const faceUp = V(0, Math.cos(FA), -Math.sin(FA));
@@ -833,9 +834,9 @@ export function buildInterior(car, env) {
   for (const x of [PX - 0.1315, PX + 0.1315]) onDash(cabin, cyl(0.003, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
 
   // The glove box: a raised frame round a black pocket, and the lid, a piece of its own (live) hinged at the pocket's floor.
-  const BX = 0.3;
+  const BX = 0.38; // centred on her seat (people.js: x0)
   const BY = 0.7425;
-  const LID_W = 0.27;
+  const LID_W = 0.42;
   const LID_H = 0.085;
   const BAR = 0.024;
   const DEEP = 0.026; // how far the frame stands out of the face; the lid's front is flush with it
@@ -874,14 +875,6 @@ export function buildInterior(car, env) {
   gloveHit.layers.set(HIT_LAYER);
   gloveHit.userData.part = 'glovebox';
   body.add(gloveHit);
-
-  // A round vent at the end of the face, with its vanes.
-  const VX = 0.545;
-  const VY = 0.745;
-  onDash(cabin, cyl(0.031, 0.01, 20), C.panel, VX, VY, 0.005, { round: true, edge: true });
-  onDash(cabin, cyl(0.025, 0.006, 20), C.black, VX, VY, 0.0095, { round: true });
-  cabin.add(new THREE.TorusGeometry(0.0285, 0.003, 5, 20), C.steel, { at: onFace(VX, VY, 0.009).toArray(), quat: FQ, metal: true });
-  for (const dy of [-0.011, 0, 0.011]) onDash(cabin, chamfer(0.042, 0.004, 0.005, 0.001), C.gun, VX, VY + dy, 0.0125, { metal: true });
 
   // The pod's two small round parts in picture 6: a red lamp up beside the oil gauge, and a blank black button between the big dials.
   const LAMP = { x: -0.199, y: 0.902 };

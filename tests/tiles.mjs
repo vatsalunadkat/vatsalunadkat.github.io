@@ -4,9 +4,8 @@
 // copies must come out the same, or the tile has a seam. wrapped() makes sure of it: every copy starts
 // from the same place in the random stream, so a shape that draws random numbers is the same shape in
 // each copy, and the numbers drawn after it do not depend on how many copies there were.
+import './look.mjs'; // first: it sets the look that src/util.js reads when it loads
 import assert from 'node:assert/strict';
-
-globalThis.location = { search: '' }; // util.js reads the page's address when it loads
 const { rng } = await import('../src/util.js');
 const { wrapped } = await import('../src/tile.js');
 globalThis.document = { createElement: () => ({ getContext: () => ({}) }) }; // src/world.js is only read here, not built

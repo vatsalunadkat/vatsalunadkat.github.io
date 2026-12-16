@@ -316,7 +316,7 @@ async function run(renderer) {
         }
       });
       const m = (a) => a.toArray().map((x) => Math.round(x * 1e4) / 1e4);
-      return { open: r2(look.gloveOpen()), hinge: m(car.body.worldToLocal(interior.glove.getWorldPosition(new THREE.Vector3()))), lid: { min: m(lo), max: m(hi) } };
+      return { open: r2(look.gloveOpen()), her: passenger.seatX, hinge: m(car.body.worldToLocal(interior.glove.getWorldPosition(new THREE.Vector3()))), lid: { min: m(lo), max: m(hi) } };
     },
     freeze: (b) => { frozen = !!b; },
     step: (seconds) => { for (let n = Math.round(seconds * 60); n > 0; n--) simulate(1 / 60); render(); },
