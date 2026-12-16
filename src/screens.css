@@ -80,3 +80,88 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .tl-grid[data-narrow] .road,.tl-grid[data-narrow] .yr,.tl-grid[data-narrow] .bar,.tl-grid[data-narrow] .tl-links{display:none}
 .tl-grid[data-narrow] .stop{position:static;width:auto;text-align:left}
 @media (prefers-reduced-motion:no-preference){.sheet{animation:rise .25s ease-out}@keyframes rise{from{transform:translateY(12px);opacity:0}}}
+/* The shelf of project books and the open book. The covers and pages are objects: paper and printed art keep their own colours
+   in the light and in the dark; the buttons, labels and outlines around them take the look's tokens. */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#shelf{position:fixed;inset:0;z-index:5;pointer-events:none}
+#shelf[hidden]{display:none}
+#shelf .scrim{position:absolute;inset:0;pointer-events:auto;background:rgba(42,34,56,.3)} /* lighter than the look's scrim, so her hands and the lifted books stay readable */
+#projects{position:absolute;inset:0;pointer-events:none;--bw:clamp(176px,min(28vw,44vh),380px)}
+#projects:focus{outline:none}
+#sh-stage{position:absolute;inset:0;pointer-events:none}
+.book{position:absolute;left:50%;top:46%;width:var(--bw);height:calc(var(--bw)*1.36);margin:0;padding:0;border:0;border-radius:14px;background:none;color:#2a2238;font:inherit;text-align:left;cursor:pointer;pointer-events:auto;
+  display:grid;grid-template-columns:12% minmax(0,1fr);
+  transform:translate(-50%,-50%) translateX(calc(var(--r,0)*var(--bw)*1.22)) scale(max(.4,calc(1 - .28*var(--r,0)*var(--r,0))));
+  box-shadow:5px 5px 0 #fffdf6,5px 5px 0 2px var(--edge),10px 10px 0 #fffdf6,10px 10px 0 2px var(--edge);transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .35s,visibility 0s}
+.book.far{opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .35s,visibility 0s .35s} /* a shelf of more than three keeps only the middle book and its two neighbours in sight */
+.book.jump{transition:none}
+.book:focus-visible{outline:3px solid var(--chk);outline-offset:14px}
+.book .spine{position:relative;background:var(--spine);border:2px solid var(--edge);border-right:0;border-radius:14px 0 0 14px}
+.book .spine::before,.book .spine::after{content:"";position:absolute;left:0;right:0;height:4%;background:#ffc93d;border-block:2px solid var(--edge)}
+.book .spine::before{top:9%}.book .spine::after{bottom:9%}
+.book .face{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:4%;padding:7% 7% 6%;background:var(--cover);border:2px solid var(--edge);border-radius:0 14px 14px 0}
+.book .art{display:block;min-height:0;overflow:hidden;border:2px solid var(--edge);border-radius:12px;background:#fffdf6}
+.book .art svg{display:block;width:100%;height:100%}
+.book .plate{display:grid;gap:2px;padding:6px 8px 7px;text-align:center;background:#fffdf6;border:2px solid var(--edge);border-radius:12px}
+.book .plate b{font:800 clamp(17px,calc(var(--bw)*.088),34px)/1.05 "Fraunces","Iowan Old Style","Palatino Linotype",Georgia,serif;text-wrap:balance}
+.book .plate i{font:600 clamp(12px,calc(var(--bw)*.042),16px)/1.3 var(--rounded);font-style:normal;color:#5b5368;text-wrap:balance}
+.ribbon{position:absolute;top:-14px;right:11%;width:22px;height:62px;background:var(--edge);clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%)}
+.ribbon span{position:absolute;inset:2px 2px 3px;background:var(--paint);clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%)}
+.arrow{position:absolute;top:calc(46% - 30px);z-index:2;width:60px;height:60px;padding:0;border-radius:50%;display:grid;place-items:center;pointer-events:auto}
+#sh-prev{left:clamp(8px,3.4vw,50px)}#sh-next{right:clamp(8px,3.4vw,50px)}
+.arrow svg{width:28px;height:28px;stroke:currentColor;stroke-width:3.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.pill{position:absolute;left:50%;transform:translateX(-50%);margin:0;padding:4px 14px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:700;pointer-events:none;text-align:center;max-width:calc(100% - 24px)}
+#sh-status{top:calc(46% + var(--bw)*.68 + 28px);white-space:nowrap}
+.pill.keys{bottom:max(12px,4vh)}
+.pill kbd{font:800 12px/1.5 var(--rounded);margin:0 2px 0 6px;padding:0 4px;border:2px solid var(--edge);border-radius:6px;background:var(--bg)}
+.pill .in-book{display:none}
+.is-open .pill .on-shelf{display:none}.is-open .pill .in-book{display:inline}
+@media (max-height:520px){.pill.keys{bottom:auto;top:12px;left:12px;transform:none}} /* a short window: under the label there is no room */
+.is-open .pill.keys{left:auto;right:max(16px,2vw);transform:none;top:auto;bottom:12px} /* the ribbon hangs from the middle of the book */
+.is-open #sh-status{top:12px}
+.x.round{position:absolute;right:max(16px,2vw);top:max(16px,3vh);z-index:3;width:48px;height:48px;padding:0;border-radius:50%;display:grid;place-items:center;pointer-events:auto}
+.open{position:absolute;left:50%;top:50%;width:min(1180px,calc(100% - 2*(clamp(8px,3.4vw,50px) + 72px)));height:min(700px,calc(100% - 100px));transform:translate(-50%,-50%);padding:12px;
+  background:var(--cover);border:2px solid var(--edge);border-radius:22px;box-shadow:var(--float);pointer-events:auto}
+.open[hidden]{display:none}
+.open::after{content:"";position:absolute;left:calc(50% - 10px);bottom:-46px;width:20px;height:84px;background:var(--paint);border:2px solid var(--edge);border-top:0;clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%)}
+/* The pages are paper: the tokens go back to their day values inside them, so the text and the link buttons read the same in the dark. */
+.pages{--fg:#2a2238;--mut:#5b5368;--edge:#2a2238;--panel:#fff;--line:#e3dcd3;--chk:#2a48a0;--kbg:#ffefb8;--kfg:#5e3f00;position:relative;height:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  background:#fffdf6;color:var(--fg);border:2px solid var(--edge);border-radius:12px;overflow:hidden}
+.pages::after{content:"";position:absolute;left:calc(50% - 1px);top:0;bottom:0;width:2px;background:var(--line);pointer-events:none}
+.page{min-height:0;overflow:auto;padding:20px 26px;display:grid;gap:12px;align-content:start}
+.page:focus-visible{outline:3px solid var(--chk);outline-offset:-6px}
+.page h1{margin:0;font-size:28px;line-height:1.15;font-weight:800}
+.page h2{margin:6px 0 0;font-size:19px;line-height:1.3;font-weight:800}
+.page p{margin:0;font-size:16px;line-height:1.5}
+.page .sub{color:var(--mut)}
+.page ul{margin:0;padding-left:22px;display:grid;gap:8px;font-size:16px;line-height:1.45}
+.read .tag{justify-self:start;padding:2px 12px;border:2px solid var(--edge);border-radius:999px;font:700 13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip2{padding:2px 12px;border:2px solid var(--edge);border-radius:999px;background:var(--kbg);color:var(--kfg);font-size:13px;line-height:1.5;font-weight:800}
+.shot{margin:0;display:grid;gap:6px}
+.shot img{display:block;width:100%;height:auto;border:2px solid var(--edge);border-radius:12px;background:#15122a}
+.shot.phone img{height:260px;object-fit:contain}
+.shot figcaption{font-size:14px;color:var(--mut)}
+.links{display:grid;gap:10px}
+.links .btn{justify-self:stretch;justify-content:space-between}
+.links .btn.key{border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
+.links .btn.key:active{transform:translateY(3px);box-shadow:none}
+.out{font-size:17px}
+@media (max-width:899px),(max-aspect-ratio:5/4){
+  #projects{--bw:clamp(176px,min(62vw,36vh),300px)}
+  .book:not([aria-current="true"]){opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .35s,visibility 0s .35s} /* one book at a time */
+  .arrow{top:calc(46% - 24px);width:48px;height:48px}
+  #sh-prev{left:8px}#sh-next{right:8px}
+  .open{left:8px;right:8px;top:64px;bottom:8px;width:auto;height:auto;transform:none}
+  .open::after{display:none}
+  .pages{display:block;overflow:auto}
+  .pages::after{display:none}
+  .page{overflow:visible}
+  .is-open .arrow{top:8px;width:48px;height:48px}
+  .is-open #sh-prev{left:8px}.is-open #sh-next{left:64px;right:auto}
+  .is-open #sh-status{top:8px;left:120px;right:64px;margin-inline:auto;transform:none;width:fit-content;max-width:none;min-height:48px;display:grid;align-content:center;padding:2px 10px;font-size:13px;line-height:1.25;white-space:normal;text-wrap:balance}
+  .is-open .pill.keys{display:none}
+  .pill .more{display:none}
+  .x.round{right:8px;top:8px}
+}
+@media (prefers-reduced-motion:reduce){.book,.book.far,.book:not([aria-current="true"]){transition:none}}
