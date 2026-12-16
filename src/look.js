@@ -17,7 +17,8 @@ const PRESS_DEPTH = 0.0045; // m
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
 // driver: { hits, face, faceYou }, the person who looks at you when you click him; the About page opens from him (attach(screens)).
-export function buildLook({ canvas, body, scene, interior, car, ui, driver, ready = () => true }) {
+// books: { hits, lift, spot }, the pile in her lap; the shelf of projects opens from it (attach(screens, shelf)).
+export function buildLook({ canvas, body, scene, interior, car, ui, driver, books, ready = () => true }) {
   // ---- The eyes: a neck pivot in the body, pitch on a child joint, the eye ahead of it.
   const neck = new THREE.Group();
   neck.position.set(0.38, 1.0, 0.62);
@@ -54,9 +55,11 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     screen: null, swing: 0, ret: 0, before: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
+  const pages = {}; // the pages that open from the car, by name: 'about' and 'projects'
   const FOV = eyes.fov;
   const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view jumps to his face instead of swinging
   const FOV_PAGE = 48; // the close shot while his page is open
+  const FOV_BOOKS = 58; // and while the books are up
 
   const linkOf = (part) => LINKS.find((l) => `link-${l.id}` === part);
   const pressed = {}; // arcade button id -> seconds of its press left
@@ -78,9 +81,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     ui.cam.textContent = s.mode === 'fp' ? 'Behind the car' : 'Passenger seat';
     const link = linkOf(s.hovered);
     const talk = s.hovered === 'driver';
-    ui.tip.hidden = s.hovered !== 'switch' && !link && !talk;
-    ui.tipText.textContent = link ? `Open ${link.label}` : talk ? 'Talk to him' : 'Change camera';
-    ui.tipKey.hidden = !!link || talk;
+    const read = s.hovered === 'books';
+    ui.tip.hidden = s.hovered !== 'switch' && !link && !talk && !read;
+    ui.tipText.textContent = link ? `Open ${link.label}` : talk ? 'Talk to him' : read ? 'Open the projects' : 'Change camera';
+    ui.tipKey.hidden = !!link || talk || read;
     if (!ui.tip.hidden) placeTip();
     canvas.style.cursor = s.mode === 'fp' && s.looking === 'drag' && s.hovered ? 'pointer' : '';
   }
@@ -168,8 +172,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     if (!ready() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (s.screen) {
       // Once his page is up it takes its own keys; Esc before that (the view is still swinging round) backs out of it.
-      if (e.code !== 'Escape' || screens.isOpen()) return;
-      closeAbout();
+      if (e.code !== 'Escape' || pages[s.screen].isOpen()) return;
+      closePage();
     }
     if (e.code === 'KeyC') setMode(s.mode === 'fp' ? 'chase' : 'fp');
     else if (e.code === 'KeyF') { s.fps = !s.fps; ui.fps.hidden = !s.fps; }
@@ -201,12 +205,26 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit, ...interior.arcade.hits, ...driver.hits];
+  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.switchHit, ...interior.arcade.hits, ...driver.hits, ...books.hits];
   const CENTRE = new THREE.Vector2(0, 0);
 
   // His page: he turns to you, the view closes in on his face, and the page opens from his glasses.
   const wp = new THREE.Vector3();
-  function frameOf() {
+  // The close shot for the page that is open: yaw, pitch and the lens.
+  const frameOf = () => (s.screen === 'projects' ? frameBooks() : frameFace());
+  // The books are raised in front of her: she looks at them, a little above the middle of the screen's lower half, where the shelf leaves them room.
+  function frameBooks() {
+    eyes.updateWorldMatrix(true, false);
+    body.updateWorldMatrix(true, false);
+    const d = books.spot().sub(body.worldToLocal(eyes.getWorldPosition(wp)));
+    const tv = Math.tan(deg(FOV_BOOKS) / 2);
+    return {
+      yaw: clamp(Math.atan2(d.x, -d.z), -YAW_MAX, YAW_MAX),
+      pitch: clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(-0.5 * tv), PITCH_MIN, PITCH_MAX),
+      fov: FOV_BOOKS,
+    };
+  }
+  function frameFace() {
     // The yaw and pitch that put his face where the page leaves room for it: left of the sheet, or above a bottom sheet.
     eyes.updateWorldMatrix(true, false);
     body.updateWorldMatrix(true, false);
@@ -218,29 +236,33 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     return {
       yaw: clamp(Math.atan2(d.x, -d.z) - Math.atan(tx * th), -YAW_MAX, YAW_MAX),
       pitch: clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(ty * tv), PITCH_MIN, PITCH_MAX),
+      fov: FOV_PAGE,
     };
   }
-  function openAbout() {
-    if (s.screen || !screens) return;
-    s.screen = 'about';
+  function openPage(name) {
+    if (s.screen || !pages[name]) return;
+    s.screen = name;
     s.refocus = false;
     s.swing = 0;
     s.ret = 0;
     s.before = { yaw: s.yaw, pitch: s.pitch };
     s.frame = frameOf();
-    driver.faceYou(true);
+    if (name === 'about') driver.faceYou(true);
+    else books.lift(true, calm.matches);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     tint(s.hovered, false);
     s.hovered = null;
     refresh();
   }
   // viaClick: closed with the mouse (a click is allowed to ask for the pointer again); Esc is not.
-  function closeAbout({ viaClick = false } = {}) {
+  function closePage({ viaClick = false } = {}) {
     if (!s.screen) return;
+    const was = s.screen;
     s.screen = null;
     s.ret = 0.6;
     s.refocus = !viaClick;
-    driver.faceYou(false);
+    if (was === 'about') driver.faceYou(false);
+    else books.lift(false, calm.matches);
     refresh();
     if (viaClick && s.looking === 'idle') start();
   }
@@ -250,7 +272,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'switch') setMode('chase');
-    else if (s.hovered === 'driver') openAbout();
+    else if (s.hovered === 'driver') openPage('about');
+    else if (s.hovered === 'books') openPage('projects');
     else if (linkOf(s.hovered)) {
       const link = linkOf(s.hovered);
       if (pressed[link.id] > 0) return; // still sinking from the last click: a double click is one tab, not two
@@ -302,10 +325,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
       const e = easeInOut(s.swing);
       s.yaw = s.before.yaw + (s.frame.yaw - s.before.yaw) * e;
       s.pitch = s.before.pitch + (s.frame.pitch - s.before.pitch) * e;
-      eyes.fov = FOV + (FOV_PAGE - FOV) * e;
+      eyes.fov = FOV + (s.frame.fov - FOV) * e;
       eyes.updateProjectionMatrix();
-      if (s.swing >= 0.8 && !screens.isOpen()) screens.open('about');
-      screens.update();
+      if (s.swing >= 0.8 && !pages[s.screen].isOpen()) pages[s.screen].open('about');
+      pages[s.screen].update();
     } else if (s.ret > 0) {
       s.ret = Math.max(0, s.ret - dt);
       const done = s.ret === 0 || calm.matches;
@@ -356,8 +379,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, read
 
   refresh();
   return {
-    eyes, chase, state: s, update, resize, refresh, setMode, openAbout, closeAbout,
-    attach(sc) { screens = sc; },
+    eyes, chase, state: s, update, resize, refresh, setMode, openPage, closePage,
+    attach(sc, sh) { screens = sc; pages.about = sc; pages.projects = sh; },
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),
     gloveOpen: () => easeInOut(s.gloveT),

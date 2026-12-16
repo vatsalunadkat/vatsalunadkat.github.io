@@ -1,7 +1,7 @@
 // Bundles src/main.js (three.js included) into one IIFE and inlines it into
 // src/index.html, writing dist/index.html: one file that opens anywhere.
 import { build } from 'esbuild';
-import { readFile, writeFile, mkdir, copyFile, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, copyFile, rm, readdir } from 'node:fs/promises';
 
 const result = await build({
   entryPoints: ['src/main.js'],
@@ -30,6 +30,9 @@ await mkdir('dist', { recursive: true });
 // The site's icon, a file of its own so that Google can crawl it: src/favicon.png is a 192 px
 // copy of images/icons/favicon_1.png, the icon the site has always had.
 await copyFile('src/favicon.png', 'dist/favicon.png');
+// The pictures in the project books: files of their own, loaded when a book is opened, so the page does not carry them.
+await mkdir('dist/img', { recursive: true });
+for (const f of await readdir('src/img')) await copyFile(`src/img/${f}`, `dist/img/${f}`);
 // A function replacer, so "$&" and friends inside the bundle stay literal.
 await writeFile('dist/index.html', page.replace('/*FONT*/', () => fontFace).replace('/*SCREENS*/', () => screensCss).replace('/*BUNDLE*/', () => code));
 // about.md is public, so it is written only while src/content.js says the owner agreed (ABOUT_MD); the page and the file read the same data.

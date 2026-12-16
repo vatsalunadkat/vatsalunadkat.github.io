@@ -339,8 +339,62 @@ export function buildPassenger(body) {
   // Her neck, head and hair are hidden from her own eyes (layer 1).
   p.neck.traverse((o) => o.layers.set(1));
 
+  // What a click on the pile hits: a box round the books that goes with them. Invisible; it lives on the hit layer.
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(0.21, coverTop + 0.02, 0.31), new THREE.MeshBasicMaterial());
+  hit.position.set(0, coverTop / 2, -0.01);
+  hit.layers.set(HIT_LAYER);
+  hit.userData.part = 'books';
+  book.add(hit);
+
+  // Lifting the pile: she raises the books toward her face (the shelf of projects opens from them) and her arms go with them.
+  // The arms are solved again each frame the pile moves, the way they were built: both hands keep their place on the cover.
+  const rest = { pos: book.position.clone(), rotX: book.rotation.x };
+  const LIFT = { up: 0.2, toward: 0, tilt: deg(32) }; // metres up and toward her, radians the cover tips more toward her eyes
+  const bookQ0 = book.quaternion.clone();
+  const handQ0 = { [-1]: p.arms[-1].hand.quaternion.clone(), 1: p.arms[1].hand.quaternion.clone() };
+  const elbow = V();
+  const wrist = V();
+  const turn = new THREE.Quaternion();
+  let lifted = 0; // 0 on her lap, 1 raised
+  let liftTo = 0;
+  let reach = 0; // how far a wrist is from where the hand should be (m), the worst of the two, last time the arms were solved
+  function liftBy(e) {
+    lifted = e;
+    book.position.copy(rest.pos);
+    book.position.y += LIFT.up * e;
+    book.position.z += LIFT.toward * e;
+    book.rotation.x = rest.rotX + LIFT.tilt * e;
+    book.updateMatrix();
+    reach = 0;
+    for (const s of [-1, 1]) {
+      const target = V(s * 0.079, coverTop + 0.0185, 0.096).applyMatrix4(book.matrix);
+      solveIK(shoulderOf(HER, torso, s), target, 0.26, 0.23, V(s * 0.65, -0.3, 0.7).normalize(), elbow, wrist);
+      reach = Math.max(reach, wrist.distanceTo(target));
+      turn.copy(book.quaternion).multiply(bookQ0.clone().invert()).multiply(handQ0[s]);
+      p.setArm(s, elbow, wrist, turn);
+    }
+  }
+  // Where the middle of the top cover is when the pile is raised, in car-body space (the view is framed on it).
+  function spot() {
+    const m = new THREE.Matrix4().compose(
+      rest.pos.clone().add(V(0, LIFT.up, LIFT.toward)),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rest.rotX + LIFT.tilt, book.rotation.y, 0)),
+      V(1, 1, 1),
+    );
+    return V(0, coverTop, 0).applyMatrix4(m);
+  }
+  // Raise the pile (true) or lay it back on her lap (false); `now` skips the movement (reduced motion).
+  function lift(on, now = false) {
+    liftTo = on ? 1 : 0;
+    if (now && lifted !== liftTo) liftBy(liftTo);
+  }
+
   let amp = 0;
   function update(t, dt, yaw, pitch, windowOpen) {
+    if (lifted !== liftTo) {
+      const next = damp(lifted, liftTo, 5, dt);
+      liftBy(Math.abs(next - liftTo) < 0.002 ? liftTo : next);
+    }
     p.turnHead(-yaw, pitch, 0.45);
     // Hair: a little sway always, more with the window open.
     amp = damp(amp, 0.04 + 0.32 * windowOpen, 2, dt);
@@ -422,5 +476,5 @@ export function buildPassenger(body) {
     meshes.forEach((m, i) => { m.material.side = sides[i]; });
     return { sink, float };
   }
-  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit, titleView, seatX: x0 };
+  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit, titleView, seatX: x0, hits: [hit], lift, spot, lifted: () => lifted, reach: () => reach };
 }

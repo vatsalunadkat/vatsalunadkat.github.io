@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T17, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T18, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -1522,6 +1522,251 @@ def run(p):
         after_wait = pg.evaluate("[document.getElementById('go').disabled, document.activeElement && document.activeElement.id]")
         check('T17 Esc inside the re-lock pause closes the page, and when the pause ends the keyboard is on the start button', not pg.evaluate('__pp.page().shown') and waiting[0] is True and waiting[1] != 'go' and after_wait == [False, 'go'], f'during {waiting}, after {after_wait}')
         check('T17 no console errors or warnings with the real lock', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T18'):
+        # The shelf of projects: pointing at the pile of books in her lap names it; a click raises the books (her hands go with them) and opens a shelf of
+        # three project books, moved along by two arrows or the arrow keys; a click on the middle book opens it, README on the left page, pictures and links on the right.
+        # Esc and the X take one step back; the pile goes back to her lap.
+        PILE = '(() => { const a = __pp.aimAt(0.38, 0.69, 0.3); __pp.look(a[0], a[1]); __pp.step(1/60); })()'
+
+        def ask_pile(pg, w, h):
+            for _ in range(3):
+                pg.evaluate(PILE)
+            pg.mouse.move(w // 2, h // 2)
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down()
+            pg.mouse.up()
+
+        def vis(pg, sel):
+            return pg.evaluate(f"(() => {{ const e = document.querySelector('{sel}'); return !!e && e.getClientRects().length > 0; }})()")
+
+        def mid(pg):
+            return pg.evaluate("document.querySelector('.book[aria-current=true] b').textContent")
+
+        TITLES = ['ERICK', 'JSON Object Editor', 'Rally Pioneers']
+        LINKS = {
+            'erick': [('Website', 'https://vatsalunadkat.github.io/ERICKeyboard/'), ('Google Play', 'https://play.google.com/store/apps/details?id=com.vatoo.erick'), ('Code on GitHub', 'https://github.com/vatsalunadkat/ERICKeyboard')],
+            'joe': [('Launch the web app', 'https://vatsalunadkat.github.io/json_gui/'), ('Code on GitHub', 'https://github.com/vatsalunadkat/json_gui')],
+            'rally': [('Watch the trailer', 'https://youtu.be/rrk0dRZUqbY'), ('Download the game', 'https://github.com/vatsalunadkat/RallyPioneersRacing/releases'), ('Code on GitHub', 'https://github.com/vatsalunadkat/RallyPioneersRacing')],
+        }
+        ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK)
+        rest = pg.evaluate('({ pile: __pp.pile(), page: __pp.page(), hands: __pp.hands().books })')
+        for _ in range(3):
+            pg.evaluate("(() => { const a = __pp.aimAt(0, 1.2, -5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg.mouse.move(720, 405)
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(300)
+        check('T18 a click on the road ahead opens no shelf, and in her lap the pile lies at rest (not raised, hands on it)', pg.evaluate('__pp.page().screen') is None and rest['page']['lift'] == 0 and rest['page']['reach'] <= 0.002, str(rest['page']))
+        for _ in range(3):
+            pg.evaluate(PILE)
+        pg.mouse.move(720, 405)
+        pg.evaluate('__pp.step(1/60)')
+        before = info(pg)
+        tip = pg.evaluate("(() => { const t = document.getElementById('tip'); return t.hidden ? null : t.innerText.trim(); })()")
+        check("T18 pointing at the pile of books in her lap names it ('Open the projects')", before['hovered'] == 'books' and tip == 'Open the projects', f"{before['hovered']}, tip {tip!r}")
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1700)
+        page = pg.evaluate('__pp.page()')
+        pile = pg.evaluate('__pp.pile()')
+        hands = pg.evaluate('__pp.hands().books')
+        check('T18 a click on the pile opens the shelf: the page is up, the start card is gone, the view has closed in (lens 58) and the books are fully raised',
+              page['screen'] == 'projects' and page['shown'] and page['fov'] == 58 and page['lift'] == 1 and vis(pg, '#projects') and not vis(pg, '#card'), str(page))
+        check('T18 the books rose at least 15 cm and her hands rose with them: both still lie on the top cover (within 3 mm of how they lay) and her wrists reach the cover (within 2 mm)',
+              pile[1] - rest['pile'][1] >= 0.15 and all(abs(hands['gap'][k] - rest['hands']['gap'][k]) <= 0.003 for k in hands['gap']) and page['reach'] <= 0.002,
+              f"rose {round((pile[1] - rest['pile'][1]) * 100, 1)} cm, gap {hands['gap']} (rest {rest['hands']['gap']}), reach {page['reach']}")
+        shelf = pg.evaluate("""(() => { const all = [...document.querySelectorAll('#sh-stage .book')]; const m = document.querySelector('.book[aria-current=true]'); const r = m.getBoundingClientRect();
+          return { titles: all.map((b) => b.querySelector('b').textContent), mid: m.querySelector('b').textContent, x: r.left + r.width / 2, tab0: all.filter((b) => b.tabIndex === 0).length, focus: document.activeElement === m,
+                   status: document.getElementById('sh-status').textContent, left: all[2].getBoundingClientRect().right, right: all[1].getBoundingClientRect().left, midL: r.left, midR: r.right }; })()""")
+        check('T18 the shelf holds three books (ERICK, JSON Object Editor, Rally Pioneers); ERICK is in the middle of the screen, named under it ("ERICK, 1 of 3"), the only one in the tab order, and has the keyboard',
+              shelf['titles'] == TITLES and shelf['mid'] == 'ERICK' and abs(shelf['x'] - 720) <= 2 and shelf['tab0'] == 1 and shelf['focus'] and shelf['status'] == 'ERICK, 1 of 3', str(shelf))
+        check('T18 the other two stand either side of it (Rally Pioneers on the left, JSON Object Editor on the right)', shelf['left'] < shelf['midL'] + 30 and shelf['right'] > shelf['midR'] - 30, str(shelf))
+        # The arrows and the arrow keys move along the shelf, round the end.
+        seen = []
+        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        pg.click('#sh-next'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        pg.click('#sh-prev'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        x = pg.evaluate("(() => { const r = document.querySelector('.book[aria-current=true]').getBoundingClientRect(); return [r.left + r.width / 2, document.getElementById('sh-status').textContent]; })()")
+        check('T18 the right arrow key, the left arrow key and the two arrows move along the shelf and round its end, and the book that arrives sits in the middle',
+              seen == ['JSON Object Editor', 'Rally Pioneers', 'ERICK', 'Rally Pioneers', 'ERICK', 'Rally Pioneers'] and abs(x[0] - 720) <= 2 and x[1] == 'Rally Pioneers, 3 of 3', f'{seen} {x}')
+        # A click on a book at the side brings it to the middle; a click on the one in the middle opens it.
+        pg.evaluate("(() => { const r = document.querySelector('.book[style*=\"--r: -1\"]').getBoundingClientRect(); window.__side = [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        side = pg.evaluate('window.__side')
+        pg.mouse.click(side[0], side[1])
+        pg.wait_for_timeout(600)
+        check('T18 a click on a book at the side brings it to the middle and does not open it', mid(pg) == 'JSON Object Editor' and pg.evaluate('__pp.page().book') is None, f"{mid(pg)} {pg.evaluate('__pp.page()')}")
+        pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600)
+        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
+        check('T18 (the keys still work after a click) back on ERICK', mid(pg) == 'JSON Object Editor', mid(pg))
+        pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600)
+        pg.click('.book[aria-current=true]')
+        pg.wait_for_timeout(700)
+        check('T18 a click on the book in the middle opens it', pg.evaluate('__pp.page().book') == 'erick' and mid(pg) == 'ERICK' and vis(pg, '#sh-book'), str(pg.evaluate('__pp.page()')))
+        # The open book: README on the left page, pictures and links on the right; the same for each of the three.
+        for pid, title in (('erick', 'ERICK'), ('joe', 'JSON Object Editor (Joe)'), ('rally', 'Rally Pioneers!')):
+            pg.wait_for_function("[...document.querySelectorAll('#sh-book img')].every((i) => i.complete)", timeout=10000)
+            ob = pg.evaluate("""(() => { const L = document.querySelector('#sh-book .read'), R = document.querySelector('#sh-book .look'); const l = L.getBoundingClientRect(), r = R.getBoundingClientRect();
+              return { h1: L.querySelector('h1').textContent, tag: L.querySelector('.tag').textContent, side: l.right <= r.left + 2 && Math.abs(l.top - r.top) < 2, book: __pp.page().book,
+                       imgs: [...R.querySelectorAll('img')].map((i) => [i.naturalWidth > 0, i.alt.length > 10]), figs: R.querySelectorAll('figcaption').length,
+                       links: [...R.querySelectorAll('a')].map((a) => [a.textContent.replace('↗', '').trim(), a.href, a.target, a.rel, a.classList.contains('key')]), focus: document.activeElement === L,
+                       keys: document.querySelectorAll('#sh-book .key').length, lis: L.querySelectorAll('li').length, text: L.innerText.length }; })()""")
+            want = LINKS[pid]
+            check(f'T18 the {pid} book has its README on the left page (title, README.md tag, text) and its pictures (loaded, described) and links on the right page',
+                  ob['book'] == pid and ob['h1'] == title and ob['tag'] == 'README.md' and ob['side'] and ob['lis'] >= 3 and ob['text'] > 600 and ob['imgs'] and all(i[0] and i[1] for i in ob['imgs']) and ob['figs'] == len(ob['imgs']), str(ob))
+            check(f'T18 the {pid} links go where the project says (a new tab, no opener), the first one is the one yellow button',
+                  [(l[0], l[1]) for l in ob['links']] == want and all(l[2] == '_blank' and 'noopener' in l[3] and 'noreferrer' in l[3] for l in ob['links']) and [l[4] for l in ob['links']] == [True] + [False] * (len(want) - 1) and ob['keys'] == 1, str(ob['links']))
+            if pid == 'erick':
+                check('T18 the keyboard is on the README page when a book opens, so Page Down and the keys that scroll work at once', ob['focus'], str(ob['focus']))
+                pg.evaluate("document.querySelector('#sh-book .read').scrollTop = 400")
+            if pid != 'rally':
+                pg.keyboard.press('ArrowRight')
+                pg.wait_for_timeout(500)
+                if pid == 'erick':
+                    top = pg.evaluate("document.querySelector('#sh-book .read').scrollTop")
+                    check('T18 in the open book the arrow keys turn to the next book, and its README starts at the top', top == 0 and pg.evaluate('__pp.page().book') == 'joe', f"scrollTop {top}")
+        # One step back at a time: Esc, then the X, then Esc again.
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(300)
+        st = pg.evaluate("({ page: __pp.page(), label: document.getElementById('sh-close').getAttribute('aria-label'), focus: document.activeElement && document.activeElement.classList.contains('book') && document.activeElement.getAttribute('aria-current') })")
+        check('T18 Esc closes the open book and leaves the shelf up (the X says "Put the books back" again and the keyboard is on the book in the middle)',
+              st['page']['book'] is None and st['page']['shown'] and st['page']['screen'] == 'projects' and st['label'] == 'Put the books back' and st['focus'] == 'true', str(st))
+        pg.keyboard.press('Enter')
+        pg.wait_for_timeout(500)
+        opened = pg.evaluate("[__pp.page().book, document.getElementById('sh-close').getAttribute('aria-label')]")
+        pg.click('#sh-close')
+        pg.wait_for_timeout(300)
+        closed = pg.evaluate("[__pp.page().book, __pp.page().shown]")
+        check('T18 Enter opens the book in the middle, the X in the corner ("Close the book") closes only the book', opened[0] == 'rally' and opened[1] == 'Close the book' and closed == [None, True], f'{opened} {closed}')
+        # Tab stays inside the page, on the shelf and in the open book.
+        stays = []
+        for _ in range(8):
+            pg.keyboard.press('Tab')
+            stays.append(pg.evaluate("!!(document.activeElement && document.activeElement.closest('#projects'))"))
+        pg.keyboard.press('Enter')
+        pg.wait_for_timeout(400)
+        for _ in range(8):
+            pg.keyboard.press('Tab')
+            stays.append(pg.evaluate("!!(document.activeElement && document.activeElement.closest('#projects') && !document.activeElement.closest('#sh-stage'))"))
+        check('T18 Tab stays inside the page (16 presses: on the shelf, and in the open book where the covers cannot be reached)', all(stays), str(stays))
+        ring = pg.evaluate("(() => { const L = document.querySelector('#sh-book .read'); L.focus(); const c = getComputedStyle(L); return [c.outlineStyle, c.outlineWidth]; })()")
+        check('T18 the README page shows a 3px focus ring when the keyboard is on it', ring == ['solid', '3px'], str(ring))
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(300)
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1900)
+        end = pg.evaluate("({ page: __pp.page(), pile: __pp.pile(), hands: __pp.hands().books, focus: document.activeElement && document.activeElement.id, looking: __pp.info().looking })")
+        check('T18 Esc on the shelf puts the books back: the page is gone, the view is back (lens 70), the pile lies in her lap where it lay (within 1 mm) with her hands on it, and the start card is up with the keyboard on its button',
+              end['page']['screen'] is None and not end['page']['shown'] and end['page']['fov'] == 70 and end['page']['lift'] == 0 and all(abs(a - b) <= 0.001 for a, b in zip(end['pile'], rest['pile']))
+              and all(abs(end['hands']['gap'][k] - rest['hands']['gap'][k]) <= 0.001 for k in rest['hands']['gap']) and end['page']['reach'] <= 0.002 and vis(pg, '#card') and end['focus'] == 'go', str(end))
+        # The X leaves the shelf and asks for the view back (no start card), as it does for the About page.
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        ask_pile(pg, 1440, 810)
+        pg.wait_for_timeout(1700)
+        opened = pg.evaluate('__pp.page().shown')
+        pg.click('#sh-close')
+        pg.wait_for_timeout(1900)
+        end = pg.evaluate("({ page: __pp.page(), pile: __pp.pile(), looking: __pp.info().looking })")
+        check('T18 it opens again, and the X puts the books back and gives the view back (no start card, looking again, the pile back in her lap)',
+              opened and not end['page']['shown'] and not vis(pg, '#card') and end['looking'] != 'idle' and end['page']['lift'] == 0 and all(abs(a - b) <= 0.001 for a, b in zip(end['pile'], rest['pile'])), str(end))
+        # Esc just after the click, before the shelf is up, backs out; the books go back.
+        ask_pile(pg, 1440, 810)
+        pg.wait_for_timeout(120)
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1900)
+        end = pg.evaluate("({ page: __pp.page(), pile: __pp.pile() })")
+        check('T18 Esc just after the click, before the shelf is up, backs out: no page, the view is back, the pile is in her lap again, the start card is up',
+              not end['page']['shown'] and end['page']['screen'] is None and end['page']['fov'] == 70 and end['page']['lift'] == 0 and all(abs(a - b) <= 0.001 for a, b in zip(end['pile'], rest['pile'])) and vis(pg, '#card'), str(end))
+        check('T18 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # In the light and in the dark: the books are outlined in the look's edge colour, and the pages stay paper (dark ink on cream) either way.
+        for scheme, edge in (('light', 'rgb(42, 34, 56)'), ('dark', 'rgb(141, 132, 176)')):
+            ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK, scheme=scheme)
+            ask_pile(pg, 1440, 810)
+            pg.wait_for_timeout(1700)
+            sh = pg.evaluate("(() => { const b = document.querySelector('.book[aria-current=true] .face'); const c = getComputedStyle(b); return [c.borderTopColor, getComputedStyle(document.querySelector('.book[aria-current=true] .art')).borderTopColor]; })()")
+            pg.click('.book[aria-current=true]')
+            pg.wait_for_timeout(600)
+            pp = pg.evaluate("(() => { const p = document.querySelector('#sh-book .pages'); const c = getComputedStyle(p); const t = getComputedStyle(document.querySelector('#sh-book .read h1')); return [c.backgroundColor, t.color, getComputedStyle(document.querySelector('#sh-book .links .plain')).backgroundColor, getComputedStyle(document.querySelector('#sh-book .links .plain')).borderTopColor]; })()")
+            check(f'T18 in the {scheme} the books are outlined in the look\'s edge colour ({edge}), the pages are cream with dark ink and the plain link button is white with a dark outline',
+                  sh == [edge, edge] and pp == ['rgb(255, 253, 246)', 'rgb(42, 34, 56)', 'rgb(255, 255, 255)', 'rgb(42, 34, 56)'], f'{sh} {pp}')
+            check(f'T18 no console errors or warnings in the {scheme}', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
+        # The window turns narrow while the shelf is open: the books are framed again for it.
+        ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK)
+        ask_pile(pg, 1440, 810)
+        pg.wait_for_timeout(1700)
+        pg.set_viewport_size({'width': 390, 'height': 844})
+        pg.wait_for_timeout(700)
+        m = pg.evaluate("(() => { const r = document.querySelector('.book[aria-current=true]').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(r.top), Math.round(r.bottom), document.documentElement.scrollWidth, innerWidth]; })()")
+        check('T18 when the window turns narrow while the shelf is open, the book in the middle is inside the screen and the page does not run off the side', m[0] >= 0 and m[1] <= 390 and m[2] >= 0 and m[3] <= 844 and m[4] == m[5], str(m))
+        ctx.close()
+
+        # A phone's width: one book at a time, the open book a sheet with the README above the pictures, the arrows, the label and the X in a row at the top.
+        ctx, pg, logs = fresh(browser, 390, 844, NO_LOCK)
+        ask_pile(pg, 390, 844)
+        pg.wait_for_timeout(1700)
+        sh = pg.evaluate("""(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const m = r('.book[aria-current=true]'), a = r('#sh-prev'), b = r('#sh-next');
+          return { mid: [Math.round(m.left), Math.round(m.right), Math.round(m.top), Math.round(m.bottom)], prev: [Math.round(a.left), Math.round(a.right)], next: [Math.round(b.left), Math.round(b.right)], scroll: [document.documentElement.scrollWidth, innerWidth],
+                   fit: [...document.querySelectorAll('.book .plate')].filter((p) => p.scrollHeight > p.clientHeight + 1).length }; })()""")
+        check('T18 at 390 px the shelf shows ERICK inside the screen between the two arrows (no overlap), the page does not run off the side, and no plate holds more text than it fits',
+              sh['mid'][0] >= 0 and sh['mid'][1] <= 390 and sh['prev'][1] <= sh['mid'][0] and sh['next'][0] >= sh['mid'][1] and sh['scroll'][0] == sh['scroll'][1] and sh['fit'] == 0, str(sh))
+        pg.click('.book[aria-current=true]')
+        pg.wait_for_timeout(700)
+        ob = pg.evaluate("""(() => { const q = (s) => document.querySelector(s).getBoundingClientRect(); const bk = q('#sh-book'), L = q('#sh-book .read'), R = q('#sh-book .look'); const top = ['#sh-prev', '#sh-next', '#sh-status', '#sh-close'].map((s) => { const r = q(s); return [r.left, r.right, r.top, r.bottom]; });
+          const clash = []; for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) if (top[i][0] < top[j][1] && top[j][0] < top[i][1] && top[i][2] < top[j][3] && top[j][2] < top[i][3]) clash.push([i, j]);
+          const p = document.querySelector('#sh-book .pages'); return { book: [Math.round(bk.left), Math.round(bk.right), Math.round(bk.bottom)], stacked: L.bottom <= R.top + 2, clash, topBottom: Math.max(...top.map((t) => t[3])), bookTop: bk.top, wide: p.scrollWidth <= p.clientWidth,
+            size: getComputedStyle(document.querySelector('#sh-book .read p')).fontSize }; })()""")
+        check('T18 at 390 px the open book is a sheet inside the screen, the README above the pictures, nothing sideways, 16 px text, and the arrows, the label and the X sit in a row above it without touching',
+              ob['book'][0] >= 0 and ob['book'][1] <= 390 and ob['book'][2] <= 844 and ob['stacked'] and not ob['clash'] and ob['topBottom'] <= ob['bookTop'] + 1 and ob['wide'] and ob['size'] == '16px', str(ob))
+        check('T18 no console errors or warnings at 390 px', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # With motion allowed the books take a moment to rise; with reduced motion they are up at once.
+        for reduced, up in (('reduce', True), ('no-preference', False)):
+            ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK, reduced=reduced)
+            ask_pile(pg, 1440, 810)
+            pg.wait_for_timeout(150)
+            lift = pg.evaluate('__pp.page().lift')
+            check(f'T18 with {"reduced motion" if up else "motion allowed"} the books are {"up within 150 ms" if up else "still rising 150 ms after the click"}', (lift == 1) if up else (0 < lift < 0.9), f'lift {lift}')
+            ctx.close()
+
+        # With the pointer really locked: a click on the pile opens the shelf, lets go of the pointer and holds the start button for a moment; Esc and the X go the way they do for his page.
+        ctx, pg, logs = fresh(browser, 1440, 810)
+        was = info(pg)['looking']
+        ask_pile(pg, 1440, 810)
+        pg.wait_for_timeout(900)
+        free = pg.evaluate('document.pointerLockElement === null')
+        i4 = info(pg)
+        check('T18 with the pointer locked, a click on the pile opens the shelf, lets go of the pointer and holds the start button for a moment', was == 'locked' and pg.evaluate('__pp.page().shown') and free and i4['looking'] == 'idle' and pg.evaluate("document.getElementById('go').disabled"), f"{was} {free} {i4['looking']}")
+        pg.click('#sh-close')
+        pg.wait_for_timeout(400)
+        check('T18 the X within 1.5 s of that cannot get the pointer back, so the start card is up', not pg.evaluate('__pp.page().shown') and vis(pg, '#card') and info(pg)['looking'] == 'idle', f"{info(pg)['looking']}")
+        pg.wait_for_timeout(1700)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        ask_pile(pg, 1440, 810)
+        pg.wait_for_timeout(1700)
+        pg.click('#sh-close')
+        pg.wait_for_timeout(1900)
+        check('T18 the X after the wait asks for the pointer and gets it: no page, no start card, looking again, the pile back in her lap', not pg.evaluate('__pp.page().shown') and not vis(pg, '#card') and info(pg)['looking'] == 'locked' and pg.evaluate('__pp.page().lift') == 0, f"{info(pg)['looking']}")
+        ask_pile(pg, 1440, 810)
+        pg.wait_for_timeout(800)
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(150)
+        waiting = pg.evaluate("[document.getElementById('go').disabled, document.activeElement && document.activeElement.id]")
+        pg.wait_for_timeout(1800)
+        after_wait = pg.evaluate("[document.getElementById('go').disabled, document.activeElement && document.activeElement.id]")
+        check('T18 Esc inside the re-lock pause puts the books back, and when the pause ends the keyboard is on the start button', not pg.evaluate('__pp.page().shown') and waiting[0] is True and waiting[1] != 'go' and after_wait == [False, 'go'], f'{waiting} {after_wait}')
+        check('T18 no console errors or warnings with the real lock', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

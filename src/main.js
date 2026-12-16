@@ -8,6 +8,7 @@ import { buildInterior } from './interior.js';
 import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
 import { buildScreens } from './screens.js';
+import { buildShelf } from './shelf.js';
 import { LINKS } from './links.js';
 import { bakeStatic, STYLE } from './util.js';
 import { buildPost } from './post.js';
@@ -126,7 +127,7 @@ async function run(renderer) {
   await loading.step('Seating the people', 0.55);
   const driver = buildDriver(car.body, interior);
   const passenger = buildPassenger(car.body);
-  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, driver, ready: loading.ready });
+  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, driver, books: passenger, ready: loading.ready });
   // Where the corner of his glasses is on the screen (px), seen from the camera in use; null when it is behind the camera.
   const glassesAt = new THREE.Vector3();
   function glassesPx() {
@@ -136,8 +137,9 @@ async function run(renderer) {
     driver.person.glassesPoint.getWorldPosition(glassesAt).project(cam);
     return glassesAt.z > 1 ? null : [(glassesAt.x * 0.5 + 0.5) * innerWidth, (-glassesAt.y * 0.5 + 0.5) * innerHeight];
   }
-  const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closeAbout(o) });
-  look.attach(screens);
+  const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closePage(o) });
+  const shelf = buildShelf({ root: document.getElementById('shelf'), onClose: (o) => look.closePage(o) });
+  look.attach(screens, shelf);
   const baked = bakeStatic(car.body);
   const post = buildPost(renderer, scene, STYLE, look.eyes);
   const drive = buildDrive(SPEED);
@@ -375,8 +377,13 @@ async function run(renderer) {
     },
     // He turns his head to her and stays (true), or goes back to glancing about (false).
     driverLook: (on) => driver.faceYou(on),
+    pile: () => passenger.book.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), // where the pile in her lap is, in car-body space (m)
     // The page that is open ('about' or null), its tab, and the driver's hit volumes (where a click lands on him).
-    page: () => ({ screen: look.state.screen, shown: screens.isOpen(), tab: screens.tab(), fov: Math.round(look.eyes.fov * 10) / 10 }),
+    // The page that is open (null, 'about' or 'projects'), whether it is up, the About tab, the lens, the open book (its id) and the one in the middle of the shelf, and how far the pile is lifted (0 to 1).
+    page: () => ({
+      screen: look.state.screen, shown: (look.state.screen === 'projects' ? shelf : screens).isOpen(), tab: screens.tab(), fov: Math.round(look.eyes.fov * 10) / 10,
+      book: shelf.book(), shelf: shelf.index(), lift: Math.round(passenger.lifted() * 1000) / 1000, reach: Math.round(passenger.reach() * 1e5) / 1e5,
+    }),
     // Where the corner of his glasses is on the screen (px).
     glasses: () => glassesPx()?.map(Math.round) ?? null,
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
