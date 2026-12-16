@@ -879,7 +879,7 @@ def run(p):
         # And from where she sits: her eyes look at the lettering (the head tips down to it) and the word is there, whole, in the middle
         # of the picture, not behind her fingers or forearms or lost to the slant of the pile. (With the lettering gone the same strip
         # holds no gold at all.)
-        seat = 0
+        seat, reach, sixths = 0, 0, [0] * 6
         if view:
             pg.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
             for _ in range(3):
@@ -888,8 +888,14 @@ def run(p):
             seat_png = pg.screenshot(path=os.path.join(SHOTS, 't13-the-title-from-her-seat.png'))
             pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.look(0, 0); __pp.step(1/60)")
             strip = Image.open(io.BytesIO(seat_png)).convert('RGB').crop((720 - 110, 450 - 30, 720 + 110, 450 + 30)).tobytes()
-            seat = sum(1 for i in range(0, len(strip), 3) if strip[i] > 170 and strip[i + 1] > 140 and strip[i + 2] < 150 and strip[i] > strip[i + 2] + 60)
-        check('T13 the top book reads "Projects" from her seat too: at least 1,000 gold pixels in the strip across the middle of her view of it (1,700 seen)', seat >= 1000, f'{seat} gold pixels')
+            gold = [[1 if (strip[(y * 220 + x) * 3] > 170 and strip[(y * 220 + x) * 3 + 1] > 140 and strip[(y * 220 + x) * 3 + 2] < 150 and strip[(y * 220 + x) * 3] > strip[(y * 220 + x) * 3 + 2] + 60) else 0 for x in range(220)] for y in range(60)]
+            cols = [sum(gold[y][x] for y in range(60)) for x in range(220)]
+            seat = sum(cols)
+            lit_cols = [x for x, c in enumerate(cols) if c]
+            reach = (lit_cols[-1] - lit_cols[0] + 1) if lit_cols else 0
+            sixths = [sum(cols[lit_cols[0] + k * reach // 6: lit_cols[0] + (k + 1) * reach // 6]) for k in range(6)] if lit_cols else [0] * 6
+        check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,695 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
+              seat >= 1500 and reach >= 170 and min(sixths) >= 150, f'{seat} gold pixels, {reach} across, sixths {sixths}')
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
         check('T13 and the lettering is upright: the P is taller than the s, the j hangs below the line, its dot is lighter than its hook', ink['upright'], str(ink))
         check('T13 and the lettering takes shadow like the cover under it (a shadow across the book darkens the gold by a fifth or more)', light[0] > 100 and light[1] <= 0.8 * light[0], f'lit {light[0]:.1f}, in shade {light[1]:.1f} of 255')
@@ -1068,6 +1074,25 @@ def run(p):
                   len(opened) == n + 1 and opened[-1][0] == bar['url'] and opened[-1][1] == '_blank' and 'noopener' in (opened[-1][2] or ''), str(opened))
             check(f"T16 and the {bar['label']} button sinks 3.5 to 6 mm and comes back", 0.0035 <= sunk <= 0.006 and abs(back) < 0.0005, f'sunk {sunk * 1000:.1f} mm, then {back * 1000:.1f} mm')
             check(f"T16 and a second click on {bar['label']} while it is still sinking opens nothing more (a double click is one tab)", again == n + 1, f'{again} opened, {n + 1} expected')
+        # Pointing at the edge of a cap picks that cap, not its neighbour: she looks up from the side, so a hit box that hangs deep below
+        # the panel would sit in front of the next button's. Each button is aimed at in four places on its own cap: the middle of its front
+        # wall (the side toward her), the front corner on her side, the front corner away from her, and the middle of its right wall.
+        pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+        edge_misses = []
+        for bar in by_x:
+            for label, (dx, dz) in {'front': (0, 0.0145), 'front near corner': (0.012, 0.0145), 'front far corner': (-0.012, 0.0145), 'right wall': (0.0145, 0)}.items():
+                at = (bar['x'] + dx, bar['y'], bar['z'] + dz)
+                for _ in range(3):
+                    pg.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+                target = pg.evaluate(f'__pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f})')
+                pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+                pg.mouse.move(720, 450)
+                turn_to(pg, *target)
+                got = info(pg)['hovered']
+                if got != f"link-{bar['id']}":
+                    edge_misses.append(f"{bar['label']} {label}: {got}")
+        pg.evaluate('__pp.look(0, 0); __pp.freeze(true)')
+        check('T16 pointing at the front or the side of a cap picks that button, not its neighbour (12 places: 4 on each of the 3 caps, from her seat)', not edge_misses, '; '.join(edge_misses))
         # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
         # at least 1 mm over the console's highest corner), and the roof is there to be met.
         con = pg.evaluate('__pp.arcadeBar()')
@@ -1092,25 +1117,30 @@ def run(p):
         # red with the white play button. Each button's place in the picture is read from the scene (capBox).
         look_up = "(() => { const c = __pp.arcadeBar().centre; __pp.cam(c[0], c[1] - 0.2, c[2] + 0.2, c[0], c[1], c[2], 30); })(); __pp.step(1/60)"
         hide = "for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = 'hidden'"
-        pg.evaluate(f"__pp.look(0, 0); __pp.step(0.05); {hide}")
-        pg.evaluate(look_up)
-        pg.wait_for_timeout(250)
-        shot = pg.screenshot(path=os.path.join(SHOTS, 't16-the-arcade-panel.png'))
-        boxes = {name: pg.evaluate(f"__pp.capBox('{name}')") for name in ('linkedin', 'github', 'youtube')}
-        pg.evaluate("for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = ''; __pp.cam()")
-        img = Image.open(io.BytesIO(shot)).convert('RGB')
-        shares = {}
-        for name, (l, t, r, b) in boxes.items():
-            w_, h_ = r - l, b - t
-            f = img.crop((int(l + 0.1 * w_), int(t + 0.1 * h_), int(r - 0.1 * w_), int(b - 0.1 * h_))).tobytes()
-            n = len(f) // 3
-            px = [(f[i], f[i + 1], f[i + 2]) for i in range(0, len(f), 3)]
-            white = sum(1 for r_, g_, b2 in px if min(r_, g_, b2) >= 170) / n
-            light = sum(1 for r_, g_, b2 in px if min(r_, g_, b2) >= 95 and max(r_, g_, b2) - min(r_, g_, b2) < 40) / n
-            dark = sum(1 for r_, g_, b2 in px if max(r_, g_, b2) <= 70) / n
-            blue = sum(1 for r_, g_, b2 in px if b2 > 1.6 * r_ and b2 > 100) / n
-            red = sum(1 for r_, g_, b2 in px if r_ > 2.2 * max(g_, b2) and r_ > 110) / n
-            shares[name] = (round(white, 3), round(dark, 3), round(blue, 3), round(red, 3), round(light, 3))
+        def logo_shares(page, tag):
+            """Each button's logo as the picture shows it, from the camera that looks up at the panel."""
+            page.evaluate(f"__pp.look(0, 0); __pp.step(0.05); {hide}")
+            page.evaluate(look_up)
+            page.wait_for_timeout(250)
+            shot = page.screenshot(path=os.path.join(SHOTS, f't16-the-arcade-panel{tag}.png'))
+            boxes = {name: page.evaluate(f"__pp.capBox('{name}')") for name in ('linkedin', 'github', 'youtube')}
+            page.evaluate("for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = ''; __pp.cam()")
+            img = Image.open(io.BytesIO(shot)).convert('RGB')
+            out = {}
+            for name, (l, t, r, b) in boxes.items():
+                w_, h_ = r - l, b - t
+                f = img.crop((int(l + 0.1 * w_), int(t + 0.1 * h_), int(r - 0.1 * w_), int(b - 0.1 * h_))).tobytes()
+                n = len(f) // 3
+                px = [(f[i], f[i + 1], f[i + 2]) for i in range(0, len(f), 3)]
+                white = sum(1 for r_, g_, b2 in px if min(r_, g_, b2) >= 170) / n
+                light = sum(1 for r_, g_, b2 in px if min(r_, g_, b2) >= 95 and max(r_, g_, b2) - min(r_, g_, b2) < 40) / n
+                dark = sum(1 for r_, g_, b2 in px if max(r_, g_, b2) <= 70) / n
+                blue = sum(1 for r_, g_, b2 in px if b2 > 1.6 * r_ and b2 > 100) / n
+                red = sum(1 for r_, g_, b2 in px if r_ > 2.2 * max(g_, b2) and r_ > 110) / n
+                out[name] = (round(white, 3), round(dark, 3), round(blue, 3), round(red, 3), round(light, 3))
+            return out
+
+        shares = logo_shares(pg, '')
         check('T16 and each wears its logo: LinkedIn a white "in" on blue, GitHub the dark cat on a light button, YouTube the white play button on red (white, dark, blue, red, light shares of each button)',
               shares['linkedin'][0] >= 0.04 and shares['linkedin'][2] >= 0.4 and shares['github'][1] >= 0.08 and shares['github'][4] >= 0.3 and shares['youtube'][0] >= 0.04 and shares['youtube'][3] >= 0.4, str(shares))
         # Pointing at a button warms it where it can be seen (the lift of the plastic and its own light must not swallow the glow, white
@@ -1137,9 +1167,15 @@ def run(p):
         # The logos are made like the rest of the look: standard materials by default, toon ones (cel-shaded) at ?style=toon.
         tctx, tpg, tlogs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
         toon_logos = {a['id']: a['logo'] for a in tpg.evaluate('__pp.arcade()')}
+        tpg.click('#go')
+        tpg.wait_for_timeout(400)
+        tpg.evaluate('__pp.freeze(true)')
+        toon_shares = logo_shares(tpg, '-toon')
         tctx.close()
         check('T16 and the logos are made like the rest of the look (standard materials by default, toon ones at ?style=toon)',
               all(b['logo'] == 'MeshStandardMaterial' for b in bars) and set(toon_logos.values()) == {'MeshToonMaterial'} and len(toon_logos) == 3, f"{[b['logo'] for b in bars]}, toon look {toon_logos}")
+        check('T16 and the logos still read in the toon look (the same colours and shapes, a little looser: the "in" and the play button white, the cat dark, the buttons blue, light and red)',
+              toon_shares['linkedin'][0] >= 0.03 and toon_shares['linkedin'][2] >= 0.3 and toon_shares['github'][1] >= 0.06 and toon_shares['github'][4] >= 0.25 and toon_shares['youtube'][0] >= 0.03 and toon_shares['youtube'][3] >= 0.3, str(toon_shares))
         logs.extend(tlogs)
         pg.evaluate('__pp.look(0, 0); __pp.step(0.05)')
         check('T16 pointing away takes the label away and puts every button back to its own shade',
