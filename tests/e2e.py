@@ -1231,6 +1231,116 @@ def run(p):
         check('T16 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
+    if wants('T17'):
+        # His page: pointing at the driver names him; a click makes him face her and opens the About page as a sheet his glasses project
+        # (a beam from the top outer corner of the lens to the sheet's edge), with a Timeline tab laid out as a road, the car at the end of 2026.
+        NO_LOCK = "HTMLCanvasElement.prototype.requestPointerLock = function () { return Promise.reject(new Error('no')); };"
+        ctx, pg, logs = open_page(browser, init=NO_LOCK)
+        ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        for _ in range(3):
+            pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg.mouse.move(720, 450)
+        pg.evaluate('__pp.step(1/60)')
+        before = info(pg)
+        tip = pg.evaluate("(() => { const t = document.getElementById('tip'); return t.hidden ? null : t.innerText.trim(); })()")
+        check("T17 pointing at the driver names him ('Talk to him')", before['hovered'] == 'driver' and tip == 'Talk to him', f"{before['hovered']}, tip {tip!r}")
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1600)
+        page = pg.evaluate('__pp.page()')
+        vis = lambda sel: pg.evaluate(f"(() => {{ const e = document.querySelector('{sel}'); return !!e && e.getClientRects().length > 0; }})()")
+        check('T17 a click on him opens his About page: the sheet is shown, the start card is gone and the view has closed in (field of view 48)',
+              page['screen'] == 'about' and page['shown'] and page['fov'] == 48 and vis('#about') and not vis('#card'), str(page))
+        check('T17 he faces her while it is open', info(pg)['driver']['target'] == 'you', str(info(pg)['driver']['target']))
+        text = pg.evaluate("[document.getElementById('ab-name').textContent, document.getElementById('ab-prompt').textContent, !!document.getElementById('ab-file')]")
+        check('T17 it says who he is, offers a prompt to paste into an assistant that carries the facts itself, and shows no about.md card until he agrees',
+              text[0] == 'Vatsal Unadkat' and text[1].startswith('Use only the facts below') and 'Georgia Tech' in text[1] and text[2] is False, str(text)[:200])
+        poly = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
+        pts = [tuple(float(v) for v in q.split(',')) for q in poly.split()] if poly else []
+        g = pg.evaluate('__pp.glasses()')
+        left = pg.evaluate("document.getElementById('about').getBoundingClientRect().left")
+        check("T17 the light leaves the top outer corner of his glasses (within 6 px) and spreads to the sheet's left edge",
+              len(pts) == 3 and g and math.dist(pts[0], g) <= 6 and all(abs(q[0] - left) <= 1 for q in pts[1:]), f'{pts}, glasses {g}, sheet left {left}')
+        check('T17 while it is open a click on the scene lands on the page, not the canvas, and the camera button is out of the way',
+              pg.evaluate("getComputedStyle(document.getElementById('c')).pointerEvents") == 'none' and not vis('#cam'))
+        pg.click('#ab-copy')
+        pg.wait_for_timeout(300)
+        said = pg.inner_text('#ab-say')
+        clip = pg.evaluate('navigator.clipboard.readText().catch(() => null)')
+        check('T17 "Copy the prompt" says it copied and puts the prompt on the clipboard', said.startswith('Copied') and clip == text[1], f'{said!r}, clipboard {str(clip)[:40]!r}')
+        stays = []
+        for _ in range(14):
+            pg.keyboard.press('Tab')
+            stays.append(pg.evaluate("document.getElementById('about').contains(document.activeElement)"))
+        check('T17 Tab stays inside the sheet (14 presses)', all(stays), str(stays))
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(500)
+        geo = pg.evaluate("""(() => {
+          const r = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect());
+          const road = document.querySelector('.road .asphalt').getBoundingClientRect();
+          const car = document.querySelector('.road .car').getBoundingClientRect();
+          const yr = r('.yr').map((q) => q.top);
+          return { road: [road.left, road.right], carTop: car.top, carCentreX: (car.left + car.right) / 2, firstYear: Math.min(...yr), study: r('.stop.study').map((q) => q.right), work: r('.stop.work').map((q) => q.left),
+                   now: document.getElementById('tl-now').textContent, years: document.querySelectorAll('.yr').length };
+        })()""")
+        mid = (geo['road'][0] + geo['road'][1]) / 2
+        check('T17 the Timeline is a road: study stops (3) stand left of it, work stops (5) right of it, the car sits on its centre line above the 2026 mark, and the chip says "Now: end of 2026"',
+              len(geo['study']) == 3 and len(geo['work']) == 5 and all(x < geo['road'][0] for x in geo['study']) and all(x > geo['road'][1] for x in geo['work'])
+              and abs(geo['carCentreX'] - mid) < 6 and geo['carTop'] < geo['firstYear'] and geo['now'] == 'Now: end of 2026' and geo['years'] == 10, str(geo))
+        overlap = pg.evaluate("""(() => { const c = [...document.querySelectorAll('.stop')].map((e) => e.getBoundingClientRect()); let n = 0;
+          for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) if (c[i].left < c[j].right && c[j].left < c[i].right && c[i].top < c[j].bottom && c[j].top < c[i].bottom) n++; return n; })()""")
+        check('T17 no two stops overlap', overlap == 0, f'{overlap} overlapping pairs')
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1000)
+        after = pg.evaluate('__pp.page()')
+        i2 = info(pg)
+        check('T17 Esc closes it: the sheet is gone, the view is back (field of view 70, the same yaw and pitch within a degree) and he looks away again',
+              not after['shown'] and after['screen'] is None and after['fov'] == 70 and abs(i2['yaw'] - before['yaw']) < 1 and abs(i2['pitch'] - before['pitch']) < 1 and not vis('#about'),
+              f"{after}, yaw {before['yaw']} to {i2['yaw']}, pitch {before['pitch']} to {i2['pitch']}")
+        check('T17 and Esc leaves the start card up, as Esc does anywhere in the game (the view is still, ready to be resumed)', vis('#card') and i2['looking'] == 'idle', f"card {vis('#card')}, looking {i2['looking']}")
+        # Again, and closed with the X (which asks for the view back, so the card stays down).
+        pg.click('#go')
+        pg.wait_for_timeout(300)
+        pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg.mouse.move(720, 450)
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1600)
+        opened = pg.evaluate('__pp.page().shown')
+        pg.click('#ab-close')
+        pg.wait_for_timeout(800)
+        check('T17 it opens again, and the X closes it and gives the view back (no start card, looking again)', opened and not pg.evaluate('__pp.page().shown') and not vis('#about') and not vis('#card') and info(pg)['looking'] != 'idle', f"{opened}, looking {info(pg)['looking']}")
+        check('T17 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # On a phone's width the sheet is a bottom sheet with no beam, and nothing runs off the side.
+        ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+        ctx.add_init_script(NO_LOCK)
+        pg = ctx.new_page()
+        pg.goto(URL)
+        pg.wait_for_function("document.getElementById('go').textContent === 'Look around'", timeout=60000)
+        pg.click('#go')
+        pg.wait_for_timeout(400)
+        for _ in range(3):
+            pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg.mouse.move(195, 422)
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1600)
+        for tab in ('about', 'timeline'):
+            pg.click(f'#tab-{tab}')
+            pg.wait_for_timeout(400)
+            m = pg.evaluate("""(() => { const r = document.getElementById('about').getBoundingClientRect();
+              return { scroll: [document.documentElement.scrollWidth, innerWidth], sheet: [Math.round(r.left), Math.round(r.right), Math.round(r.bottom)], beam: document.querySelector('#beam polygon').getAttribute('points'),
+                       over: [...document.querySelectorAll('#about *')].filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > r.right + 1 && !e.closest('.pane[hidden]') && getComputedStyle(e.closest('.pane') || e).overflowX === 'visible').length }; })()""")
+            check(f'T17 at 390 px the {tab} page is a bottom sheet inside the screen, without the beam, and does not run off the side',
+                  m['scroll'][0] == m['scroll'][1] and m['sheet'][0] >= 0 and m['sheet'][1] <= 390 and m['sheet'][2] <= 844 and not m['beam'], str(m))
+        ctx.close()
+
     browser.close()
 
 

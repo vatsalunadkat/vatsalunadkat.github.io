@@ -1,0 +1,56 @@
+// What the pages that open from the car say. One place, so the page, the copy-paste prompt and about.md cannot drift apart.
+
+// about.md is a public file with facts about a person. It is published only when the owner says so; until then the
+// "Read it as a file" card is not shown and the prompt carries the facts itself.
+export const ABOUT_MD = false;
+export const SITE = 'https://vatsalunadkat.github.io';
+
+export const ABOUT = {
+  name: 'Vatsal Unadkat',
+  role: 'Full Stack Engineer at Svea Solar in Stockholm, Sweden.',
+  intro: 'I build web products in Python and Django, and I design agentic AI systems: agentic loops, multi-agent systems, and the context engineering that decides what each agent knows.',
+  glance: [
+    'Lives in Uppsala, Sweden, and works in Stockholm.',
+    'Software engineer since November 2020.',
+    'Full Stack Engineer at Svea Solar since May 2026.',
+    "Master's in Information Systems at Uppsala University (2025-2027), alongside work.",
+    'MS in Computer Science from Georgia Tech (2023-2025).',
+    "Won Ridecell's company-wide hackathon in January 2023.",
+  ],
+  outside: "I'm a spontaneous adventurer, and I film my adventures for YouTube.",
+};
+
+// A month (1 to 12) of a year, as a year with a fraction, for placing a stop on the road.
+const at = (year, month = 1) => year + (month - 1) / 12;
+
+// `kind`: 'study' stands on the left of the road, 'work' on the right. `to: null` is still going (the car is there).
+export const TIMELINE = {
+  now: at(2026, 12), // the car: the end of 2026
+  from: 2017,
+  to: 2028, // the road runs a little past the end of the last course
+  stops: [
+    { kind: 'study', name: 'Uppsala University', line: "Master's in Information Systems", dates: 'Aug 2025 - 2027', from: at(2025, 8), to: at(2027, 7) },
+    { kind: 'study', name: 'Georgia Tech', line: "Master's in Computer Science", dates: '2023 - 2025', from: at(2023, 1), to: at(2025, 1) },
+    { kind: 'study', name: 'COEP, Pune', line: "Bachelor's in Computer Engineering", dates: '2017 - 2021', from: at(2017, 1), to: at(2021, 1) },
+    { kind: 'work', name: 'Svea Solar', line: 'Full Stack Engineer', dates: 'May 2026 - now', from: at(2026, 5), to: null },
+    { kind: 'work', name: 'Syneos Health', line: 'Lead Software Engineer', dates: 'Sep 2024 - Aug 2025', from: at(2024, 9), to: at(2025, 9) },
+    { kind: 'work', name: 'Ridecell', line: 'Associate Backend Engineer', dates: 'Sep 2022 - Aug 2024', from: at(2022, 9), to: at(2024, 9), chip: 'Won the 2023 hackathon' },
+    { kind: 'work', name: 'Mindstix Software Labs', line: 'Member of Technical Staff', dates: 'Jul 2021 - Aug 2022', from: at(2021, 7), to: at(2022, 9) },
+    { kind: 'work', name: 'iSynergy TechSys', line: 'Software Trainee', dates: 'Nov 2020 - Jun 2021', from: at(2020, 11), to: at(2021, 7) },
+  ],
+};
+
+// The facts as Markdown: about.md, and what the prompt carries while about.md is not published.
+export function aboutMarkdown() {
+  const lines = [`# ${ABOUT.name}`, '', ABOUT.role, '', ABOUT.intro, '', '## At a glance', '', ...ABOUT.glance.map((l) => `- ${l}`), '', '## Outside work', '', ABOUT.outside, '', '## Timeline', ''];
+  for (const s of TIMELINE.stops) lines.push(`- ${s.dates}: ${s.name}, ${s.line}${s.chip ? ` (${s.chip.toLowerCase()})` : ''}.`);
+  return `${lines.join('\n')}\n`;
+}
+
+const ASK = 'answer my questions about Vatsal Unadkat. Quote the line you used for each answer. If something is not there, say so.';
+
+// The prompt a visitor pastes into their own AI assistant.
+export function agentPrompt() {
+  if (ABOUT_MD) return `Read ${SITE}/about.md and ${ASK}`;
+  return `Use only the facts below to ${ASK}\n\n${aboutMarkdown()}`;
+}

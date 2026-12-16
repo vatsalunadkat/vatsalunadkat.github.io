@@ -34,6 +34,7 @@ body{font:600 16px/1.4 var(--rounded);color:var(--fg)}
 #card-p{text-wrap:balance}
 button{font:800 15px/1.4 var(--rounded);height:48px;padding:0 20px;border-radius:16px;cursor:pointer}
 button:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
+/*SCREENS*/
 .key{background:var(--key);color:var(--ink);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
 button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--line);box-shadow:none;cursor:default}
 #fps{position:fixed;left:16px;top:16px;padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:600}
@@ -67,6 +68,23 @@ body:has(#go[aria-busy]) #c{pointer-events:none} /* a click on the scene does no
 <body>
 <canvas id="c" tabindex="-1" aria-label="The road ahead, seen from the passenger seat"></canvas>
 <div id="dot" hidden></div>
+<div id="screens" hidden>
+  <div class="scrim"></div>
+  <svg id="beam" aria-hidden="true" focusable="false"><polygon points=""/></svg>
+  <section id="about" class="sheet" role="dialog" aria-modal="true" aria-labelledby="ab-name" tabindex="-1">
+    <div class="tabs">
+      <div class="tablist" role="tablist" aria-label="About Vatsal">
+        <button id="tab-about" class="tab" role="tab" type="button" aria-selected="true" aria-controls="pane-about">About</button>
+        <button id="tab-timeline" class="tab" role="tab" type="button" aria-selected="false" aria-controls="pane-timeline" tabindex="-1">Timeline</button>
+      </div>
+      <button id="ab-close" class="x plain" type="button" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16"/></svg></button>
+    </div>
+    <div class="panes">
+      <div id="pane-about" class="pane about" role="tabpanel" aria-labelledby="tab-about"></div>
+      <div id="pane-timeline" class="pane" role="tabpanel" aria-labelledby="tab-timeline" hidden></div>
+    </div>
+  </section>
+</div>
 <section id="card" class="card" aria-labelledby="card-h">
   <h1 id="card-h">Ride along with Vatsal</h1>
   <p id="card-p">Move the mouse to look around, then click what catches your eye.</p>
