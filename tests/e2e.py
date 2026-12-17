@@ -1823,6 +1823,50 @@ def run(p):
         check('T18 no console errors or warnings with the real lock', not logs, '; '.join(logs[:3]))
         ctx.close()
 
+    if wants('T19'):
+        # Safari blocks a link opened from a locked pointer as a pop-up: WebKit hands the mouse events of a locked pointer to the page with no
+        # user gesture (its EventHandler returns from the locked branch before it makes one), and Chrome does count them. This models that rule:
+        # a tab opens only from a mouse, click or key event while the pointer is not locked, and navigator.userActivation says the same.
+        SAFARI = r"""
+          window.__opened = []; window.__g = false;
+          for (const t of ['mousedown', 'mouseup', 'click', 'keydown']) window.addEventListener(t, () => { window.__g = true; setTimeout(() => { window.__g = false; }, 0); }, true);
+          Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ get isActive() { return !document.pointerLockElement; }, hasBeenActive: true }) });
+          window.open = (u, t, f) => { const ok = window.__g && !document.pointerLockElement; window.__opened.push([u, t, f, ok]); return ok ? { closed: false } : null; };
+        """
+        LINKEDIN = 'https://www.linkedin.com/in/vatsalunadkat/'
+
+        def aim_at_linkedin(pg):
+            bar = [b for b in pg.evaluate('__pp.arcade()') if b['id'] == 'linkedin'][0]
+            pg.evaluate('__pp.freeze(true)')
+            for _ in range(3):
+                pg.evaluate(f"(() => {{ const a = __pp.aimAt({bar['x']}, {bar['y']}, {bar['z']}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            target = pg.evaluate(f"__pp.aimAt({bar['x']}, {bar['y']}, {bar['z']})")
+            pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+            pg.mouse.move(720, 450)
+            turn_to(pg, *target)
+            return info(pg)
+
+        for how, hold in (('a press that is held a moment', 150), ('a quick tap', 0)):
+            ctx, pg, logs = open_page(browser, init=SAFARI)
+            pg.click('#go')
+            pg.wait_for_timeout(500)
+            check(f'T19 ({how}) the pointer is really locked, as it is in Safari', info(pg)['looking'] == 'locked', info(pg)['looking'])
+            i = aim_at_linkedin(pg)
+            check(f'T19 ({how}) she is pointing at the LinkedIn button', i['hovered'] == 'link-linkedin', str(i['hovered']))
+            pg.mouse.down()
+            if hold:
+                pg.wait_for_timeout(hold)
+            pg.mouse.up()
+            pg.wait_for_timeout(400)
+            if not hold:
+                pg.mouse.click(720, 450)  # a quick tap can be over before the browser has let go of the pointer: the next click is the one that counts
+                pg.wait_for_timeout(400)
+            opened = pg.evaluate('window.__opened.slice()')
+            check(f'T19 ({how}) LinkedIn opens, once, in a new tab that a pop-up blocker lets through (every try came from a gesture with the pointer free)',
+                  len(opened) == 1 and opened[0][0] == LINKEDIN and opened[0][1] == '_blank' and 'noopener' in (opened[0][2] or '') and opened[0][3] is True, str(opened))
+            check(f'T19 ({how}) no console errors or warnings', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
     browser.close()
 
 

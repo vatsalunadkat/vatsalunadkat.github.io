@@ -9,6 +9,7 @@ const PITCH_MIN = deg(-50);
 const PITCH_MAX = deg(70);
 const RAD_PER_PX = 0.0022;
 const RELOCK_WAIT = 1500; // ms: Chrome refuses a re-lock this soon after Esc
+const OPEN_WAIT = 3000; // ms: how long a link that is waiting for the pointer to be let go (Safari) is kept
 const REACH = 1.2;
 const HOVER = new THREE.Color('#5a3d00');
 const PRESS = 0.18; // s: an arcade button sinks and comes back
@@ -51,7 +52,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   const s = {
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
-    lockBlockedUntil: 0, pending: false, fps: false,
+    lockBlockedUntil: 0, pending: false, fps: false, waiting: null,
     screen: null, swing: 0, ret: 0, before: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
@@ -158,10 +159,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     if (s.looking === 'drag') drag = { x: e.clientX, y: e.clientY, moved: 0 };
   });
   window.addEventListener('mouseup', () => {
+    openPending();
     if (drag && drag.moved < 5 && s.mode === 'fp') act();
     drag = null;
   });
   canvas.addEventListener('click', () => {
+    openPending();
     if (ready() && s.mode === 'fp' && s.looking === 'idle') start();
   });
   ui.go.addEventListener('click', () => { if (ready()) start(); });
@@ -278,8 +281,28 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       const link = linkOf(s.hovered);
       if (pressed[link.id] > 0) return; // still sinking from the last click: a double click is one tab, not two
       pressed[link.id] = PRESS;
-      window.open(link.url, '_blank', 'noopener,noreferrer');
+      // Safari gives the page no user gesture for the mouse events of a locked pointer (WebKit makes the gesture after the locked branch has
+      // returned), so a tab opened from one is blocked as a pop-up; Chrome counts them. navigator.userActivation tells which it is. Without
+      // a gesture, the pointer is let go and the tab opens on the next mouse event that has one (openPending).
+      if (document.pointerLockElement && navigator.userActivation && !navigator.userActivation.isActive) {
+        s.waiting = { link, until: performance.now() + OPEN_WAIT };
+        document.exitPointerLock();
+        return;
+      }
+      openLink(link);
     }
+  }
+
+  function openLink(link) {
+    window.open(link.url, '_blank', 'noopener,noreferrer');
+  }
+
+  // A link that waited for the pointer to be let go: opened by the first mouse up or click that comes with the pointer free, if it comes soon.
+  function openPending() {
+    const p = s.waiting;
+    if (!p || document.pointerLockElement) return;
+    s.waiting = null;
+    if (performance.now() <= p.until) openLink(p.link);
   }
 
   // What lights up for each part when she points at it.
