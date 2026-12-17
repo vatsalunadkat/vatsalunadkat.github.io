@@ -13,7 +13,7 @@ function h(tag, attrs = {}, ...kids) {
 const N = PROJECTS.length;
 const mod = (i) => ((i % N) + N) % N;
 // Where book i stands when book `cur` is in the middle: -1 or 1 beside it, and +-2 for any other book (kept out of sight, so a
-// longer shelf still reads as a middle book and its two neighbours). With three books every book is -1, 0 or 1.
+// longer shelf still reads as a middle book and its two neighbours). With three books every book is -1, 0 or 1; with four, the one opposite the middle is out of sight.
 export function slotOf(i, cur, n) {
   let d = (((i - cur) % n) + n) % n; // 0..n-1, counted to the right of the middle
   if (d > n / 2) d -= n; // the short way round
@@ -38,7 +38,7 @@ function readme(p) {
   }
   return page;
 }
-// The right page: pictures, then links (the first link is the one to follow).
+// The right page: pictures, then links (the first link is the one to follow), or a note where a project has no link.
 function look(p) {
   const page = h('div', { class: 'page look' });
   page.append(h('h2', {}, 'Pictures'));
@@ -47,6 +47,10 @@ function look(p) {
     page.append(h('figure', { class: im.phone ? 'shot phone' : 'shot' }, img, h('figcaption', {}, im.caption)));
   }
   page.append(h('h2', {}, 'Links'));
+  if (!p.links.length) { // a private project: no link to give, so say so
+    page.append(h('p', { class: 'note' }, p.note));
+    return page;
+  }
   page.append(h('div', { class: 'links' }, ...p.links.map((l) => h('a', {
     class: l.key ? 'btn key' : 'btn plain', href: l.url, target: '_blank', rel: 'noopener noreferrer',
   }, l.label, h('span', { class: 'out', 'aria-hidden': 'true' }, '↗')))));

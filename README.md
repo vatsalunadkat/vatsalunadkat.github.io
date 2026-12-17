@@ -21,7 +21,8 @@ node tests/rear.mjs   # no browser: the rear window's frame follows the glass's 
 node tests/doormirror.mjs   # no browser: each door mirror's pod, bezel and pane are whole, and each seat sees straight back in its near mirror
 node tests/loader.mjs   # no browser: the start button counts the build and only moves forward, turns into Look around when the scene is up, and a failed build says so and offers a reload
 node tests/forest.mjs   # no browser: each pine's foliage, measured off its own triangles, is full and starts low; the undergrowth stands off the road, near it more than far, drawn only within sight; the same chunk grows the same
-node tests/shelf.mjs   # no browser: with three books each stands left of, in or right of the middle one; with more, the rest stay out of sight
+node tests/shelf.mjs   # no browser: with three books each stands left of, in or right of the middle one; with more (the shelf has four), the rest stay out of sight
+node tests/projects.mjs   # no browser: the four books in the owner's order, every picture a real file, the private projects (archives, Frigg) with a note and no link, only the public links, no email address or detail of a kind that stays off the page, and none of the words in tests/private-words.txt (an untracked file, kept only on the owner's machine)
 node tests/grip.mjs   # no browser: a point of her hand is over the top cover's picture exactly when it lies within the picture's own rectangle (6 mm in from the cover's edge)
 ```
 

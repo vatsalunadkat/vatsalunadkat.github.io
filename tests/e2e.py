@@ -1534,7 +1534,7 @@ def run(p):
 
     if wants('T18'):
         # The shelf of projects: pointing at the pile of books in her lap names it; a click raises the books (her hands go with them) and opens a shelf of
-        # three project books, moved along by two arrows or the arrow keys; a click on the middle book opens it, README on the left page, pictures and links on the right.
+        # four project books (three in sight, the one opposite the middle hidden), moved along by two arrows or the arrow keys; a click on the middle book opens it, README on the left page, pictures and links on the right.
         # Esc and the X take one step back; the pile goes back to her lap.
         PILE = '(() => { const a = __pp.aimAt(0.38, 0.69, 0.3); __pp.look(a[0], a[1]); __pp.step(1/60); })()'
 
@@ -1552,10 +1552,13 @@ def run(p):
         def mid(pg):
             return pg.evaluate("document.querySelector('.book[aria-current=true] b').textContent")
 
-        TITLES = ['ERICK', 'JSON Object Editor', 'Rally Pioneers']
+        TITLES = ['ERICK', 'archives', 'Frigg', 'Rally Pioneers']
+        IDS = ['erick', 'archives', 'frigg', 'rally']
+        BOOK_BY_TITLE = dict(zip(TITLES, IDS))
         LINKS = {
             'erick': [('Website', 'https://vatsalunadkat.github.io/ERICKeyboard/'), ('Google Play', 'https://play.google.com/store/apps/details?id=com.vatoo.erick'), ('Code on GitHub', 'https://github.com/vatsalunadkat/ERICKeyboard')],
-            'joe': [('Launch the web app', 'https://vatsalunadkat.github.io/json_gui/'), ('Code on GitHub', 'https://github.com/vatsalunadkat/json_gui')],
+            'archives': [],  # private repositories: no link, a note instead
+            'frigg': [],
             'rally': [('Watch the trailer', 'https://youtu.be/rrk0dRZUqbY'), ('Download the game', 'https://github.com/vatsalunadkat/RallyPioneersRacing/releases'), ('Code on GitHub', 'https://github.com/vatsalunadkat/RallyPioneersRacing')],
         }
         ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK)
@@ -1590,32 +1593,42 @@ def run(p):
               all(g['touch'] <= 0.005 and g['sink'] <= 0.004 and g['over'] == 0 for g in grip.values()), str({k: {a: round(b, 4) for a, b in v.items()} for k, v in grip.items()}))
         shelf = pg.evaluate("""(() => { const all = [...document.querySelectorAll('#sh-stage .book')]; const m = document.querySelector('.book[aria-current=true]'); const r = m.getBoundingClientRect();
           return { titles: all.map((b) => b.querySelector('b').textContent), mid: m.querySelector('b').textContent, x: r.left + r.width / 2, tab0: all.filter((b) => b.tabIndex === 0).length, focus: document.activeElement === m,
-                   status: document.getElementById('sh-status').textContent, left: all[2].getBoundingClientRect().right, right: all[1].getBoundingClientRect().left, midL: r.left, midR: r.right }; })()""")
+                   status: document.getElementById('sh-status').textContent, left: all[3].getBoundingClientRect().right, right: all[1].getBoundingClientRect().left, midL: r.left, midR: r.right }; })()""")
         keys_shelf = pg.evaluate("document.querySelectorAll('#projects .key').length")
         check('T18 the shelf has no yellow key button (the arrows are plain buttons: in an open book the first link is the one yellow button on the whole page)', keys_shelf == 0, str(keys_shelf))
-        check('T18 the shelf holds three books (ERICK, JSON Object Editor, Rally Pioneers); ERICK is in the middle of the screen, named under it ("ERICK, 1 of 3"), the only one in the tab order, and has the keyboard',
-              shelf['titles'] == TITLES and shelf['mid'] == 'ERICK' and abs(shelf['x'] - 720) <= 2 and shelf['tab0'] == 1 and shelf['focus'] and shelf['status'] == 'ERICK, 1 of 3', str(shelf))
-        check('T18 the other two stand either side of it (Rally Pioneers on the left, JSON Object Editor on the right)', shelf['left'] < shelf['midL'] + 30 and shelf['right'] > shelf['midR'] - 30, str(shelf))
+        check('T18 the shelf holds four books (ERICK, archives, Frigg, Rally Pioneers); ERICK is in the middle of the screen, named under it ("ERICK, 1 of 4"), the only one in the tab order, and has the keyboard',
+              shelf['titles'] == TITLES and shelf['mid'] == 'ERICK' and abs(shelf['x'] - 720) <= 2 and shelf['tab0'] == 1 and shelf['focus'] and shelf['status'] == 'ERICK, 1 of 4', str(shelf))
+        check('T18 the next two stand either side of it (Rally Pioneers on the left, archives on the right)', shelf['left'] < shelf['midL'] + 30 and shelf['right'] > shelf['midR'] - 30, str(shelf))
+        # Of four, the middle book and its two neighbours are in sight; the one opposite the middle is hidden and cannot be reached by the keyboard.
+        FAR = """(() => { const all = [...document.querySelectorAll('#sh-stage .book')]; const hid = all.filter((b) => { const c = getComputedStyle(b); return c.visibility === 'hidden' || parseFloat(c.opacity) < 0.01; });
+          return { hidden: hid.map((b) => b.querySelector('b').textContent), tabs: hid.map((b) => b.tabIndex), clicks: hid.map((b) => getComputedStyle(b).pointerEvents), mid: document.querySelector('.book[aria-current=true] b').textContent }; })()"""
+        far = pg.evaluate(FAR)
+        check('T18 of the four books the one opposite the middle (Frigg) is out of sight, out of the tab order and cannot be clicked', far['hidden'] == ['Frigg'] and far['tabs'] == [-1] and far['clicks'] == ['none'], str(far))
         # The arrows and the arrow keys move along the shelf, round the end.
         seen = []
-        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600); seen.append(mid(pg))
-        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600); seen.append(mid(pg))
-        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600); seen.append(mid(pg))
-        pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600); seen.append(mid(pg))
-        pg.click('#sh-next'); pg.wait_for_timeout(600); seen.append(mid(pg))
-        pg.click('#sh-prev'); pg.wait_for_timeout(600); seen.append(mid(pg))
+        opposite = []
+        for how in ('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', '#sh-next', '#sh-prev'):
+            if how.startswith('Arrow'):
+                pg.keyboard.press(how)
+            else:
+                pg.click(how)
+            pg.wait_for_timeout(600)
+            seen.append(mid(pg))
+            opposite.append(pg.evaluate(FAR)['hidden'])
         x = pg.evaluate("(() => { const r = document.querySelector('.book[aria-current=true]').getBoundingClientRect(); return [r.left + r.width / 2, document.getElementById('sh-status').textContent]; })()")
         check('T18 the right arrow key, the left arrow key and the two arrows move along the shelf and round its end, and the book that arrives sits in the middle',
-              seen == ['JSON Object Editor', 'Rally Pioneers', 'ERICK', 'Rally Pioneers', 'ERICK', 'Rally Pioneers'] and abs(x[0] - 720) <= 2 and x[1] == 'Rally Pioneers, 3 of 3', f'{seen} {x}')
+              seen == ['archives', 'Frigg', 'Rally Pioneers', 'ERICK', 'Rally Pioneers', 'ERICK', 'Rally Pioneers'] and abs(x[0] - 720) <= 2 and x[1] == 'Rally Pioneers, 4 of 4', f'{seen} {x}')
+        check('T18 at every step along the shelf, round the end too, exactly one book is out of sight: the one opposite the middle',
+              opposite == [[TITLES[(TITLES.index(m) + 2) % 4]] for m in seen], f'{seen} {opposite}')
         # A click on a book at the side brings it to the middle; a click on the one in the middle opens it.
         pg.evaluate("(() => { const r = document.querySelector('.book[style*=\"--r: -1\"]').getBoundingClientRect(); window.__side = [r.left + r.width / 2, r.top + r.height / 2]; })()")
         side = pg.evaluate('window.__side')
         pg.mouse.click(side[0], side[1])
         pg.wait_for_timeout(600)
-        check('T18 a click on a book at the side brings it to the middle and does not open it', mid(pg) == 'JSON Object Editor' and pg.evaluate('__pp.page().book') is None, f"{mid(pg)} {pg.evaluate('__pp.page()')}")
+        check('T18 a click on a book at the side brings it to the middle and does not open it', mid(pg) == 'Frigg' and pg.evaluate('__pp.page().book') is None, f"{mid(pg)} {pg.evaluate('__pp.page()')}")
         pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600)
         pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
-        check('T18 the keys still work after a click: left then right leaves the same book (JSON Object Editor) in the middle', mid(pg) == 'JSON Object Editor', mid(pg))
+        check('T18 the keys still work after a click: left then right leaves the same book (Frigg) in the middle', mid(pg) == 'Frigg', mid(pg))
         # The keyboard path: the keyboard goes with the book that comes to the middle, so Enter opens the book you see.
         pg.evaluate("document.querySelector('.book[aria-current=true]').focus()")
         pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
@@ -1623,30 +1636,36 @@ def run(p):
         seen_mid = mid(pg)
         pg.keyboard.press('Enter'); pg.wait_for_timeout(600)
         got = pg.evaluate('__pp.page().book')
-        check('T18 on the shelf the keyboard goes with the book that moves to the middle, and Enter opens the book you see', fk[0] and got == {'ERICK': 'erick', 'JSON Object Editor': 'joe', 'Rally Pioneers': 'rally'}[seen_mid], f'{fk} {seen_mid} {got}')
+        check('T18 on the shelf the keyboard goes with the book that moves to the middle, and Enter opens the book you see', fk[0] and got == BOOK_BY_TITLE[seen_mid], f'{fk} {seen_mid} {got}')
         if got is not None:
             pg.keyboard.press('Escape'); pg.wait_for_timeout(400)
-        for _ in range(3):  # back to JSON Object Editor in the middle, whatever happened above
-            if mid(pg) == 'JSON Object Editor':
+        for _ in range(4):  # back to archives in the middle, whatever happened above
+            if mid(pg) == 'archives':
                 break
             pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(600)
         pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(600)
         pg.click('.book[aria-current=true]')
         pg.wait_for_timeout(700)
         check('T18 a click on the book in the middle opens it', pg.evaluate('__pp.page().book') == 'erick' and mid(pg) == 'ERICK' and vis(pg, '#sh-book'), str(pg.evaluate('__pp.page()')))
-        # The open book: README on the left page, pictures and links on the right; the same for each of the three.
-        for pid, title in (('erick', 'ERICK'), ('joe', 'JSON Object Editor (Joe)'), ('rally', 'Rally Pioneers!')):
+        # The open book: README on the left page, pictures and links on the right (or a note where the repository is private); the same for each of the four.
+        H1 = {'erick': 'ERICK', 'archives': 'archives', 'frigg': 'Frigg', 'rally': 'Rally Pioneers!'}
+        for pid, title in ((i, H1[i]) for i in IDS):
             pg.wait_for_function("[...document.querySelectorAll('#sh-book img')].every((i) => i.complete)", timeout=10000)
             ob = pg.evaluate("""(() => { const L = document.querySelector('#sh-book .read'), R = document.querySelector('#sh-book .look'); const l = L.getBoundingClientRect(), r = R.getBoundingClientRect();
               return { h1: L.querySelector('h1').textContent, tag: L.querySelector('.tag').textContent, side: l.right <= r.left + 2 && Math.abs(l.top - r.top) < 2, book: __pp.page().book,
                        imgs: [...R.querySelectorAll('img')].map((i) => [i.naturalWidth > 0, i.alt.length > 10]), figs: R.querySelectorAll('figcaption').length,
                        links: [...R.querySelectorAll('a')].map((a) => [a.textContent.replace('↗', '').trim(), a.href, a.target, a.rel, a.classList.contains('key')]), focus: document.activeElement === L,
+                       note: [...R.querySelectorAll('.note')].map((n) => [n.textContent, n.getClientRects().length > 0]),
                        keys: document.querySelectorAll('#projects .key').length, lis: L.querySelectorAll('li').length, text: L.innerText.length }; })()""")
             want = LINKS[pid]
             check(f'T18 the {pid} book has its README on the left page (title, README.md tag, text) and its pictures (loaded, described) and links on the right page',
                   ob['book'] == pid and ob['h1'] == title and ob['tag'] == 'README.md' and ob['side'] and ob['lis'] >= 3 and ob['text'] > 600 and ob['imgs'] and all(i[0] and i[1] for i in ob['imgs']) and ob['figs'] == len(ob['imgs']), str(ob))
-            check(f'T18 the {pid} links go where the project says (a new tab, no opener), the first one is the one yellow button',
-                  [(l[0], l[1]) for l in ob['links']] == want and all(l[2] == '_blank' and 'noopener' in l[3] and 'noreferrer' in l[3] for l in ob['links']) and [l[4] for l in ob['links']] == [True] + [False] * (len(want) - 1) and ob['keys'] == 1, str(ob['links']))
+            if want:
+                check(f'T18 the {pid} links go where the project says (a new tab, no opener), the first one is the one yellow button, and there is no note',
+                      [(l[0], l[1]) for l in ob['links']] == want and all(l[2] == '_blank' and 'noopener' in l[3] and 'noreferrer' in l[3] for l in ob['links']) and [l[4] for l in ob['links']] == [True] + [False] * (len(want) - 1) and ob['keys'] == 1 and ob['note'] == [], str(ob['links']))
+            else:
+                check(f'T18 the {pid} book is private: no link and no yellow button, a note on the right page says there is nothing to open (and offers a walk-through)',
+                      ob['links'] == [] and ob['keys'] == 0 and len(ob['note']) == 1 and ob['note'][0][1] and 'private' in ob['note'][0][0] and 'Ask me' in ob['note'][0][0], str(ob['note']))
             if pid == 'erick':
                 check('T18 the keyboard is on the README page when a book opens, so Page Down and the keys that scroll work at once', ob['focus'], str(ob['focus']))
                 pg.evaluate("document.querySelector('#sh-book .read').scrollTop = 400")
@@ -1654,10 +1673,10 @@ def run(p):
                 pg.keyboard.press('ArrowRight')
                 pg.wait_for_timeout(500)
                 fc = pg.evaluate("(() => { const L = document.querySelector('#sh-book .read'); return [document.activeElement === L, L.querySelector('h1').textContent]; })()")
-                check(f'T18 after an arrow key turns the {pid} book, the keyboard is on the new README page', fc[0] and fc[1] == {'erick': 'JSON Object Editor (Joe)', 'joe': 'Rally Pioneers!'}[pid], str(fc))
+                check(f'T18 after an arrow key turns the {pid} book, the keyboard is on the new README page', fc[0] and fc[1] == H1[IDS[IDS.index(pid) + 1]], str(fc))
                 if pid == 'erick':
                     top = pg.evaluate("document.querySelector('#sh-book .read').scrollTop")
-                    check('T18 in the open book the arrow keys turn to the next book, and its README starts at the top', top == 0 and pg.evaluate('__pp.page().book') == 'joe', f"scrollTop {top}")
+                    check('T18 in the open book the arrow keys turn to the next book, and its README starts at the top', top == 0 and pg.evaluate('__pp.page().book') == 'archives', f"scrollTop {top}")
         # One step back at a time: Esc, then the X, then Esc again.
         pg.keyboard.press('Escape')
         pg.wait_for_timeout(300)
@@ -1776,9 +1795,9 @@ def run(p):
             g = dict(zip(sels, pg.evaluate(GEO, sels)))
             clash = [(x, y) for i, x in enumerate(sels) for y in sels[i + 1:] if g[x] and g[y] and meet(g[x], g[y])]
             inside = all(v[0] >= 0 and v[1] <= w and v[2] >= 0 and v[3] <= h for v in g.values() if v)
-            check(f'T18 at {w}x{h} the shelf shows {"one book" if narrow else "three books"}, and the book, the arrows, the label, the hint and the X do not touch each other and stay inside the screen',
+            check(f'T18 at {w}x{h} the shelf shows {"one book" if narrow else "three of the four books"}, and the book, the arrows, the label, the hint and the X do not touch each other and stay inside the screen',
                   seen_books == (1 if narrow else 3) and not clash and inside, f'{seen_books} books, touching {clash}, inside {inside}')
-            pg.keyboard.press('ArrowRight')
+            pg.keyboard.press('ArrowLeft')
             pg.wait_for_timeout(600)
             pg.click('.book[aria-current=true]')
             pg.wait_for_timeout(800)
@@ -1786,8 +1805,8 @@ def run(p):
             g = dict(zip(sels, pg.evaluate(GEO, sels)))
             clash = [(x, y) for i, x in enumerate(sels) for y in sels[i + 1:] if g[x] and g[y] and meet(g[x], g[y])]
             label = pg.evaluate("(() => { const s = document.getElementById('sh-status'); return [s.textContent, s.scrollWidth <= s.clientWidth + 1, s.scrollHeight <= s.clientHeight + 1]; })()")
-            check(f'T18 at {w}x{h} with "JSON Object Editor, 2 of 3" open, the arrows, the label, the hint, the X and the book do not touch each other, and the label is not cut off',
-                  not clash and label[1] and label[2] and label[0] == 'JSON Object Editor, 2 of 3', f'touching {clash}, label {label}')
+            check(f'T18 at {w}x{h} with "Rally Pioneers, 4 of 4" open, the arrows, the label, the hint, the X and the book do not touch each other, and the label is not cut off',
+                  not clash and label[1] and label[2] and label[0] == 'Rally Pioneers, 4 of 4', f'touching {clash}, label {label}')
             check(f'T18 no console errors or warnings at {w}x{h}', not logs, '; '.join(logs[:3]))
             ctx.close()
 

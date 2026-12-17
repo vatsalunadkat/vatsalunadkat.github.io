@@ -1,7 +1,7 @@
 // Run:  node tests/shelf.mjs      (no browser)
 //
 // Which book stands left of, in, or right of the middle one. slotOf() is the one place that decides. With three books every
-// book is one of the three places; with more, the others stay out of sight at +-2, so the shelf still reads as three.
+// book is one of the three places; with more (the shelf has four), the others stay out of sight at +-2, so the shelf still reads as three.
 import assert from 'node:assert/strict';
 const { slotOf } = await import('../src/shelf.js');
 let checks = 0;
