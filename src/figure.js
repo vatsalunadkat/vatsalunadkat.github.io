@@ -783,24 +783,26 @@ function lockSoup(plan, pts, widths, facing) {
   return soup;
 }
 
+// A thin square tube along a path: the frame of a pair of glasses.
+function frameTube(soup, hex, pts, r, closed = false) {
+  const rings = pts.map((p, i) => {
+    const n = pts.length;
+    const a = pts[closed ? (i + n - 1) % n : Math.max(i - 1, 0)];
+    const b = pts[closed ? (i + 1) % n : Math.min(i + 1, n - 1)];
+    const t = V().subVectors(b, a).normalize();
+    const u = V().crossVectors(t, Math.abs(t.z) > 0.8 ? UP : V(0, 0, 1)).normalize().multiplyScalar(r);
+    const v = V().crossVectors(t, u).normalize().multiplyScalar(r);
+    return [p.clone().add(u), p.clone().add(v), p.clone().sub(u), p.clone().sub(v)];
+  });
+  if (closed) rings.push(rings[0]);
+  soup.loft(rings, hex);
+}
+
 function glasses(soup, plan) {
   const hex = plan.colours.frame;
   const z = -sample(plan.head, 'y', 0.1).zf - 0.012;
   const y = 0.101;
-  // A thin square tube along a path.
-  const tube = (pts, r, closed = false) => {
-    const rings = pts.map((p, i) => {
-      const n = pts.length;
-      const a = pts[closed ? (i + n - 1) % n : Math.max(i - 1, 0)];
-      const b = pts[closed ? (i + 1) % n : Math.min(i + 1, n - 1)];
-      const t = V().subVectors(b, a).normalize();
-      const u = V().crossVectors(t, Math.abs(t.z) > 0.8 ? UP : V(0, 0, 1)).normalize().multiplyScalar(r);
-      const v = V().crossVectors(t, u).normalize().multiplyScalar(r);
-      return [p.clone().add(u), p.clone().add(v), p.clone().sub(u), p.clone().sub(v)];
-    });
-    if (closed) rings.push(rings[0]);
-    soup.loft(rings, hex);
-  };
+  const tube = (pts, r, closed = false) => frameTube(soup, hex, pts, r, closed);
   for (const s of [-1, 1]) {
     const rim = [[-0.022, 0.008], [-0.016, 0.016], [0.015, 0.016], [0.023, 0.008], [0.022, -0.009], [0.014, -0.016], [-0.015, -0.016], [-0.022, -0.009]]
       .map(([x, dy]) => V(s * (0.034 + x), y + dy, z + Math.max(0, x) * 0.12));
@@ -811,6 +813,26 @@ function glasses(soup, plan) {
   tube([V(-0.013, y + 0.009, z), V(0, y + 0.015, z - 0.003), V(0.013, y + 0.009, z)], 0.0024);
   // The top outer corner of the lens on his left (the viewer's right when he faces you), in head space: where the page's light leaves.
   return V(-0.053, y + 0.016, z + 0.002);
+}
+
+// Cat-eye sunglasses: a bold frame whose lenses rise to a point at the outer top corner and round off underneath, dark lenses, and arms that go back
+// over the ears. Returns the outline of each lens (head space, from the nose out and up), keyed by side.
+const CAT_EYE = [[-0.021, 0.002], [-0.019, 0.012], [-0.008, 0.017], [0.006, 0.021], [0.02, 0.027], [0.034, 0.038], [0.033, 0.026], [0.027, 0.01], [0.019, -0.004], [0.008, -0.013], [-0.006, -0.016], [-0.016, -0.011]];
+function sunglasses(soup, plan) {
+  const { frame, lens } = plan.sunglasses;
+  const z = -sample(plan.head, 'y', 0.1).zf - 0.017; // a little further out than his, so that the side locks of her hair do not hide the frame
+  const y = 0.101;
+  const w = sample(plan.head, 'y', 0.1).w;
+  const rings = {};
+  for (const s of [-1, 1]) {
+    const rim = CAT_EYE.map(([x, dy]) => V(s * (0.034 + x), y + dy, z + Math.max(0, x) * 0.45)); // the outer part wraps round the face
+    soup.cap(rim, mean(rim), lens, V(0, y, 0.02));
+    frameTube(soup, frame, rim, 0.0034, true);
+    frameTube(soup, frame, [rim[5], V(s * (w + 0.004), y + 0.028, z + 0.045), V(s * (w + 0.016), y + 0.012, 0.014), V(s * (w + 0.012), y - 0.018, 0.036)], 0.0028);
+    rings[s] = rim;
+  }
+  frameTube(soup, frame, [V(-0.013, y + 0.012, z), V(0, y + 0.017, z - 0.003), V(0.013, y + 0.012, z)], 0.0028);
+  return rings;
 }
 
 // ---- A whole figure in a pose. --------------------------------------------------------
@@ -893,7 +915,20 @@ export function buildFigure(plan, pose) {
   skullSoup.lift(0.35);
   hairCap(skullSoup, plan);
   const corner = plan.glasses ? glasses(skullSoup, plan) : null;
+  const lensRings = plan.sunglasses ? sunglasses(skullSoup, plan) : null;
   skullSoup.mesh(head, ATLAS).receiveShadow = false;
+  let lensMarks = null; // a marker on each point of each lens's outline, on the head, for the tests
+  if (lensRings) {
+    lensMarks = {};
+    for (const s of [-1, 1]) {
+      lensMarks[s] = lensRings[s].map((pt) => {
+        const o = new THREE.Object3D();
+        o.position.subVectors(pt, ATLAS);
+        head.add(o);
+        return o;
+      });
+    }
+  }
   let glassesPoint = null; // a marker on the head that turns with it, for the pages that open from his glasses
   if (corner) {
     glassesPoint = new THREE.Object3D();
@@ -921,7 +956,7 @@ export function buildFigure(plan, pose) {
     head.quaternion.copy(qNeck).invert().multiply(qTurn).multiply(q0);
   }
 
-  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint };
+  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint, lensMarks };
 }
 
 // ---- The two people. -----------------------------------------------------------------
@@ -1014,6 +1049,7 @@ export const HER = {
   headScale: 0.88,
   crown: 0.202,
   glasses: false,
+  sunglasses: { frame: '#f3ede0', lens: '#171220' }, // ivory cat-eye frames, near-black lenses
   hair: {
     thick: 0.012,
     // [angle round the head (+ is her right), height of the hairline there]

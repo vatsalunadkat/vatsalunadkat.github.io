@@ -377,6 +377,20 @@ async function run(renderer) {
     },
     // He turns his head to her and stays (true), or goes back to glancing about (false).
     driverLook: (on) => driver.faceYou(on),
+    // Where each point of the outline of her two sunglass lenses is on the screen, and where her head is (car-body space), for the tests.
+    lenses: () => {
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const out = { head: car.body.worldToLocal(passenger.person.head.getWorldPosition(new THREE.Vector3())).toArray().map(r4) };
+      for (const s of [-1, 1]) {
+        out[s] = passenger.person.lensMarks[s].map((o) => {
+          const q = o.getWorldPosition(new THREE.Vector3()).project(cam);
+          return [(q.x + 1) / 2 * innerWidth, (1 - q.y) / 2 * innerHeight];
+        });
+      }
+      return out;
+    },
     pile: () => passenger.book.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), // where the pile in her lap is, in car-body space (m)
     // The page that is open ('about' or null), its tab, and the driver's hit volumes (where a click lands on him).
     // The page that is open (null, 'about' or 'projects'), whether it is up, the About tab, the lens, the open book (its id) and the one in the middle of the shelf, and how far the pile is lifted (0 to 1).

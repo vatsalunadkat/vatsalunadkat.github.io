@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T18, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T20, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -1873,6 +1873,43 @@ def run(p):
                   len(opened) == 1 and opened[0][0] == LINKEDIN and opened[0][1] == '_blank' and 'noopener' in (opened[0][2] or '') and opened[0][3] is True, str(opened))
             check(f'T19 ({how}) no console errors or warnings', not logs, '; '.join(logs[:3]))
             ctx.close()
+
+    if wants('T20'):
+        # Her cat-eye sunglasses, seen from in front of her: dark lenses that fill their frames, an ivory frame round each, and the outer top corner of
+        # each lens swept up above the inner one (the shape that makes them cat-eye).
+        ctx, pg, logs = open_page(browser)
+        pg.evaluate("document.getElementById('card').hidden = true; for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = 'hidden'; __pp.freeze(true); __pp.look(0, 0); __pp.step(2)")
+        h = pg.evaluate('__pp.lenses().head')
+        pg.evaluate(f"__pp.cam({h[0]}, {h[1] + 0.05}, {h[2] - 0.55}, {h[0]}, {h[1] + 0.05}, {h[2]}, 18); __pp.step(1/60)")
+        pg.wait_for_timeout(200)
+        shot = Image.open(io.BytesIO(pg.screenshot())).convert('RGB')
+        lens = pg.evaluate('__pp.lenses()')
+        lum = lambda x, y: sum(shot.getpixel((min(1439, max(0, round(x))), min(899, max(0, round(y)))))) / 3
+
+        def inside(poly, x, y):
+            hit = False
+            for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+                if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                    hit = not hit
+            return hit
+
+        for s, name in ((-1, 'left'), (1, 'right')):
+            ring = lens[str(s)]
+            cx = sum(q[0] for q in ring) / len(ring)
+            cy = sum(q[1] for q in ring) / len(ring)
+            core = [[cx + (q[0] - cx) * 0.6, cy + (q[1] - cy) * 0.6] for q in ring]  # the lens, a little in from its frame
+            xs, ys = [q[0] for q in core], [q[1] for q in core]
+            px = [(x, y) for x in range(int(min(xs)), int(max(xs)) + 1, 2) for y in range(int(min(ys)), int(max(ys)) + 1, 2) if inside(core, x, y)]
+            dark = sum(lum(x, y) < 70 for x, y in px) / max(1, len(px))
+            check(f'T20 her {name} lens is dark: at least 90% of its inside is near black ({len(px)} points)', len(px) > 200 and dark >= 0.9, f'{dark:.2f} of {len(px)}')
+            front = [ring[i] for i in (0, 2, 3, 8, 9, 11)]  # the nose side, the top and the bottom of the frame (the outer corner can lie under a lock of her hair)
+            light = sum(any(lum(q[0] + dx, q[1] + dy) > 80 for dx in (-2, 0, 2) for dy in (-2, 0, 2)) for q in front) / len(front)  # on the outline itself: the lens's own edge is dark, the frame over it is not
+            check(f'T20 an ivory frame runs round her {name} lens: the outline itself is light (not the lens\'s dark) at 5 of the 6 points along its front', light >= 5 / 6, f'{light:.2f}')
+            height = max(q[1] for q in ring) - min(q[1] for q in ring)
+            rise = ring[1][1] - ring[5][1]  # the inner top corner, minus the outer tip (screen y grows downward)
+            check(f'T20 and the outer corner of her {name} lens is swept up (at least a third of the lens\'s height above the inner top corner): cat-eye', rise >= height / 3, f'{rise:.0f} px of {height:.0f}')
+        check('T20 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
 
     browser.close()
 
