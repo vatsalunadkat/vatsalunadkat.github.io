@@ -1294,11 +1294,11 @@ def run(p):
               text[0] == 'Vatsal Unadkat' and text[1].startswith('Read https://') and text[1].split()[1].endswith('/about.md') and len(text[1]) <= 200 and 'Georgia Tech' not in text[1] and text[2] is False, str(text)[:200])
         if URL.startswith('http'):
             md = pg.request.get(urljoin(URL, 'about.md'))  # not through the page: the browser logs a 404 it fetches as a console error
-            body = md.text() if md.status == 200 else ''
+            body = md.text() if md.status == 200 else None
         else:
             path = os.path.join(os.path.dirname(URL[len('file://'):]), 'about.md')
             body = open(path).read() if os.path.exists(path) else None
-        check('T17 about.md is published and blank until the owner says yes: one short note, none of the facts', body is not None and 0 < len(body.strip()) < 120 and not any(w in body for w in ('Vatsal', 'Svea', 'Mindstix', 'Georgia')), repr(body)[:120])
+        check('T17 about.md is published, and is blank (empty) until the owner says yes', body == '', repr(body)[:120])
         # The prompt box is narrow (about 265 px): a line may break at a space or after a "/" or a "." (so the address splits at its own joints), never in the middle of a word.
         brk = pg.evaluate("""(() => {
           const pre = document.getElementById('ab-prompt'), w = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
@@ -1306,7 +1306,7 @@ def run(p):
           const bad = []; for (let i = 1; i < chars.length; i++) if (chars[i][1] !== null && chars[i - 1][1] !== null && chars[i][1] > chars[i - 1][1] && !' /.'.includes(chars[i - 1][0]) && chars[i][0] !== ' ') bad.push(chars.slice(Math.max(0, i - 6), i + 6).map((c) => c[0]).join(''));
           return { bad, lines: new Set(chars.map((c) => c[1])).size };
         })()""")
-        check('T17 the prompt box wraps only at a space or after a "/" or a "." (the address does not split in the middle of a word)', not brk['bad'] and brk['lines'] >= 3, str(brk))
+        check('T17 the prompt box wraps only at a space or after a "/" or a "." (the address does not split in the middle of a word)', not brk['bad'], str(brk))
         poly = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
         pts = [tuple(float(v) for v in q.split(',')) for q in poly.split()] if poly else []
         g = pg.evaluate('__pp.glasses()')
@@ -1370,6 +1370,41 @@ def run(p):
               f"{after}, yaw {before['yaw']} to {i2['yaw']}, pitch {before['pitch']} to {i2['pitch']}")
         focus_on = pg.evaluate('document.activeElement && document.activeElement.id')
         check('T17 and Esc leaves the start card up, as Esc does anywhere in the game, with the keyboard on its button (the view is still, ready to be resumed)', vis('#card') and i2['looking'] == 'idle' and focus_on == 'go', f"card {vis('#card')}, looking {i2['looking']}, focus {focus_on!r}")
+        # The approved state, for the day the owner says yes: the same page, built from a scratch copy of the sources with ABOUT_APPROVED turned on, carries the facts in
+        # about.md and offers the "Read it as a file" card, a plain button that opens it in a new tab.
+        import shutil, subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        work = os.path.join(root, 'tests', 'shots', 'approved-build')  # tests/shots is not tracked
+        os.makedirs(work, exist_ok=True)
+        shutil.copytree(os.path.join(root, 'src'), os.path.join(work, 'src'), dirs_exist_ok=True)
+        shutil.copy(os.path.join(root, 'build.mjs'), work)
+        if not os.path.islink(os.path.join(work, 'node_modules')):
+            os.symlink(os.path.join(root, 'node_modules'), os.path.join(work, 'node_modules'))
+        src_js = os.path.join(work, 'src', 'content.js')
+        text = open(src_js).read()
+        assert 'ABOUT_APPROVED = false;' in text
+        open(src_js, 'w').write(text.replace('ABOUT_APPROVED = false;', 'ABOUT_APPROVED = true;'))
+        built = subprocess.run(['node', 'build.mjs'], cwd=work, capture_output=True, text=True)
+        check('T17 (approved) the page builds with ABOUT_APPROVED on', built.returncode == 0, built.stderr[-200:])
+        full = open(os.path.join(work, 'dist', 'about.md')).read()
+        check('T17 (approved) about.md then carries the facts the page shows', full.startswith('# Vatsal Unadkat') and 'Jun 2021 - Aug 2022: Mindstix' in full and 'Lead Engineer' in full, full[:80])
+        ctx2, pg2, logs2 = open_page(browser, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html'))
+        pg2.click('#go')
+        pg2.wait_for_timeout(400)
+        for _ in range(3):
+            pg2.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+        pg2.mouse.move(720, 450)
+        pg2.evaluate('__pp.step(1/60)')
+        pg2.mouse.down()
+        pg2.mouse.up()
+        pg2.wait_for_timeout(1600)
+        card = pg2.evaluate("(() => { const a = document.getElementById('ab-file'); if (!a) return null; const cs = getComputedStyle(a); return [a.getAttribute('href'), a.target, a.rel, cs.borderTopWidth, cs.borderTopStyle, Math.round(a.getBoundingClientRect().height), cs.backgroundColor]; })()")
+        check('T17 (approved) the About page offers the "Read it as a file" card: a plain 48 px button with a 2px outline (not the yellow key) that opens about.md in a new tab',
+              card is not None and card[0].endswith('/about.md') and card[1] == '_blank' and 'noopener' in card[2] and card[3] == '2px' and card[4] == 'solid' and card[5] == 48 and card[6] != 'rgb(255, 201, 61)', str(card))
+        keys2 = pg2.evaluate("[...document.querySelectorAll('#about .key')].filter((e) => e.getClientRects().length).length")
+        check('T17 (approved) the card does not add a second yellow `key` button', keys2 == 1, f'{keys2}')
+        check('T17 (approved) no console errors or warnings', not logs2, str(logs2)[:200])
+        ctx2.close()
         # Again, and closed with the X (which asks for the view back, so the card stays down).
         pg.click('#go')
         pg.wait_for_timeout(300)

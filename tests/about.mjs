@@ -3,7 +3,6 @@
 // about.md and the prompt a visitor pastes into an assistant (src/content.js). The prompt is short and only points to about.md; about.md is published,
 // but stays blank until the owner has read the facts and said yes (ABOUT_APPROVED); then it carries them, the same data the About page shows.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 const content = await import('../src/content.js');
 const { ABOUT, TIMELINE, SITE, agentPrompt, aboutMarkdown } = content;
 let checks = 0;
@@ -15,12 +14,10 @@ ok(content.ABOUT_APPROVED === false, 'about.md stays blank until the owner appro
 // The facts, as strings that would give away a filled-in file.
 const facts = [ABOUT.name, ABOUT.role, ABOUT.intro, ABOUT.outside, ...ABOUT.glance, ...TIMELINE.stops.flatMap((s) => [s.name, s.line, s.dates])];
 
-// Blank: nothing of the facts, and a short note of why (so a reader or an assistant is not left with an empty page).
+// Blank: he asked for a blank file, so it is empty.
 const blank = aboutMarkdown(false);
 ok(aboutMarkdown() === blank, 'with no argument, about.md follows the flag, and the flag is off');
-ok(blank.trim().length > 0 && blank.trim().length < 120, `the blank file is one short note, not empty and not a page: ${blank.length} chars`);
-for (const f of facts) ok(!blank.includes(f), `the blank file carries no fact: ${String(f).slice(0, 40)}`);
-ok(!/Vatsal|Unadkat|Svea|Mindstix/.test(blank), 'the blank file names no one');
+ok(blank === '', `the blank file is empty: ${JSON.stringify(blank)}`);
 
 // Approved: the facts, from the same data as the page.
 const full = aboutMarkdown(true);
@@ -38,10 +35,6 @@ ok(/If something is not there, say so\./.test(prompt), 'the prompt tells the ass
 for (const f of [ABOUT.intro, ABOUT.outside, 'Georgia Tech', 'Mindstix', 'Svea']) ok(!prompt.includes(f), `the prompt carries no fact: ${f.slice(0, 30)}`);
 ok(!prompt.includes('\n'), 'the prompt is one paragraph');
 
-// The build writes the file whether or not it is approved, and the page offers the card only when approved.
-const build = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
-ok(/writeFile\('dist\/about\.md', aboutMarkdown\(\)\)/.test(build) && !/rm\('dist\/about\.md'/.test(build), 'build.mjs always writes dist/about.md');
-const screens = readFileSync(new URL('../src/screens.js', import.meta.url), 'utf8');
-ok(/if \(ABOUT_APPROVED\) \{/.test(screens), 'the About page shows the "Read it as a file" card only when approved');
+// (What the build writes and whether the About page offers the card are checked in the browser suite, T17, on the built page.)
 
 console.log(`${checks} checks passed`);

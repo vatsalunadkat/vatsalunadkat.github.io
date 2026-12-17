@@ -1,4 +1,4 @@
-// What the pages that open from the car say. One place, so the page, the copy-paste prompt and about.md cannot drift apart.
+// What the pages that open from the car say. One place, so the page and about.md cannot drift apart.
 
 // about.md is a public file with facts about a person. The file is always published, since the prompt points to it, but it stays BLANK until the owner has read
 // the facts and said yes: then set ABOUT_APPROVED to true, and the file carries them and the About page offers a "Read it as a file" card.
@@ -42,10 +42,10 @@ export const TIMELINE = {
   ],
 };
 
-// What about.md says until the owner approves it: a note, so that a reader or an assistant that opens it is not left with an empty page.
-const BLANK = '<!-- This file is blank for now. -->\n';
+// What about.md says until the owner approves it: nothing (he asked for a blank file).
+const BLANK = '';
 
-// about.md: the facts as Markdown once approved, a blank note before.
+// about.md: the facts as Markdown once approved, an empty file before.
 export function aboutMarkdown(approved = ABOUT_APPROVED) {
   if (!approved) return BLANK;
   const lines = [`# ${ABOUT.name}`, '', ABOUT.role, '', ABOUT.intro, '', '## At a glance', '', ...ABOUT.glance.map((l) => `- ${l}`), '', '## Outside work', '', ABOUT.outside, '', '## Timeline', ''];
