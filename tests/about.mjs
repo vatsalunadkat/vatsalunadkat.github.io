@@ -4,15 +4,13 @@
 // but stays blank until the owner has read the facts and said yes (ABOUT_APPROVED); then it carries them, the same data the About page shows.
 import assert from 'node:assert/strict';
 const content = await import('../src/content.js');
-const { ABOUT, TIMELINE, SITE, agentPrompt, aboutMarkdown } = content;
+const { ABOUT, SITE, agentPrompt, aboutMarkdown } = content;
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
-// The flag: the file is blank until he says yes, so the shipped value must be false.
+// The flag: the file is blank until he says yes, so the shipped value is false. When the owner has read the facts and approved them, set ABOUT_APPROVED to true
+// in src/content.js and change this one line to true: the browser suite (T17) follows the flag by itself.
 ok(content.ABOUT_APPROVED === false, 'about.md stays blank until the owner approves it (ABOUT_APPROVED is false)');
-
-// The facts, as strings that would give away a filled-in file.
-const facts = [ABOUT.name, ABOUT.role, ABOUT.intro, ABOUT.outside, ...ABOUT.glance, ...TIMELINE.stops.flatMap((s) => [s.name, s.line, s.dates])];
 
 // Blank: he asked for a blank file, so it is empty.
 const blank = aboutMarkdown(false);
