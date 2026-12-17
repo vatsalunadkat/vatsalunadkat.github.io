@@ -5,7 +5,7 @@ import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors, HIT_LAYER } from './interior.js';
 import { projectsCover } from './covers.js';
-import { overArt } from './grip.js';
+import { overArt, artSize } from './grip.js';
 
 const FLOOR = 0.27;
 // His left hand sits where the nine on a clock face would be, a quarter turn from the top toward his side. The
@@ -236,12 +236,13 @@ export function buildDriver(body, interior) {
 // The lettering on a cover: gold on the cover's own colour, a framed plaque at the far end of the cover (her hands lie on the
 // near part, and her fingertips stop short of it), set so that it reads upright from her seat. It lies a hair above the cover and takes no depth, so it cannot
 // fight the cover for the pixel.
-// The art over the whole top cover (people.js lays it, covers.js draws it): opaque, a hair above the cover and under the plaque, so it
+// The art over the whole top cover (people.js lays it, covers.js draws its texture; grip.js says how big it is): opaque, a hair above the cover and under the plaque, so it
 // cannot fight either for the pixel, and it takes the shadows the cover takes.
 function coverArt(w, d, top, colour, dark) {
+  const [aw, ad] = artSize(w, d);
   const art = new THREE.Mesh(
-    new THREE.PlaneGeometry(w - 0.012, d - 0.012),
-    std('#ffffff', 0.7, 0, { map: projectsCover(colour, dark, (w - 0.012) / (d - 0.012)), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    new THREE.PlaneGeometry(aw, ad),
+    std('#ffffff', 0.7, 0, { map: projectsCover(colour, dark, aw / ad), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   );
   art.name = 'cover-art';
   art.receiveShadow = true;

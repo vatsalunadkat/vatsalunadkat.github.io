@@ -57,7 +57,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   const s = {
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
-    lockBlockedUntil: 0, pending: false, fps: false, waiting: null,
+    lockBlockedUntil: 0, pending: false, fps: false, waiting: null, noStartUntil: 0,
     screen: null, swing: 0, ret: 0, before: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
@@ -171,7 +171,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   });
   canvas.addEventListener('click', () => {
     openPending();
-    if (ready() && s.mode === 'fp' && s.looking === 'idle') start();
+    if (ready() && s.mode === 'fp' && s.looking === 'idle' && performance.now() >= s.noStartUntil) start();
   });
   ui.go.addEventListener('click', () => { if (ready()) start(); });
   ui.cam.addEventListener('click', () => { if (ready()) setMode(s.mode === 'fp' ? 'chase' : 'fp'); });
@@ -310,6 +310,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     if (!w || document.pointerLockElement) return; // still locked: that mouse up has no gesture either
     clearTimeout(w.timer);
     s.waiting = null;
+    s.noStartUntil = performance.now() + 400; // the click that follows this mouse up is the same press: it opens the tab, it does not also take the pointer
     openLink(w.link);
     refresh();
   }

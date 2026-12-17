@@ -4,13 +4,22 @@
 // is the picture's own rectangle in the book's space, not a smaller box round the middle: a thumb lying on the outer 9 mm of the picture, or on
 // the title plaque near the far end, counts. (T18 reads the passenger's hands with this.)
 import assert from 'node:assert/strict';
-const { overArt, ART_MARGIN } = await import('../src/grip.js');
+const { overArt, artSize } = await import('../src/grip.js');
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
 const TOP = [0.15, 0.024, 0.27]; // the top book of the pile: width, thickness, depth (people.js BOOKS)
 const top = TOP[1] / 2;
-ok(ART_MARGIN === 0.006, `the picture is 6 mm in from the cover's edge (covers.js lays it w - 0.012): ${ART_MARGIN}`);
+
+// The picture's size is one definition, shared with the plane people.js draws (coverArt): 6 mm in from the cover's edge all round, and
+// overArt measures exactly that rectangle: a point 0.5 mm inside any edge is over it, 0.5 mm outside is not.
+const [aw, ad] = artSize(TOP[0], TOP[2]);
+ok(Math.abs(aw - 0.138) < 1e-9 && Math.abs(ad - 0.258) < 1e-9, `the picture is ${aw} x ${ad} on a 0.15 x 0.27 cover`);
+for (const [x, z] of [[aw / 2, 0], [-aw / 2, 0], [0, ad / 2], [0, -ad / 2]]) {
+  const [ux, uz] = [Math.sign(x) * 0.0005, Math.sign(z) * 0.0005];
+  ok(overArt([x - ux, top + 0.005, z - uz], TOP), `0.5 mm inside the edge at (${x}, ${z})`);
+  ok(!overArt([x + ux, top + 0.005, z + uz], TOP), `0.5 mm outside the edge at (${x}, ${z})`);
+}
 
 // Above the picture: the middle, the outer 9 mm that a 6 cm box misses, the far end where the plaque is, the near end.
 ok(overArt([0, top + 0.01, 0], TOP), 'the middle of the cover');

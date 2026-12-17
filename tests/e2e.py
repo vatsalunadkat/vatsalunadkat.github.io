@@ -1885,6 +1885,23 @@ def run(p):
             check(f'T19 ({how}) no console errors or warnings', not logs, '; '.join(logs[:3]))
             ctx.close()
 
+        # The click that opens the waiting tab must not also take the pointer again: it comes after the browser's re-lock pause, as it does once she
+        # has read the label, and she is leaving for the new tab (Safari may refuse the lock there, and the game would fall back to drag-look).
+        ctx, pg, logs = open_page(browser, init=SAFARI)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        aim_at_linkedin(pg)
+        pg.evaluate("document.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))")
+        pg.wait_for_timeout(1800)
+        pg.mouse.click(720, 450)
+        pg.wait_for_timeout(500)
+        i = info(pg)
+        opened = pg.evaluate('window.__opened.slice()')
+        check('T19 (click after the re-lock pause) it opens LinkedIn once, and does not also take the pointer again: the pointer is free and the start card is back',
+              len(opened) == 1 and opened[0][3] is True and i['looking'] == 'idle' and i['card'] is True, f"{opened} looking {i['looking']} card {i['card']}")
+        check('T19 (click after the re-lock pause) no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
         # A press with no click after it: the link is dropped quietly when the wait is over, and the start card is back.
         ctx, pg, logs = open_page(browser, init=SAFARI)
         pg.click('#go')

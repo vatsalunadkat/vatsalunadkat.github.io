@@ -813,7 +813,7 @@ function glasses(soup, plan) {
   return V(-0.053, y + 0.016, z + 0.002);
 }
 
-// Cat-eye sunglasses with no frame: only the two dark lenses, each a thin plate that follows the face a few millimetres off the skin, the outer top
+// Cat-eye sunglasses with no frame: only the two dark lenses, each a thin plate that follows the face, LENS_GAP off the skin, the outer top
 // corner swept up to a point and the underside rounded off. Returns the front outline of each lens (head space, from the nose out and up), keyed by side.
 const CAT_EYE = [[-0.021, 0.002], [-0.019, 0.012], [-0.008, 0.017], [0.006, 0.021], [0.02, 0.027], [0.034, 0.038], [0.033, 0.026], [0.027, 0.01], [0.019, -0.004], [0.008, -0.013], [-0.006, -0.016], [-0.016, -0.011]];
 const LENS_AT = [0.0075, 0.012]; // the middle of that outline, which is kept where it is while the lens is scaled and moved
