@@ -32,6 +32,36 @@ def about_flag(text):
     return None if m is None else m.group(1) == 'true'
 
 
+def timeline_probe(pg):
+    """What the Timeline tab shows, measured in the page: the road, the year pills, the car, the finish line, every sign and bar, and the scroll box.
+    With no road drawn the answer is all zeros and empty, so each check fails on its own line instead of one exception ending the run."""
+    if not pg.evaluate("!!document.querySelector('.chart .asph')"):
+        return {'road': [0] * 4, 'centreY': 0, 'car': [0, 0], 'finish': [0, 0], 'years': [], 'nWork': 0, 'nStudy': 0, 'workAboveRoad': False, 'studyBelowRoad': False,
+                'signOverlaps': -1, 'barUnderSign': False, 'bars': [], 'now': '', 'scroll': {'w': 0, 'c': 0, 'left': 0, 'tab': -1, 'role': None}, 'hint': None,
+                'sheet': [0] * 4, 'docW': [0, 1], 'carShown': False, 'nowSignsShown': False}
+    return pg.evaluate("""(() => {
+      const q = (s) => [...document.querySelectorAll(s)], rc = (e) => e.getBoundingClientRect(), one = (s) => document.querySelector(s);
+      const road = rc(one('.chart .asph')), car = rc(one('.chart .car')), centre = rc(one('.chart .centre')), fin = rc(one('.chart .finish'));
+      const scroll = one('.tl-scroll'), sheet = rc(document.getElementById('about')), hint = one('#tl-hint');
+      const sign = (e) => { const b = rc(e); return [Math.round(b.left * 10) / 10, Math.round(b.top * 10) / 10, Math.round(b.right * 10) / 10, Math.round(b.bottom * 10) / 10]; };
+      const overlap = (l) => { let n = 0; for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) if (l[i][0] < l[j][2] && l[j][0] < l[i][2] && l[i][1] < l[j][3] && l[j][1] < l[i][3]) n++; return n; };
+      const signs = q('.chart .sign').map(sign), bars = q('.chart .bar');
+      return {
+        road: [road.left, road.top, road.right, road.bottom], centreY: centre.top, car: [(car.left + car.right) / 2, (car.top + car.bottom) / 2], finish: [fin.left, fin.right],
+        years: q('.chart .yr').map((e) => [e.textContent, (rc(e).left + rc(e).right) / 2, rc(e).top >= road.top && rc(e).bottom <= road.bottom]),
+        nWork: q('.chart .sign.work').length, nStudy: q('.chart .sign.study').length,
+        workAboveRoad: q('.chart .sign.work, .chart .bar.work').every((e) => rc(e).bottom <= road.top), studyBelowRoad: q('.chart .sign.study, .chart .bar.study').every((e) => rc(e).top >= road.bottom),
+        signOverlaps: overlap(signs), barUnderSign: q('.chart .sign').every((e) => { const b = one('.chart .bar[data-i="' + e.dataset.i + '"]'); return b && Math.abs(rc(b).left - rc(e).left) <= 2; }),
+        bars: bars.map((e) => [e.className, getComputedStyle(e).borderStyle]), now: one('#tl-now').textContent,
+        scroll: { w: scroll.scrollWidth, c: scroll.clientWidth, left: Math.round(scroll.scrollLeft), tab: scroll.tabIndex, role: scroll.getAttribute('role') },
+        hint: hint && !hint.hidden && getComputedStyle(hint).display !== 'none' ? hint.textContent : null,
+        sheet: [sheet.left, sheet.top, sheet.right, sheet.bottom], docW: [document.documentElement.scrollWidth, innerWidth],
+        carShown: car.right <= rc(scroll).right + 1 && car.left >= rc(scroll).left - 1,
+        nowSignsShown: q('.chart .sign[data-now]').length === 2 && q('.chart .sign[data-now]').every((e) => rc(e).left >= rc(scroll).left - 1 && rc(e).right <= rc(scroll).right + 1),
+      };
+    })()""")
+
+
 def check(name, ok, detail=''):
     results.append((name, bool(ok)))
     print(('PASS ' if ok else 'FAIL ') + name + (f'  ({detail})' if detail else ''), flush=True)
@@ -1345,34 +1375,46 @@ def run(p):
             stays.append(pg.evaluate("document.getElementById('about').contains(document.activeElement)"))
         check('T17 Tab stays inside the sheet (14 presses)', all(stays), str(stays))
         pg.click('#tab-timeline')
-        pg.wait_for_timeout(500)
-        geo = pg.evaluate("""(() => {
-          const r = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect());
-          const road = document.querySelector('.road .asphalt').getBoundingClientRect();
-          const car = document.querySelector('.road .car').getBoundingClientRect();
-          const yr = r('.yr').map((q) => q.top);
-          return { road: [road.left, road.right], carTop: car.top, carCentreX: (car.left + car.right) / 2, firstYear: Math.min(...yr), study: r('.stop.study').map((q) => q.right), work: r('.stop.work').map((q) => q.left),
-                   now: document.getElementById('tl-now').textContent, years: document.querySelectorAll('.yr').length };
-        })()""")
-        # The facts as the owner-checked draft in the vault has them (Personal/Projects/portfolio-site/about-draft.md, 2026-12-08, "Yes to all"), newest first.
-        want = [['Svea Solar', 'Full Stack Engineer', 'May 2026 - now'], ['Uppsala University', "Master's in Information Systems", 'Aug 2025 - 2027'],
-                ['Syneos Health', 'Lead Engineer', 'Sep 2024 - Aug 2025'], ['Georgia Tech', "Master's in Computer Science", '2023 - 2025'],
-                ['Ridecell', 'Associate Backend Engineer', 'Sep 2022 - Aug 2024', 'Won the 2023 hackathon'], ['Mindstix Software Labs', 'Member of Technical Staff', 'Jun 2021 - Aug 2022'],
-                ['iSynergy TechSys', 'Software Trainee', 'Nov 2020 - Jun 2021'], ['COEP, Pune', "Bachelor's in Computer Engineering", 'Graduated 2021']]
-        got = pg.evaluate("[...document.querySelectorAll('.stop')].map((e) => [...e.children].map((c) => c.textContent))")
+        pg.wait_for_timeout(1100)  # the camera swings to the Timeline's close shot (0.7 s)
+        geo = timeline_probe(pg)
+        # The facts as the owner-checked draft in the vault has them (Personal/Projects/portfolio-site/about-draft.md, 2026-12-08, "Yes to all"), newest first: dates, name, role (and the chip).
+        want = [['May 2026 - now', 'Svea Solar', 'Full Stack Engineer'], ['Aug 2025 - 2027', 'Uppsala University', "Master's in Information Systems"],
+                ['Sep 2024 - Aug 2025', 'Syneos Health', 'Lead Engineer'], ['2023 - 2025', 'Georgia Tech', "Master's in Computer Science"],
+                ['Sep 2022 - Aug 2024', 'Ridecell', 'Associate Backend Engineer', 'Won the 2023 hackathon'], ['Jun 2021 - Aug 2022', 'Mindstix Software Labs', 'Member of Technical Staff'],
+                ['Nov 2020 - Jun 2021', 'iSynergy TechSys', 'Software Trainee'], ['Graduated 2021', 'COEP, Pune', "Bachelor's in Computer Engineering"]]
+        got = pg.evaluate("[...document.querySelectorAll('.chart .sign')].map((e) => [...e.children].map((c) => c.textContent))")
         check('T17 the eight stops say what the owner-checked draft says, newest first (Mindstix from Jun 2021, Syneos "Lead Engineer", COEP only "Graduated 2021")', got == want, str(got))
-        bars = pg.evaluate("[...document.querySelectorAll('.bar')].map((e) => [e.className, getComputedStyle(e).borderStyle])")
-        dashed = [b for b in bars if b[1] == 'dashed']
-        check('T17 only the bars with no known start or end are dashed (COEP, whose start the draft does not give, and Uppsala past the end of 2026)', len(dashed) == 2 and any('study' in b[0] for b in dashed), str(bars))
-        chip = pg.evaluate("(() => { const t = document.querySelector('.stop .tag'), s = document.querySelector('.stop'); const c = getComputedStyle(t), p = getComputedStyle(s); const ratio = (x) => Math.round(parseFloat(x.lineHeight) / parseFloat(x.fontSize) * 100) / 100; return [c.fontFamily === p.fontFamily, ratio(c) === ratio(p), c.fontFamily, ratio(c), ratio(p)]; })()")
+        dashed = [b for b in geo['bars'] if b[1] == 'dashed']
+        check('T17 only the bars with no known start or end are dashed (COEP, whose start the draft does not give, and Uppsala past the end of 2026)', len(dashed) == 2 and any('study' in b[0] for b in dashed), str(geo['bars']))
+        chip = pg.evaluate("(() => { const t = document.querySelector('.chart .sign .chip'), s = document.querySelector('.chart .sign'); if (!t || !s) return [false, false]; const c = getComputedStyle(t), p = getComputedStyle(s); const ratio = (x) => Math.round(parseFloat(x.lineHeight) / parseFloat(x.fontSize) * 100) / 100; return [c.fontFamily === p.fontFamily, ratio(c) === ratio(p), c.fontFamily, ratio(c), ratio(p)]; })()")
         check('T17 the stop chip in the Timeline keeps the page\'s own face and line spacing (not the README tag\'s monospace)', chip[0] and chip[1], str(chip))
-        mid = (geo['road'][0] + geo['road'][1]) / 2
-        check('T17 the Timeline is a road: study stops (3) stand left of it, work stops (5) right of it, the car sits on its centre line above the 2026 mark, and the chip says "Now: end of 2026"',
-              len(geo['study']) == 3 and len(geo['work']) == 5 and all(x < geo['road'][0] for x in geo['study']) and all(x > geo['road'][1] for x in geo['work'])
-              and abs(geo['carCentreX'] - mid) < 6 and geo['carTop'] < geo['firstYear'] and geo['now'] == 'Now: end of 2026' and geo['years'] == 10, str(geo))
-        overlap = pg.evaluate("""(() => { const c = [...document.querySelectorAll('.stop')].map((e) => e.getBoundingClientRect()); let n = 0;
-          for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) if (c[i].left < c[j].right && c[j].left < c[i].right && c[i].top < c[j].bottom && c[j].top < c[i].bottom) n++; return n; })()""")
-        check('T17 no two stops overlap', overlap == 0, f'{overlap} overlapping pairs')
+        ys = geo['years']
+        check('T17 the Timeline is a road on its side: the years 2020 to 2027 stand on it from left to right, work (5 signs and bars) above it, education (3) below it, the finish line past the car',
+              [y[0] for y in ys] == [str(n) for n in range(2020, 2028)] and all(y[2] for y in ys) and all(ys[i][1] < ys[i + 1][1] for i in range(7))
+              and geo['nWork'] == 5 and geo['nStudy'] == 3 and geo['workAboveRoad'] and geo['studyBelowRoad'] and geo['barUnderSign'] and geo['finish'][0] > geo['car'][0], str(geo))
+        check('T17 the car is on the road in the right-hand lane (below the dashed centre line), between the 2026 and 2027 marks, and the chip says "Now: end of 2026"',
+              geo['road'][1] < geo['car'][1] < geo['road'][3] and geo['car'][1] > geo['centreY'] and ys[6][1] < geo['car'][0] < ys[7][1] + 10 and geo['now'] == 'Now: end of 2026', str(geo))
+        check('T17 no two signs overlap', geo['signOverlaps'] == 0, f"{geo['signOverlaps']} overlapping pairs")
+        check('T17 on a laptop the whole road fits the sheet (no sideways scroll, so no hint), and the sheet is a wide panel across the top with the light from his glasses reaching its bottom edge',
+              geo['scroll']['w'] <= geo['scroll']['c'] + 1 and geo['hint'] is None and geo['sheet'][0] < 0.05 * 1440 and geo['sheet'][2] > 0.95 * 1440, str(geo))
+        poly = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
+        pts = [tuple(float(v) for v in q.split(',')) for q in poly.split()] if poly else []
+        g = pg.evaluate('__pp.glasses()')
+        check("T17 the Timeline's light leaves the top outer corner of his glasses (within 6 px), his glasses are below the panel, and it spreads to the panel's bottom edge",
+              len(pts) == 3 and g and math.dist(pts[0], g) <= 6 and g[1] > geo['sheet'][3] + 8 and all(abs(q[1] - geo['sheet'][3]) <= 1 for q in pts[1:]), f"{pts}, glasses {g}, sheet {geo['sheet']}")
+        # Changing tab swings the view to that page's close shot without zooming out, and back on the About tab he is left of the side sheet again.
+        pg.click('#tab-about')
+        pg.wait_for_timeout(120)
+        fov_mid = pg.evaluate('__pp.page().fov')
+        pg.wait_for_timeout(1000)
+        poly = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
+        pts = [tuple(float(v) for v in q.split(',')) for q in poly.split()] if poly else []
+        g = pg.evaluate('__pp.glasses()')
+        left = pg.evaluate("document.getElementById('about').getBoundingClientRect().left")
+        check("T17 a change of tab keeps the lens at 48 (no zoom out in between), and back on About the sheet is the side sheet and the light spreads to its left edge",
+              fov_mid == 48 and left > 0.4 * 1440 and len(pts) == 3 and g and math.dist(pts[0], g) <= 6 and all(abs(q[0] - left) <= 1 for q in pts[1:]), f'fov {fov_mid}, {pts}, glasses {g}, sheet left {left}')
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(1100)
         prompt_text = pg.evaluate("document.getElementById('ab-prompt').textContent")
         check('T17 the prompt a visitor pastes carries none of the facts (they live in about.md, which node tests/about.mjs checks)', not any(w in prompt_text for w in ('Mindstix', 'Lead Engineer', 'Graduated', 'Jun 2021', 'Svea')), prompt_text[-300:])
         pg.keyboard.press('Escape')
@@ -1471,32 +1513,129 @@ def run(p):
             pg.wait_for_timeout(400)
             m = pg.evaluate("""(() => { const r = document.getElementById('about').getBoundingClientRect();
               return { scroll: [document.documentElement.scrollWidth, innerWidth], sheet: [Math.round(r.left), Math.round(r.right), Math.round(r.bottom)], beam: document.querySelector('#beam polygon').getAttribute('points'),
-                       over: [...document.querySelectorAll('.pane:not([hidden]) *')].filter((e) => e.getClientRects().length && !e.closest('svg') && e.getBoundingClientRect().right > r.right + 1).length }; })()""")
+                       over: [...document.querySelectorAll('.pane:not([hidden]) *')].filter((e) => e.getClientRects().length && !e.closest('svg') && !e.closest('.chart') && e.getBoundingClientRect().right > r.right + 1).length }; })()""")
             check(f'T17 at 390 px the {tab} page is a bottom sheet inside the screen, without the beam, and does not run off the side',
                   m['scroll'][0] == m['scroll'][1] and m['sheet'][0] >= 0 and m['sheet'][1] <= 390 and m['sheet'][2] <= 844 and not m['beam'] and m['over'] == 0, str(m))
         ctx.close()
 
         # The same page at other sizes: a laptop of 1100 px keeps the road (the sheet is a side sheet, its grid about 545 px), a tablet gets a bottom sheet that still has the road,
         # and in both the road is as long as the stops (cards that wrap push the stops lower than the road was drawn, and it grows with them).
-        for w, h, bottom in ((1100, 800, False), (768, 1024, True)):
+        for w, h, bottom in ((1100, 800, False), (768, 1024, True), (390, 844, True)):
             ctx, pg, logs = fresh(browser, w, h, init=NO_LOCK)
             ask_driver(pg, w, h)
             pg.wait_for_timeout(1500)
             pg.click('#tab-timeline')
             pg.wait_for_timeout(600)
-            m = pg.evaluate("""(() => {
-              const grid = document.querySelector('.tl-grid'), sheet = document.getElementById('about').getBoundingClientRect();
-              const stops = [...document.querySelectorAll('.stop')].map((e) => e.getBoundingClientRect());
-              const asphalt = document.querySelector('.road .asphalt').getBoundingClientRect();
-              let overlap = 0;
-              for (let i = 0; i < stops.length; i++) for (let j = i + 1; j < stops.length; j++) if (stops[i].left < stops[j].right && stops[j].left < stops[i].right && stops[i].top < stops[j].bottom && stops[j].top < stops[i].bottom) overlap++;
-              return { list: grid.hasAttribute('data-narrow'), gridW: Math.round(grid.clientWidth), sheetLeft: Math.round(sheet.left), roadBottom: Math.round(asphalt.bottom), lowest: Math.round(Math.max(...stops.map((q) => q.bottom))),
-                       overlap, scroll: [document.documentElement.scrollWidth, innerWidth], beam: document.querySelector('#beam polygon').getAttribute('points') };
-            })()""")
-            check(f'T17 at {w} px the Timeline keeps its road ({"bottom sheet, no beam" if bottom else "side sheet with the beam"}), no stops overlap, the road runs at least as far as the last stop, nothing runs off the side',
-                  not m['list'] and (m['sheetLeft'] < 20) == bottom and bool(m['beam']) != bottom and m['overlap'] == 0 and m['roadBottom'] >= m['lowest'] and m['scroll'][0] == m['scroll'][1], str(m))
+            m = timeline_probe(pg)
+            m['beam'] = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
+            check(f'T17 at {w} px the Timeline is a road that scrolls sideways inside the sheet ({"bottom sheet, no beam" if bottom else "wide panel with the beam"}), it opens on what he is doing now (the car and both current stops in view) with the hint, no signs overlap, nothing runs off the side',
+                  m['scroll']['w'] > m['scroll']['c'] + 40 and m['carShown'] and m['nowSignsShown'] and m['hint'] == 'Drag sideways to see the earlier years'
+                  and m['scroll']['tab'] == 0 and m['scroll']['role'] == 'region' and m['signOverlaps'] == 0 and (m['sheet'][0] < 20) == bottom and bool(m['beam']) != bottom
+                  and m['docW'][0] == m['docW'][1] and m['sheet'][0] >= 0 and m['sheet'][2] <= w, str(m))
             check(f'T17 no console errors or warnings at {w} px', not logs, '; '.join(logs[:3]))
+            # The hint says "drag": a mouse drag on the road scrolls it (a finger already does) and selects no text.
+            box = pg.evaluate("(() => { const b = document.querySelector('.tl-scroll').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()")
+            x0, y0 = box[0] + 80, box[1] + box[3] / 2
+            before = pg.evaluate("document.querySelector('.tl-scroll').scrollLeft")
+            pg.mouse.move(x0, y0)
+            pg.mouse.down()
+            pg.mouse.move(x0 + 160, y0, steps=6)
+            pg.mouse.up()
+            after, picked = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, String(getSelection())]")
+            check(f'T17 at {w} px a mouse drag on the road scrolls it toward the earlier years (so the hint is true for a mouse) and selects no text', after < before - 100 and picked == '', f'scrollLeft {before} -> {after}, selected {picked!r}')
             ctx.close()
+
+        # The Timeline open while the window changes shape: wide panel -> bottom sheet -> wide panel again. Each time the view is framed again for it, the road opens on what he
+        # is doing now when it has to scroll (even though it fitted a moment before), and the panel is kept above his glasses.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(1100)
+        shape = lambda: pg.evaluate("""(() => { const sh = document.getElementById('about'), r = sh.getBoundingClientRect();
+          return { wide: sh.hasAttribute('data-wide'), beam: document.querySelector('#beam polygon').getAttribute('points'), top: r.top, bottom: r.bottom, glasses: __pp.glasses(), maxH: sh.style.maxHeight }; })()""")
+        pg.set_viewport_size({'width': 390, 'height': 844})
+        pg.wait_for_timeout(1200)
+        phone, probe = shape(), timeline_probe(pg)
+        check('T17 narrowing the window with the Timeline open gives the bottom sheet (not wide, no beam, no height limit), his glasses above it, and the road opens on what he is doing now (the car and both current stops in view, with the hint) though it fitted before',
+              not phone['wide'] and phone['maxH'] == '' and not phone['beam'] and phone['glasses'] and phone['glasses'][1] < phone['top'] - 10 and probe['hint'] and probe['carShown'] and probe['nowSignsShown'], f'{phone}, {probe["scroll"]}, hint {probe["hint"]!r}')
+        pg.set_viewport_size({'width': 1440, 'height': 900})
+        pg.wait_for_timeout(1200)
+        again, probe = shape(), timeline_probe(pg)
+        pts = [tuple(float(v) for v in q.split(',')) for q in again['beam'].split()] if again['beam'] else []
+        check('T17 widening it again gives the wide panel back: the light from his glasses to its bottom edge, his glasses below it, the whole road fits',
+              again['wide'] and len(pts) == 3 and all(abs(q[1] - again['bottom']) <= 1 for q in pts[1:]) and again['glasses'] and again['glasses'][1] > again['bottom'] + 8 and probe['hint'] is None, f'{again}, hint {probe["hint"]!r}')
+        check('T17 no console errors or warnings while the window changes shape', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # A press on the road's own scrollbar belongs to the scrollbar (the drag would fight the thumb). Playwright hides scrollbars by default, so this one browser draws them.
+        sb = p.chromium.launch(channel='chrome', headless=not HEADED, ignore_default_args=['--hide-scrollbars'],
+                               args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-features=OverlayScrollbar'])
+        ctx, pg, logs = fresh(sb, 1100, 800, init=NO_LOCK)
+        ask_driver(pg, 1100, 800)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(700)
+        box = pg.evaluate("(() => { const s = document.querySelector('.tl-scroll'), b = s.getBoundingClientRect(); return [b.left, b.top, s.clientHeight, s.offsetHeight - s.clientHeight]; })()")
+        dragging = lambda: pg.evaluate("document.querySelector('.tl-scroll').classList.contains('drag')")
+        pg.mouse.move(box[0] + 200, box[1] + box[2] + box[3] / 2)
+        pg.mouse.down()
+        on_bar = dragging()
+        pg.mouse.up()
+        # An overlay scrollbar (the Mac default) is drawn inside the box, over its bottom edge: a press there is the thumb's too.
+        pg.mouse.move(box[0] + 200, box[1] + box[2] + box[3] - 12)  # 12 px above the box's bottom edge: inside its content, where an overlay bar would be
+        pg.mouse.down()
+        on_edge = dragging()
+        pg.mouse.up()
+        pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
+        pg.mouse.down()
+        on_road = dragging()
+        # While the drag is on, a move that reports no button down (its release got lost) ends it instead of scrolling the road.
+        held = pg.evaluate("document.querySelector('.tl-scroll').scrollLeft")
+        pg.evaluate("(() => { const s = document.querySelector('.tl-scroll'), b = s.getBoundingClientRect(); s.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', buttons: 0, bubbles: true, clientX: b.left + 400, clientY: b.top + 100 })); })()")
+        lost_left, lost_on = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, document.querySelector('.tl-scroll').classList.contains('drag')]")
+        pg.mouse.up()
+        check('T17 a press on the road\'s scrollbar, or on the strip an overlay scrollbar covers at its bottom edge, does not start the drag, a press on the road does (the scrollbar is drawn: %d px)' % box[3],
+              box[3] >= 6 and not on_bar and not on_edge and on_road, f'scrollbar {box[3]} px, drag on the bar {on_bar}, on the bottom edge {on_edge}, on the road {on_road}')
+        check('T17 a move with no button down ends a drag whose release was lost (it neither scrolls the road nor keeps the drag on)',
+              lost_left == held and not lost_on, f'scrollLeft {held} -> {lost_left}, drag still on: {lost_on}')
+        # A drag whose release never arrives (the sheet is closed while the button is held) must not stay on: back on the road with no button down, the mouse only moves.
+        pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
+        pg.mouse.down()
+        pg.mouse.move(box[0] + 260, box[1] + box[2] / 2, steps=4)
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1800)
+        pg.mouse.up()
+        pg.click('#go')  # Esc brings the start card back
+        pg.wait_for_timeout(400)
+        ask_driver(pg, 1100, 800)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(700)
+        left = pg.evaluate("document.querySelector('.tl-scroll').scrollLeft")
+        pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
+        pg.mouse.move(box[0] + 400, box[1] + box[2] / 2, steps=6)
+        left_after, still = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, document.querySelector('.tl-scroll').classList.contains('drag')]")
+        check('T17 a drag cut short by closing the sheet does not follow the mouse later (scrollLeft %s -> %s)' % (left, left_after), left_after == left and not still, f'drag still on: {still}')
+        check('T17 no console errors or warnings with the scrollbar drawn', not logs, '; '.join(logs[:3]))
+        ctx.close()
+        sb.close()
+
+        # Closed on the Timeline and asked again: the page opens on About, so a resize while the view is still swinging in frames him for About (not for the tab left open last time).
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(1100)
+        pg.click('#ab-close')
+        pg.wait_for_timeout(1800)
+        ask_driver(pg, 1440, 900)
+        pg.set_viewport_size({'width': 1400, 'height': 900})
+        pg.wait_for_timeout(1800)
+        g, tab = pg.evaluate("[__pp.glasses(), document.getElementById('about').dataset.tab]")
+        check('T17 asking him again after closing on the Timeline and resizing during the swing still frames him for the About page (his glasses left of the side sheet, high in the view)',
+              tab == 'about' and g and g[0] < 350 and g[1] < 0.55 * 900, f'tab {tab}, glasses {g}')
+        ctx.close()
 
         # The road's outline is the look's `edge` colour, so it holds in the dark too (the day's ink on a dark ground would vanish).
         for scheme, edge in (('light', 'rgb(42, 34, 56)'), ('dark', 'rgb(141, 132, 176)')):
@@ -1505,8 +1644,8 @@ def run(p):
             pg.wait_for_timeout(1500)
             pg.click('#tab-timeline')
             pg.wait_for_timeout(500)
-            got = pg.evaluate("['.road .asphalt', '.road .grass', '.road .bush', '.road .car .paint'].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).stroke : null; })")
-            check(f'T17 in the {scheme} the road, its verges, bushes and the car are outlined in the look\'s edge colour ({edge})', all(c == edge for c in got), str(got))
+            got = pg.evaluate("['.chart .asph', '.chart .verge', '.chart .sign', '.chart .car .paint'].map((q) => { const e = document.querySelector(q); if (!e) return null; const c = getComputedStyle(e); return e instanceof SVGElement ? c.stroke : c.borderTopColor; })")
+            check(f'T17 in the {scheme} the road, its verges, the signs and the car are outlined in the look\'s edge colour ({edge})', all(c == edge for c in got), str(got))
             ctx.close()
 
         # Opened in a wide window and then the window gets narrow: he is framed again for the bottom sheet, and back.

@@ -137,7 +137,7 @@ async function run(renderer) {
     driver.person.glassesPoint.getWorldPosition(glassesAt).project(cam);
     return glassesAt.z > 1 ? null : [(glassesAt.x * 0.5 + 0.5) * innerWidth, (-glassesAt.y * 0.5 + 0.5) * innerHeight];
   }
-  const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closePage(o) });
+  const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closePage(o), onTab: () => look.reframe() });
   const shelf = buildShelf({ root: document.getElementById('shelf'), onClose: (o) => look.closePage(o) });
   look.attach(screens, shelf);
   const baked = bakeStatic(car.body);

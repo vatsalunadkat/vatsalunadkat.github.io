@@ -58,7 +58,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false, waiting: null, noStartUntil: 0,
-    screen: null, swing: 0, ret: 0, before: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
+    screen: null, swing: 0, ret: 0, before: null, swingFrom: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
   const pages = {}; // the pages that open from the car, by name: 'about' and 'projects'
@@ -220,7 +220,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // His page: he turns to you, the view closes in on his face, and the page opens from his glasses.
   const wp = new THREE.Vector3();
   // The close shot for the page that is open: yaw, pitch and the lens.
-  const frameOf = () => (s.screen === 'projects' ? frameBooks() : frameFace());
+  const frameOf = (tab = 'about') => (s.screen === 'projects' ? frameBooks() : frameFace(tab));
   // The books are raised in front of her: she looks at them, a little above the middle of the screen's lower half, where the shelf leaves them room.
   function frameBooks() {
     eyes.updateWorldMatrix(true, false);
@@ -233,15 +233,16 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       fov: FOV_BOOKS,
     };
   }
-  function frameFace() {
-    // The yaw and pitch that put his face where the page leaves room for it: left of the sheet, or above a bottom sheet.
+  function frameFace(tab) {
+    // The yaw and pitch that put his face where the page leaves room for it: left of the side sheet, above a bottom sheet, or (the wide Timeline panel across the
+    // top) low and a little left of the middle, so his glasses are below the panel.
     eyes.updateWorldMatrix(true, false);
     body.updateWorldMatrix(true, false);
     const d = driver.face.clone().sub(body.worldToLocal(eyes.getWorldPosition(wp)));
     const tv = Math.tan(deg(FOV_PAGE) / 2);
     const th = tv * eyes.aspect;
     const narrow = screens.narrow();
-    const [tx, ty] = narrow ? [0, 0.5] : [-0.56, 0.08];
+    const [tx, ty] = narrow ? [0, 0.5] : tab === 'timeline' ? [-0.3, -0.5] : [-0.56, 0.08];
     return {
       yaw: clamp(Math.atan2(d.x, -d.z) - Math.atan(tx * th), -YAW_MAX, YAW_MAX),
       pitch: clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(ty * tv), PITCH_MIN, PITCH_MAX),
@@ -254,7 +255,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     s.refocus = false;
     s.swing = 0;
     s.ret = 0;
-    s.before = { yaw: s.yaw, pitch: s.pitch };
+    s.before = { yaw: s.yaw, pitch: s.pitch, fov: FOV };
+    s.swingFrom = s.before; // where the swing to the close shot starts (a change of tab starts a new one); `before` is what Esc gives back
     s.frame = frameOf();
     if (name === 'about') driver.faceYou(true);
     else books.lift(true, calm.matches);
@@ -264,6 +266,13 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     refresh();
   }
   // viaClick: closed with the mouse (a click is allowed to ask for the pointer again); Esc is not.
+  // His page changed tab while open (the Timeline wants him lower than the About page does): swing to the new close shot from where the view is now.
+  function reframe() {
+    if (!s.screen || !pages[s.screen].isOpen()) return;
+    s.swingFrom = { yaw: s.yaw, pitch: s.pitch, fov: eyes.fov };
+    s.frame = frameOf(pages[s.screen].tab?.());
+    s.swing = 0;
+  }
   function closePage({ viaClick = false } = {}) {
     if (!s.screen) return;
     const was = s.screen;
@@ -356,9 +365,9 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     if (s.screen) {
       s.swing = calm.matches ? 1 : Math.min(1, s.swing + dt / 0.7);
       const e = easeInOut(s.swing);
-      s.yaw = s.before.yaw + (s.frame.yaw - s.before.yaw) * e;
-      s.pitch = s.before.pitch + (s.frame.pitch - s.before.pitch) * e;
-      eyes.fov = FOV + (s.frame.fov - FOV) * e;
+      s.yaw = s.swingFrom.yaw + (s.frame.yaw - s.swingFrom.yaw) * e;
+      s.pitch = s.swingFrom.pitch + (s.frame.pitch - s.swingFrom.pitch) * e;
+      eyes.fov = s.swingFrom.fov + (s.frame.fov - s.swingFrom.fov) * e;
       eyes.updateProjectionMatrix();
       if (s.swing >= 0.8 && !pages[s.screen].isOpen()) pages[s.screen].open('about');
       pages[s.screen].update();
@@ -407,12 +416,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
-    if (s.screen) s.frame = frameOf(); // a window that changes shape while his page is open (side sheet or bottom sheet): frame him again
+    if (s.screen) s.frame = frameOf(pages[s.screen].isOpen() ? pages[s.screen].tab?.() : undefined); // a window that changes shape (a page still swinging in opens on About, whatever tab it was closed on) while his page is open (side sheet or bottom sheet): frame him again
   }
 
   refresh();
   return {
-    eyes, chase, state: s, update, resize, refresh, setMode, openPage, closePage,
+    eyes, chase, state: s, update, resize, refresh, setMode, openPage, closePage, reframe,
     attach(sc, sh) { screens = sc; pages.about = sc; pages.projects = sh; },
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),
