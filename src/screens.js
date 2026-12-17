@@ -4,8 +4,9 @@ import { ABOUT, TIMELINE, ABOUT_APPROVED, SITE, agentPrompt } from './content.js
 // This file builds the sheet's content from src/content.js, runs its tabs, its focus and its light beam; src/look.js decides when it opens.
 
 const NS = 'http://www.w3.org/2000/svg';
-const PPY = 48; // px per year on the road
-const ROAD_MIN = 480; // px: the least width of the timeline that still holds a card on each side of the road
+const TL_PPY = 150; // px per year on the road, at the least: a sheet too narrow for that scrolls sideways
+const TL_GUT = 36; // px left of the first year, for the side labels
+const SIGN_W = 190; // px: a sign's width (a chip needs 16 more)
 const NARROW = matchMedia('(max-width:899px), (max-aspect-ratio:5/4)'); // the same query as the CSS: a bottom sheet, no beam
 
 function h(tag, attrs = {}, ...kids) {
@@ -84,10 +85,10 @@ function fillAbout(pane) {
   pane.append(left, right);
 }
 
-// A small top-down car, pointing up the road: the end of 2026 is where it stands. Its colours are in screens.css.
-function car(x, y) {
+// A small top-down car, drawn pointing up; `deg` turns it (90: along the road to the right). The end of 2026 is where it stands. Its colours are in screens.css.
+function car(x, y, scale = 1.15, deg = 0) {
   const r = (a, b, w, hh, rx, cls) => svg('rect', { x: a, y: b, width: w, height: hh, rx, class: cls });
-  return svg('g', { transform: `translate(${x},${y}) scale(1.15)`, class: 'car' },
+  return svg('g', { transform: `translate(${x},${y}) rotate(${deg}) scale(${scale})`, class: 'car' },
     r(-19, -24, 6, 14, 2, 'wheel'), r(13, -24, 6, 14, 2, 'wheel'), r(-19, 10, 6, 14, 2, 'wheel'), r(13, 10, 6, 14, 2, 'wheel'),
     r(-15, -32, 30, 64, 11, 'paint'),
     r(-11, -17, 22, 10, 3, 'glass'), r(-11, -5, 22, 13, 3, 'roof'), r(-11, 12, 22, 8, 3, 'glass'),
@@ -95,84 +96,128 @@ function car(x, y) {
   );
 }
 
-// The Timeline page: study on the left of the road, work on the right, the car at the end of 2026.
+// The Timeline page: a road on its side, years along it. Work stands above the road on signs, study below it, the car at the end of 2026 and the
+// finish line where his course ends. Wide enough, the whole road shows; on a narrow sheet it scrolls sideways, starting on what he is doing now.
 function fillTimeline(pane) {
-  const y = (t) => (TIMELINE.to - t) * PPY;
-  const H = Math.round(y(TIMELINE.from)) + 24;
-  const grid = h('div', { class: 'tl-grid', style: `height:${H}px` });
-  const links = svg('svg', { class: 'tl-links', 'aria-hidden': 'true', focusable: 'false' });
+  const stops = [...TIMELINE.stops].sort((p, q) => q.from - p.from); // newest first, study and work mixed: the reading order
+  const now = TIMELINE.now;
+  const el = (cls, tag = 'i', attrs = {}) => h(tag, { class: cls, ...attrs });
+  const parts = {
+    sideWork: el('side', 'span'), sideStudy: el('side', 'span'),
+    up: el('verge'), down: el('verge'), asph: el('asph'), edgeA: el('edge'), edgeB: el('edge'), centre: el('centre'),
+  };
+  parts.sideWork.textContent = 'Work experience';
+  parts.sideStudy.textContent = 'Education';
+  const years = [];
+  for (let v = TIMELINE.from; v < TIMELINE.to; v++) years.push(h('span', { class: 'yr' }, String(v)));
+  const squares = [];
+  for (let row = 0; row < 8; row++) for (let col = 0; col < 2; col++) if ((row + col) % 2 === 0) squares.push(svg('rect', { x: col * 8, y: row * 8, width: 8, height: 8 }));
+  const finish = svg('svg', { class: 'finish', width: 16, height: 64, 'aria-hidden': 'true', focusable: 'false' }, svg('rect', { width: 16, height: 64, class: 'flag' }), ...squares);
+  const cone = svg('polygon', { class: 'cone' });
+  const carG = car(0, 0, 0.75, 90);
+  const drive = svg('svg', { class: 'drive', 'aria-hidden': 'true', focusable: 'false' }, cone, carG);
+  const nowPill = h('span', { class: 'roadtxt', id: 'tl-now' }, 'Now: end of 2026');
 
-  const bushes = [];
-  // Bushes run on well past the road's drawn length: a grid that grows (cards that wrap) is clipped to its own height.
-  for (let ty = 40; ty < H + 700; ty += 78) for (const x of [13, 147]) bushes.push(svg('circle', { class: 'bush', cx: x, cy: ty + 10, r: 8 }));
-  const road = svg('svg', { class: 'road', width: 160, height: H, 'aria-hidden': 'true', focusable: 'false' },
-    svg('rect', { class: 'grass', x: 20, y: 0, width: 16, height: H }),
-    svg('rect', { class: 'grass', x: 124, y: 0, width: 16, height: H }),
-    svg('rect', { class: 'asphalt', x: 36, y: 0, width: 88, height: H }),
-    svg('line', { class: 'lane', x1: 44, y1: 0, x2: 44, y2: H }),
-    svg('line', { class: 'lane', x1: 116, y1: 0, x2: 116, y2: H }),
-    svg('line', { class: 'centre', x1: 80, y1: 0, x2: 80, y2: H }),
-    ...bushes,
-    car(80, y(TIMELINE.now)),
-  );
-  grid.append(road);
-  for (let v = Math.ceil(TIMELINE.from); v <= Math.floor(TIMELINE.now); v++) grid.append(h('span', { class: 'yr', style: `top:${y(v)}px` }, String(v)));
+  // One sign, one post and one bar (two for a course that runs past now) for every stop.
+  const items = stops.map((s, i) => {
+    const sign = h('div', { class: `sign ${s.kind}`, 'data-i': String(i) }, h('span', { class: 'd' }, s.dates), h('b', {}, s.name), h('span', { class: 'r' }, s.line));
+    if (s.chip) sign.append(h('span', { class: 'chip' }, s.chip));
+    const to = s.to ?? now;
+    if (s.from <= now && to >= now) sign.dataset.now = ''; // what he is doing now
+    const bars = [h('i', { class: `bar ${s.kind}${s.approx ? ' dash' : ''}`, 'data-i': String(i), style: `background:${s.color}` })];
+    if (to > now) bars.push(h('i', { class: `bar ${s.kind} dash`, 'data-i': String(i), style: `background:${s.color}` }));
+    return { s, i, sign, post: h('i', { class: 'post' }), bars, to };
+  });
 
-  const cards = [];
-  // Newest first, study and work mixed: on a narrow screen (a plain list) that is the one timeline, and it is the reading order everywhere.
-  for (const s of [...TIMELINE.stops].sort((p, q) => q.from - p.from)) {
-    const to = s.to ?? TIMELINE.now;
-    const solidTo = Math.min(to, TIMELINE.now);
-    const bar = h('i', { class: `bar ${s.kind}${s.approx ? ' future' : ''}`, style: `top:${y(solidTo)}px;height:${y(s.from) - y(solidTo)}px` });
-    grid.append(bar);
-    if (to > TIMELINE.now) grid.append(h('i', { class: `bar ${s.kind} future`, style: `top:${y(to)}px;height:${y(TIMELINE.now) - y(to)}px` }));
-    const el = h('div', { class: `stop ${s.kind}` }, h('b', {}, s.name), h('span', {}, s.line), h('span', {}, s.dates));
-    if (s.chip) el.append(h('span', { class: 'tag' }, s.chip));
-    grid.append(el);
-    cards.push({ el, s, top: y(to), bottom: y(s.from) });
-  }
-  grid.append(links);
-  pane.append(h('div', { class: 'tl' },
-    h('div', { class: 'labels' }, h('span', { class: 'chip study' }, 'Study'), h('span', { class: 'chip now', id: 'tl-now' }, 'Now: end of 2026'), h('span', { class: 'chip work' }, 'Work')),
-    grid,
-  ));
+  const chart = h('div', { class: 'chart' },
+    ...Object.values(parts), ...years, finish, ...items.flatMap((c) => [...c.bars, c.post]), ...items.map((c) => c.sign), drive, nowPill);
+  const scroll = h('div', { class: 'tl-scroll', role: 'region', 'aria-label': 'Timeline of work and study, scrolls sideways', tabindex: '0' }, chart);
+  const hint = h('p', { class: 'tl-hint', id: 'tl-hint', hidden: '' }, 'Drag sideways to see the earlier years');
+  pane.append(h('div', { class: 'tl' }, scroll, hint));
 
-  // Stand every card beside its bar, and push it down only as far as the card above needs; then tie it to its bar.
+  let started = false;
+  const put = (e, left, top, w, hh) => {
+    e.style.left = `${left}px`; e.style.top = `${top}px`;
+    if (w !== undefined) e.style.width = `${w}px`;
+    if (hh !== undefined) e.style.height = `${hh}px`;
+  };
+
+  // Stand every part by the sheet's width. A sign stands over (work) or under (study) the start of its bar, on a post; a sign that would run into the next
+  // one goes one level further from the road, and the earlier stop goes further, so no post runs through a sign.
   function layout() {
-    if (!grid.clientWidth) return; // not shown
-    const narrow = grid.clientWidth < ROAD_MIN; // too little room for a card, the road and a card: a plain list
-    grid.toggleAttribute('data-narrow', narrow);
-    links.replaceChildren();
-    if (narrow) { grid.style.height = ''; return; }
-    const cx = grid.clientWidth / 2;
-    let low = H;
-    for (const kind of ['study', 'work']) {
-      let floor = 0;
-      for (const c of cards.filter((k) => k.s.kind === kind).sort((a, b) => a.top - b.top)) {
-        const top = Math.max(floor, (c.top + c.bottom) / 2 - c.el.offsetHeight / 2);
-        c.el.style.top = `${top}px`;
-        floor = top + c.el.offsetHeight + 10;
-        low = Math.max(low, floor);
-        const study = kind === 'study';
-        const cy = top + c.el.offsetHeight / 2;
-        const barY = Math.min(Math.max(cy, c.top), c.bottom);
-        const edge = cx + (study ? -94 : 94);
-        const barX = cx + (study ? -84 : 84);
-        links.append(svg('path', { d: `M${edge} ${cy}H${barX}${barY === cy ? '' : `V${barY}`}` }));
+    const avail = scroll.clientWidth;
+    if (!avail) return; // not shown
+    const span = TIMELINE.to - TIMELINE.from;
+    const ppy = Math.max(TL_PPY, Math.floor((avail - TL_GUT - 8) / span));
+    const x = (t) => TL_GUT + (Math.max(t, TIMELINE.from) - TIMELINE.from) * ppy;
+    const W = TL_GUT + span * ppy;
+    const stack = {};
+    for (const kind of ['work', 'study']) {
+      const row = items.filter((c) => c.s.kind === kind).map((c) => ({ c, a: x(c.s.from) })).sort((p, q) => p.a - q.a);
+      row.forEach((r, k) => {
+        const room = row[k + 1] ? row[k + 1].a - r.a - 8 : Infinity;
+        r.w = r.c.s.chip ? SIGN_W + 16 : SIGN_W;
+        if (room >= 150 && room < r.w) r.w = room; // squeeze a sign to fit before the next one, if it still holds its words
+        r.c.sign.style.width = `${r.w}px`;
+        r.h = r.c.sign.offsetHeight;
+      });
+      for (let k = row.length - 1; k >= 0; k--) {
+        row[k].level = 0;
+        for (const d of row.slice(k + 1)) if (d.a < row[k].a + row[k].w + 7.5) row[k].level = Math.max(row[k].level, d.level + 1);
+      }
+      const high = Math.max(0, ...row.map((r) => r.level));
+      const heights = Array.from({ length: high + 1 }, (_, L) => Math.max(0, ...row.filter((r) => r.level === L).map((r) => r.h)));
+      const reach = (L) => 60 + heights.slice(0, L).reduce((t, v) => t + v + 12, 0); // from the road's centre line to the sign's near edge
+      stack[kind] = { row, reach, extent: reach(high) + heights[high] };
+    }
+    const A = stack.work.extent + 8; // the road's centre line
+    const H = Math.ceil(A + stack.study.extent + 8);
+    chart.style.width = `${W}px`;
+    chart.style.height = `${H}px`;
+    put(parts.sideWork, 0, 0, undefined, A - 40);
+    put(parts.sideStudy, 0, A + 40, undefined, H - A - 40);
+    put(parts.up, TL_GUT - 8, A - 50, W - TL_GUT + 8, 18);
+    put(parts.down, TL_GUT - 8, A + 32, W - TL_GUT + 8, 18);
+    put(parts.asph, TL_GUT - 8, A - 32, W - TL_GUT + 8, 64);
+    put(parts.edgeA, TL_GUT - 8, A - 27, W - TL_GUT + 8);
+    put(parts.edgeB, TL_GUT - 8, A + 25, W - TL_GUT + 8);
+    put(parts.centre, TL_GUT - 8, A - 2, W - TL_GUT + 8);
+    years.forEach((yr, k) => put(yr, x(TIMELINE.from + k), A - 15));
+    const end = Math.max(...items.map((c) => c.to));
+    put(finish, x(end) - 8, A - 32);
+    const nx = x(now);
+    put(drive, nx - 80, A + 16 - 30, 160, 60);
+    carG.setAttribute('transform', `translate(80,30) rotate(90) scale(0.75)`);
+    cone.setAttribute('points', '108,21 148,13 148,47 108,39'); // the headlights, ahead of the car
+    put(nowPill, nx - 36 - nowPill.offsetWidth, A + 5);
+    for (const kind of ['work', 'study']) {
+      const up = kind === 'work';
+      for (const r of stack[kind].row) {
+        const near = stack[kind].reach(r.level);
+        const c = r.c;
+        const barTop = up ? A - 46 : A + 36;
+        c.bars.forEach((b, n) => {
+          const from = n === 0 ? c.s.from : now;
+          const to = n === 0 ? Math.min(c.to, now) : c.to;
+          put(b, x(from), barTop, x(to) - x(from));
+        });
+        put(c.post, r.a + 12, up ? A - near : A + 46, undefined, up ? near - 46 : near - 46);
+        put(c.sign, r.a, up ? A - near - r.h : A + near, r.w);
       }
     }
-    grid.style.height = `${low}px`;
-    // The shapes that run the road's length grow with the grid (set as attributes, so no browser has to support CSS sizes on SVG shapes).
-    road.setAttribute('height', low);
-    for (const e of road.querySelectorAll('.grass, .asphalt')) e.setAttribute('height', low);
-    for (const e of road.querySelectorAll('.lane, .centre')) e.setAttribute('y2', low);
+    hint.hidden = scroll.scrollWidth <= scroll.clientWidth + 1;
+    if (!started && !hint.hidden) { // a narrow sheet opens on what he is doing now: the stops that run past the car, the car and the finish line
+      const first = Math.min(...items.filter((c) => c.sign.hasAttribute('data-now')).map((c) => x(c.s.from)));
+      scroll.scrollLeft = Number.isFinite(first) ? Math.max(0, first - 12) : scroll.scrollWidth;
+      started = true;
+    }
   }
-  new ResizeObserver(layout).observe(grid);
+  new ResizeObserver(layout).observe(scroll);
   return { layout };
 }
 
-// root: #screens; project(): the glasses' corner on the screen, [x, y], or null; onClose({ viaClick })
-export function buildScreens({ root, project, onClose }) {
+// root: #screens; project(): the glasses' corner on the screen, [x, y], or null; onClose({ viaClick }); onTab(): the tab was changed by the visitor
+export function buildScreens({ root, project, onClose, onTab }) {
   const sheet = root.querySelector('#about');
   const poly = root.querySelector('#beam polygon');
   const tabs = [...root.querySelectorAll('[role=tab]')];
@@ -181,7 +226,7 @@ export function buildScreens({ root, project, onClose }) {
   const timeline = fillTimeline(panes.timeline);
   let shown = false;
 
-  function select(name, focus = false) {
+  function select(name, focus = false, byUser = false) {
     for (const t of tabs) {
       const on = t.id === `tab-${name}`;
       t.setAttribute('aria-selected', String(on));
@@ -189,9 +234,12 @@ export function buildScreens({ root, project, onClose }) {
       if (on && focus) t.focus();
     }
     for (const [k, p] of Object.entries(panes)) p.hidden = k !== name;
+    sheet.dataset.tab = name;
     if (name === 'timeline') timeline.layout();
+    update();
+    if (byUser) onTab?.();
   }
-  tabs.forEach((t) => t.addEventListener('click', () => select(t.id.replace('tab-', ''), true)));
+  tabs.forEach((t) => t.addEventListener('click', () => select(t.id.replace('tab-', ''), true, true)));
 
   function focusable() {
     return [...sheet.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled);
@@ -212,7 +260,7 @@ export function buildScreens({ root, project, onClose }) {
       e.preventDefault();
       const i = tabs.indexOf(document.activeElement);
       const j = e.code === 'Home' ? 0 : e.code === 'End' ? tabs.length - 1 : (i + (e.code === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-      select(tabs[j].id.replace('tab-', ''), true);
+      select(tabs[j].id.replace('tab-', ''), true, true);
     }
   }
   document.addEventListener('keydown', key, true);
@@ -233,13 +281,26 @@ export function buildScreens({ root, project, onClose }) {
     document.body.classList.remove('screen-open');
     onClose({ viaClick });
   }
-  // The beam: from the lens corner to the sheet's left edge. A bottom sheet has none.
+  // The beam: from the lens corner to the sheet's left edge. A bottom sheet has none. The Timeline is a wide panel across the top, with his glasses below it,
+  // so its light goes to the panel's bottom edge (and the panel is kept above his glasses).
   function update() {
     if (!shown) return;
     const p = project();
-    if (!p || NARROW.matches) { poly.setAttribute('points', ''); return; }
+    const wide = !NARROW.matches && sheet.dataset.tab === 'timeline';
+    sheet.toggleAttribute('data-wide', wide);
+    if (!p || NARROW.matches) { poly.setAttribute('points', ''); sheet.style.maxHeight = ''; return; }
+    if (wide) {
+      const room = `${Math.max(220, Math.floor(p[1] - 16 - sheet.offsetTop))}px`;
+      if (sheet.style.maxHeight !== room) sheet.style.maxHeight = room;
+    } else if (sheet.style.maxHeight) sheet.style.maxHeight = '';
     const r = sheet.getBoundingClientRect();
-    poly.setAttribute('points', `${p[0].toFixed(1)},${p[1].toFixed(1)} ${r.left.toFixed(1)},${(r.top + 10).toFixed(1)} ${r.left.toFixed(1)},${(r.bottom - 10).toFixed(1)}`);
+    const f = (v) => v.toFixed(1);
+    if (wide) {
+      const lo = r.left + 20, hi = r.right - 20;
+      poly.setAttribute('points', `${f(p[0])},${f(p[1])} ${f(Math.min(Math.max(p[0] - 230, lo), hi))},${f(r.bottom)} ${f(Math.min(Math.max(p[0] + 290, lo), hi))},${f(r.bottom)}`);
+    } else {
+      poly.setAttribute('points', `${f(p[0])},${f(p[1])} ${f(r.left)},${f(r.top + 10)} ${f(r.left)},${f(r.bottom - 10)}`);
+    }
   }
   return { open, close, update, isOpen: () => shown, narrow: () => NARROW.matches, tab: () => tabs.find((t) => t.tabIndex === 0)?.id.replace('tab-', '') };
 }
