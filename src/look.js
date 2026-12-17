@@ -416,7 +416,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
-    if (s.screen) s.frame = frameOf(pages[s.screen].tab?.()); // a window that changes shape while his page is open (side sheet or bottom sheet): frame him again
+    if (s.screen) s.frame = frameOf(pages[s.screen].isOpen() ? pages[s.screen].tab?.() : undefined); // a window that changes shape (a page still swinging in opens on About, whatever tab it was closed on) while his page is open (side sheet or bottom sheet): frame him again
   }
 
   refresh();

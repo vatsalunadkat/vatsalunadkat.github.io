@@ -1533,7 +1533,59 @@ def run(p):
                   and m['scroll']['tab'] == 0 and m['scroll']['role'] == 'region' and m['signOverlaps'] == 0 and (m['sheet'][0] < 20) == bottom and bool(m['beam']) != bottom
                   and m['docW'][0] == m['docW'][1] and m['sheet'][0] >= 0 and m['sheet'][2] <= w, str(m))
             check(f'T17 no console errors or warnings at {w} px', not logs, '; '.join(logs[:3]))
+            # The hint says "drag": a mouse drag on the road scrolls it (a finger already does) and selects no text.
+            box = pg.evaluate("(() => { const b = document.querySelector('.tl-scroll').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()")
+            x0, y0 = box[0] + 80, box[1] + box[3] / 2
+            before = pg.evaluate("document.querySelector('.tl-scroll').scrollLeft")
+            pg.mouse.move(x0, y0)
+            pg.mouse.down()
+            pg.mouse.move(x0 + 160, y0, steps=6)
+            pg.mouse.up()
+            after, picked = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, String(getSelection())]")
+            check(f'T17 at {w} px a mouse drag on the road scrolls it toward the earlier years (so the hint is true for a mouse) and selects no text', after < before - 100 and picked == '', f'scrollLeft {before} -> {after}, selected {picked!r}')
             ctx.close()
+
+        # The Timeline open while the window changes shape: wide panel -> bottom sheet -> wide panel again. Each time the view is framed again for it, the road opens on what he
+        # is doing now when it has to scroll (even though it fitted a moment before), and the panel is kept above his glasses.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(1100)
+        shape = lambda: pg.evaluate("""(() => { const sh = document.getElementById('about'), r = sh.getBoundingClientRect();
+          return { wide: sh.hasAttribute('data-wide'), beam: document.querySelector('#beam polygon').getAttribute('points'), top: r.top, bottom: r.bottom, glasses: __pp.glasses(), maxH: sh.style.maxHeight }; })()""")
+        laptop, probe = shape(), timeline_probe(pg)
+        check('T17 on a laptop with the Timeline open the sheet is the wide panel, the whole road fits (no hint) and his glasses are below it',
+              laptop['wide'] and probe['hint'] is None and laptop['glasses'] and laptop['glasses'][1] > laptop['bottom'] + 8, f'{laptop}, hint {probe["hint"]!r}')
+        pg.set_viewport_size({'width': 390, 'height': 844})
+        pg.wait_for_timeout(1200)
+        phone, probe = shape(), timeline_probe(pg)
+        check('T17 narrowing the window with the Timeline open gives the bottom sheet (not wide, no beam, no height limit), his glasses above it, and the road opens on what he is doing now (the car and both current stops in view, with the hint) though it fitted before',
+              not phone['wide'] and phone['maxH'] == '' and not phone['beam'] and phone['glasses'] and phone['glasses'][1] < phone['top'] - 10 and probe['hint'] and probe['carShown'] and probe['nowSignsShown'], f'{phone}, {probe["scroll"]}, hint {probe["hint"]!r}')
+        pg.set_viewport_size({'width': 1440, 'height': 900})
+        pg.wait_for_timeout(1200)
+        again, probe = shape(), timeline_probe(pg)
+        pts = [tuple(float(v) for v in q.split(',')) for q in again['beam'].split()] if again['beam'] else []
+        check('T17 widening it again gives the wide panel back: the light from his glasses to its bottom edge, his glasses below it, the whole road fits',
+              again['wide'] and len(pts) == 3 and all(abs(q[1] - again['bottom']) <= 1 for q in pts[1:]) and again['glasses'] and again['glasses'][1] > again['bottom'] + 8 and probe['hint'] is None, f'{again}, hint {probe["hint"]!r}')
+        check('T17 no console errors or warnings while the window changes shape', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # Closed on the Timeline and asked again: the page opens on About, so a resize while the view is still swinging in frames him for About (not for the tab left open last time).
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(1100)
+        pg.click('#ab-close')
+        pg.wait_for_timeout(1800)
+        ask_driver(pg, 1440, 900)
+        pg.set_viewport_size({'width': 1400, 'height': 900})
+        pg.wait_for_timeout(1800)
+        g, tab = pg.evaluate("[__pp.glasses(), document.getElementById('about').dataset.tab]")
+        check('T17 asking him again after closing on the Timeline and resizing during the swing still frames him for the About page (his glasses left of the side sheet, high in the view)',
+              tab == 'about' and g and g[0] < 350 and g[1] < 0.55 * 900, f'tab {tab}, glasses {g}')
+        ctx.close()
 
         # The road's outline is the look's `edge` colour, so it holds in the dark too (the day's ink on a dark ground would vanish).
         for scheme, edge in (('light', 'rgb(42, 34, 56)'), ('dark', 'rgb(141, 132, 176)')):

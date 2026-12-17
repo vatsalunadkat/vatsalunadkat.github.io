@@ -50,6 +50,8 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 @media (min-width:900px) and (min-aspect-ratio:5/4){.sheet[data-wide]{left:2.8%;bottom:auto;top:3vh}}
 .tl-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding-bottom:6px}
 .tl-scroll:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
+.tl-scroll[data-scrolls]{cursor:grab}
+.tl-scroll.drag{cursor:grabbing;user-select:none}
 .tl-hint{justify-self:center;margin:0;padding:2px 12px;border:2px solid var(--edge);border-radius:999px;background:var(--panel);font-size:13px;line-height:1.5;font-weight:700}
 .tl-hint[hidden]{display:none}
 .chart{position:relative}

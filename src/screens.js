@@ -134,6 +134,18 @@ function fillTimeline(pane) {
   const scroll = h('div', { class: 'tl-scroll', role: 'region', 'aria-label': 'Timeline of work and study, scrolls sideways', tabindex: '0' }, chart);
   const hint = h('p', { class: 'tl-hint', id: 'tl-hint', hidden: '' }, 'Drag sideways to see the earlier years');
   pane.append(h('div', { class: 'tl' }, scroll, hint));
+  // The hint says "drag": a mouse drag scrolls the road, as a finger already does.
+  let drag = null;
+  scroll.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || scroll.scrollWidth <= scroll.clientWidth) return;
+    drag = { x: e.clientX, left: scroll.scrollLeft };
+    scroll.setPointerCapture(e.pointerId);
+    scroll.classList.add('drag');
+  });
+  scroll.addEventListener('pointermove', (e) => { if (drag) scroll.scrollLeft = drag.left - (e.clientX - drag.x); });
+  const drop = () => { drag = null; scroll.classList.remove('drag'); };
+  scroll.addEventListener('pointerup', drop);
+  scroll.addEventListener('pointercancel', drop);
 
   let started = false;
   const put = (e, left, top, w, hh) => {
@@ -205,8 +217,11 @@ function fillTimeline(pane) {
         put(c.sign, r.a, up ? A - near - r.h : A + near, r.w);
       }
     }
-    hint.hidden = scroll.scrollWidth <= scroll.clientWidth + 1;
-    if (!started && !hint.hidden) { // a narrow sheet opens on what he is doing now: the stops that run past the car, the car and the finish line
+    const overflows = scroll.scrollWidth > scroll.clientWidth + 1;
+    hint.hidden = !overflows;
+    scroll.toggleAttribute('data-scrolls', overflows);
+    if (!overflows) started = false; // it fits (a wide panel): if the window gets narrow later, it opens on what he is doing now then
+    else if (!started) { // a narrow sheet opens on what he is doing now: the stops that run past the car, the car and the finish line
       const first = Math.min(...items.filter((c) => c.sign.hasAttribute('data-now')).map((c) => x(c.s.from)));
       scroll.scrollLeft = Number.isFinite(first) ? Math.max(0, first - 12) : scroll.scrollWidth;
       started = true;
@@ -235,8 +250,8 @@ export function buildScreens({ root, project, onClose, onTab }) {
     }
     for (const [k, p] of Object.entries(panes)) p.hidden = k !== name;
     sheet.dataset.tab = name;
+    update(); // the sheet's shape first (a wide panel or the side sheet), then the road is laid out in it
     if (name === 'timeline') timeline.layout();
-    update();
     if (byUser) onTab?.();
   }
   tabs.forEach((t) => t.addEventListener('click', () => select(t.id.replace('tab-', ''), true, true)));
