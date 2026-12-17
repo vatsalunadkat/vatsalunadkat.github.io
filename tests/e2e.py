@@ -1904,16 +1904,16 @@ def run(p):
         ctx.close()
 
     if wants('T20'):
-        # Her cat-eye sunglasses, seen from in front of her: dark lenses that fill their frames, an ivory frame round each, and the outer top corner of
-        # each lens swept up above the inner one (the shape that makes them cat-eye).
+        # Her cat-eye sunglasses, seen from in front of her and from the side: frameless, just the dark lenses, each filling its outline right to the
+        # edge, no frame round it, no bridge between them, no arms; and the outer top corner of each lens swept up above the inner one (the cat-eye).
         ctx, pg, logs = open_page(browser)
         pg.evaluate("document.getElementById('card').hidden = true; for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = 'hidden'; __pp.freeze(true); __pp.look(0, 0); __pp.step(2)")
         h = pg.evaluate('__pp.lenses().head')
-        pg.evaluate(f"__pp.cam({h[0]}, {h[1] + 0.05}, {h[2] - 0.55}, {h[0]}, {h[1] + 0.05}, {h[2]}, 18); __pp.step(1/60)")
-        pg.wait_for_timeout(200)
-        shot = Image.open(io.BytesIO(pg.screenshot())).convert('RGB')
-        lens = pg.evaluate('__pp.lenses()')
-        lum = lambda x, y: sum(shot.getpixel((min(1439, max(0, round(x))), min(899, max(0, round(y)))))) / 3
+
+        def view(cam):
+            pg.evaluate(f"__pp.cam({cam[0]}, {cam[1]}, {cam[2]}, {h[0]}, {h[1] + 0.05}, {h[2]}, 18); __pp.step(1/60)")
+            pg.wait_for_timeout(200)
+            return Image.open(io.BytesIO(pg.screenshot())).convert('RGB'), pg.evaluate('__pp.lenses()')
 
         def inside(poly, x, y):
             hit = False
@@ -1922,21 +1922,36 @@ def run(p):
                     hit = not hit
             return hit
 
+        def ivory(shot, lens):
+            # How many pixels near the frame's ivory lie round her eyes: the box of both lenses, a lens's height more above and below, and a lens's width more each side.
+            pts = [q for ring in (lens['-1'], lens['1']) for q in ring]
+            x0, x1 = min(q[0] for q in pts), max(q[0] for q in pts)
+            y0, y1 = min(q[1] for q in pts), max(q[1] for q in pts)
+            wide, high = x1 - x0, y1 - y0
+            box = shot.crop((max(0, int(x0 - wide / 2)), max(0, int(y0 - high)), min(1439, int(x1 + wide / 2)), min(899, int(y1 + high))))
+            return sum(r > 180 and g - b > 8 and r - g < 20 for r, g, b in box.getdata())  # ivory is light, yellowish (green over blue) and near red; her skin is pink (blue not under green)
+
+        front, lens = view((h[0], h[1] + 0.05, h[2] - 0.55))
+        lum = lambda x, y: sum(front.getpixel((min(1439, max(0, round(x))), min(899, max(0, round(y)))))) / 3
         for s, name in ((-1, 'left'), (1, 'right')):
             ring = lens[str(s)]
             cx = sum(q[0] for q in ring) / len(ring)
             cy = sum(q[1] for q in ring) / len(ring)
-            core = [[cx + (q[0] - cx) * 0.6, cy + (q[1] - cy) * 0.6] for q in ring]  # the lens, a little in from its frame
+            core = [[cx + (q[0] - cx) * 0.6, cy + (q[1] - cy) * 0.6] for q in ring]  # the lens, a little in from its edge
             xs, ys = [q[0] for q in core], [q[1] for q in core]
             px = [(x, y) for x in range(int(min(xs)), int(max(xs)) + 1, 2) for y in range(int(min(ys)), int(max(ys)) + 1, 2) if inside(core, x, y)]
             dark = sum(lum(x, y) < 70 for x, y in px) / max(1, len(px))
             check(f'T20 her {name} lens is dark: at least 90% of its inside is near black ({len(px)} points)', len(px) > 200 and dark >= 0.9, f'{dark:.2f} of {len(px)}')
-            front = [ring[i] for i in (0, 2, 3, 8, 9, 11)]  # the nose side, the top and the bottom of the frame (the outer corner can lie under a lock of her hair)
-            light = sum(any(lum(q[0] + dx, q[1] + dy) > 80 for dx in (-2, 0, 2) for dy in (-2, 0, 2)) for q in front) / len(front)  # on the outline itself: the lens's own edge is dark, the frame over it is not
-            check(f'T20 an ivory frame runs round her {name} lens: the outline itself is light (not the lens\'s dark) at 5 of the 6 points along its front', light >= 5 / 6, f'{light:.2f}')
+            edge = [[cx + (ring[i][0] - cx) * 0.94, cy + (ring[i][1] - cy) * 0.94] for i in (0, 2, 3, 8, 9, 11)]  # just inside the outline along the nose side, the top and the bottom (the outer corner can lie under a lock of her hair)
+            black = sum(all(lum(q[0] + dx, q[1] + dy) < 70 for dx in (-2, 0, 2) for dy in (-2, 0, 2)) for q in edge) / len(edge)
+            check(f'T20 there is no frame round her {name} lens: the lens is dark right to its edge, at 5 of the 6 points along its front', black >= 5 / 6, f'{black:.2f}')
             height = max(q[1] for q in ring) - min(q[1] for q in ring)
             rise = ring[1][1] - ring[5][1]  # the inner top corner, minus the outer tip (screen y grows downward)
             check(f'T20 and the outer corner of her {name} lens is swept up (at least a third of the lens\'s height above the inner top corner): cat-eye', rise >= height / 3, f'{rise:.0f} px of {height:.0f}')
+        n_front = ivory(front, lens)
+        side, lens_side = view((h[0] - 0.4, h[1] + 0.05, h[2]))
+        n_side = ivory(side, lens_side)
+        check('T20 nothing of an ivory frame, bridge or arm is left round her eyes, from the front or from the side (under 12 pixels of it)', n_front < 12 and n_side < 12, f'front {n_front}, side {n_side}')
         check('T20 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
