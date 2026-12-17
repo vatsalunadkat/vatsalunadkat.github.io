@@ -889,11 +889,12 @@ export function buildInterior(car, env) {
   cabin.add(cyl(0.0095, 0.007, 12), C.dark, { at: [-0.39, 0.917, GZ + 0.0015], rot: [90, 0, 0] });
   cabin.add(new THREE.TorusGeometry(0.0095, 0.0016, 4, 14), C.gun, { at: [-0.39, 0.917, GZ + 0.005], metal: true });
 
-  // ---- The arcade buttons: a flat overhead panel set into the roof's lining above the rear-view mirror, its face straight down like
-  // the lining itself (not leaning toward her), with a square retro button for each link in links.js and that site's logo on it. The
-  // panel and bezels are cabin; each cap is a piece of its own (live, with its own glossy plastic, and its logo) so that it can light
-  // up when she points at it and sink into the panel when it is pressed. Built last: the shades are drawn in turn, so that everything
-  // built before it comes out as it did.
+  // ---- The arcade buttons: a small overhead console hung on the roof's lining above the rear-view mirror, like the one a car has over its
+  // windscreen: a wedge of shell, with its face tipped toward the back of the car (and not toward her side), so that the face stands up
+  // toward her seat and she can see and press it from where she sits. It has a square retro button for each link in links.js and that
+  // site's logo on it. The panel and bezels are cabin; each cap is a piece of its own (live, with its own glossy plastic, and its logo) so
+  // that it can light up when she points at it and sink into the panel when it is pressed. Built last: the shades are drawn in turn, so
+  // that everything built before it comes out as it did.
   const ARC_PITCH = 0.056;
   const ARC_CAP = 0.032;
   const ARC_BAR = 0.008; // the panel's thickness
@@ -903,14 +904,18 @@ export function buildInterior(car, env) {
   const GLOW = 0.55;
   const LIFT = 1.3; // the plastic is lifted a little, and lit from within (below): a face that looks down gets almost no light from outside
   const ROOF_UNDER = 1.348; // the lowest the roof's lining is over the panel (read from the car model: 1.3478 to 1.3496 over x -0.12 to 0.12, z 0.16 to 0.23)
+  const ARC_TILT = deg(50); // how far the face is turned from the roof toward upright: 90 deg is flat against the lining (face straight down), 0 a wall facing the back
+  const ARC_Z = 0.205; // the middle of the panel, along the car (z grows toward the back)
   const barW = LINKS.length * ARC_PITCH + 0.012;
   const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC_BAR / 2 + ARC_BEZEL + ARC_UP / 2, console: null };
-  // The panel's own frame: x along it (to her right), y up its face (toward her seat, which is the way up on the page when she looks up at
-  // it), z out of it (straight down). Its back is 1.5 mm under the lining.
+  // The panel's own frame: x along it (to her right), y up its face (up and toward the back), z out of it (down and toward the back, to her
+  // seat). Its upper back corner is 1.5 mm under the lining.
+  const sinT = Math.sin(ARC_TILT);
+  const cosT = Math.cos(ARC_TILT);
   const con = new THREE.Group();
   con.userData.live = true;
-  con.rotation.x = Math.PI / 2;
-  con.position.set(0, ROOF_UNDER - 0.0015 - ARC_BAR / 2, 0.2);
+  con.rotation.x = ARC_TILT;
+  con.position.set(0, ROOF_UNDER - 0.0015 - (ARC_BAR / 2) * sinT - (ARC_H / 2) * cosT, ARC_Z);
   const corners = [];
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) corners.push(V(sx * barW / 2, sy * ARC_H / 2, sz * ARC_BAR / 2).applyEuler(con.rotation));
   body.add(con);
@@ -922,6 +927,17 @@ export function buildInterior(car, env) {
     halfW: barW / 2, halfH: ARC_H / 2, quaternion: con.quaternion.clone(),
   };
   cabin.add(chamfer(barW, ARC_H, ARC_BAR, 0.003), C.shell, { at: con.position.toArray(), quat: con.quaternion });
+  // The housing behind the panel: a wedge from the panel's back up to the lining, with a straight wall at its front, the whole width of the panel.
+  {
+    const back = con.position.clone().add(V(0, -sinT, cosT).multiplyScalar(-ARC_BAR / 2)); // the middle of the panel's back
+    const along = V(0, cosT, sinT);
+    const low = back.clone().addScaledVector(along, -ARC_H / 2);
+    const high = back.clone().addScaledVector(along, ARC_H / 2);
+    const shape = new THREE.Shape([new THREE.Vector2(-low.z, low.y), new THREE.Vector2(-high.z, high.y), new THREE.Vector2(-low.z, high.y)]);
+    const w = barW + 0.008;
+    const wedge = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false }).rotateY(Math.PI / 2).translate(-w / 2, 0, 0);
+    cabin.add(wedge, C.shell);
+  }
   LINKS.forEach((link, i) => {
     const x = (i - (LINKS.length - 1) / 2) * ARC_PITCH;
     cabin.add(chamfer(0.044, 0.044, ARC_BEZEL, 0.0015), C.dark, { at: inCon(x, 0, ARC_BAR / 2 + ARC_BEZEL / 2), quat: con.quaternion, edge: true }); // the bezel

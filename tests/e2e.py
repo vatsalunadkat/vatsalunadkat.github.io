@@ -1156,10 +1156,13 @@ def run(p):
         # box stays clear of them).
         pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
         edge_misses = []
+        n = pg.evaluate('__pp.arcadeBar()')['normal']  # the panel leans back: its up is the normal turned a quarter, (0, n.z, -n.y), and its right is the car's
         for bar in by_x:
-            for label, (dx, dy, dz) in {'front': (0, 0, 0.0145), 'front near corner': (0.012, 0, 0.0145), 'front far corner': (-0.012, 0, 0.0145),
-                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0.0027, 0), 'right strip of its frame': (0.020, 0.0052, 0),
-                                        'back near corner of its face': (0.012, -0.003, -0.012), 'back right of its frame': (0.020, 0.0052, -0.018)}.items():
+            # (x along the panel, y up its face, out of its face), in metres from the middle of the cap's face
+            for label, (px, py, po) in {'front': (0, 0.0145, 0), 'front near corner': (0.012, 0.0145, 0), 'front far corner': (-0.012, 0.0145, 0),
+                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0, -0.0027), 'right strip of its frame': (0.020, 0, -0.0052),
+                                        'back near corner of its face': (0.012, -0.012, 0.003), 'back right of its frame': (0.020, -0.018, -0.0052)}.items():
+                dx, dy, dz = px, n[2] * py + n[1] * po, -n[1] * py + n[2] * po
                 at = (bar['x'] + dx, bar['y'] + dy, bar['z'] + dz)
                 for _ in range(3):
                     pg.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
@@ -1175,7 +1178,9 @@ def run(p):
         # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
         # at least 1 mm over the console's highest corner), and the roof is there to be met.
         con = pg.evaluate('__pp.arcadeBar()')
-        check('T16 the panel is flat in the roof: its face looks straight down, not toward her seat (its normal within 2 degrees of down)', con['normal'][1] <= -math.cos(math.radians(2)), str(con['normal']))
+        lean = math.degrees(math.acos(-con['normal'][1]))
+        check('T16 the panel stands tipped toward the back of the car, a console on the roof: its face is turned 35 to 50 degrees from straight down, toward her seat and not toward her side',
+              abs(con['normal'][0]) < 0.005 and con['normal'][2] > 0 and 35 <= lean <= 50, f"normal {con['normal']}, {lean:.1f} degrees from down")
         xs = [c[0] for c in con['corners']]
         zs = [c[2] for c in con['corners']]
         top = max(c[1] for c in con['corners'])
