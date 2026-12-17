@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T18, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T20, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -1097,8 +1097,8 @@ def run(p):
         ctx.close()
 
     if wants('T16'):
-        # The arcade buttons: a flat overhead panel set into the roof's lining above the rear-view mirror, its face straight down (not
-        # leaning toward her seat), with one square button for each link (LinkedIn, GitHub, YouTube) in that order from her left to her
+        # The arcade buttons: a console hung on the roof's lining above the rear-view mirror, its face upright and tipped toward the back
+        # of the car (toward her seat, not her side), with one square button for each link (LinkedIn, GitHub, YouTube) in that order from her left to her
         # right, each in the site's colours and with its logo, lit from within. Pointing at one lights it and names it; a click opens its
         # address in a new tab and the button sinks and comes back.
         ctx, pg, logs = open_page(browser, init="window.__opened = []; window.open = (u, t, f) => { window.__opened.push([u, t, f]); return null; };")
@@ -1156,10 +1156,13 @@ def run(p):
         # box stays clear of them).
         pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
         edge_misses = []
+        n = pg.evaluate('__pp.arcadeBar()')['normal']  # the panel leans back: its up is the normal turned a quarter, (0, n.z, -n.y), and its right is the car's
         for bar in by_x:
-            for label, (dx, dy, dz) in {'front': (0, 0, 0.0145), 'front near corner': (0.012, 0, 0.0145), 'front far corner': (-0.012, 0, 0.0145),
-                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0.0027, 0), 'right strip of its frame': (0.020, 0.0052, 0),
-                                        'back near corner of its face': (0.012, -0.003, -0.012), 'back right of its frame': (0.020, 0.0052, -0.018)}.items():
+            # (x along the panel, y up its face, out of its face), in metres from the middle of the cap's face
+            for label, (px, py, po) in {'front': (0, 0.0145, 0), 'front near corner': (0.012, 0.0145, 0), 'front far corner': (-0.012, 0.0145, 0),
+                                        'right wall': (0.0145, 0, 0), 'foot of the right wall': (0.0145, 0, -0.0027), 'right strip of its frame': (0.020, 0, -0.0052),
+                                        'back near corner of its face': (0.012, -0.012, 0.003), 'back right of its frame': (0.020, -0.018, -0.0052)}.items():
+                dx, dy, dz = px, n[2] * py + n[1] * po, -n[1] * py + n[2] * po
                 at = (bar['x'] + dx, bar['y'] + dy, bar['z'] + dz)
                 for _ in range(3):
                     pg.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1]:.4f}, {at[2]:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
@@ -1175,7 +1178,9 @@ def run(p):
         # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
         # at least 1 mm over the console's highest corner), and the roof is there to be met.
         con = pg.evaluate('__pp.arcadeBar()')
-        check('T16 the panel is flat in the roof: its face looks straight down, not toward her seat (its normal within 2 degrees of down)', con['normal'][1] <= -math.cos(math.radians(2)), str(con['normal']))
+        lean = math.degrees(math.atan2(-con['normal'][1], con['normal'][2]))  # how far the face looks below level: 0 is an upright wall, 90 flat in the lining
+        check('T16 the panel stands upright, tipped toward the back of the car, a console on the roof: its face looks 25 to 45 degrees below level, toward her seat and not toward her side',
+              abs(con['normal'][0]) < 0.005 and con['normal'][2] > 0 and 25 <= lean <= 45, f"normal {con['normal']}, {lean:.1f} degrees below level")
         xs = [c[0] for c in con['corners']]
         zs = [c[2] for c in con['corners']]
         top = max(c[1] for c in con['corners'])
@@ -1578,9 +1583,11 @@ def run(p):
         hands = pg.evaluate('__pp.hands().books')
         check('T18 a click on the pile opens the shelf: the page is up, the start card is gone, the view has closed in (lens 58) and the books are fully raised',
               page['screen'] == 'projects' and page['shown'] and page['fov'] == 58 and page['lift'] == 1 and vis(pg, '#projects') and not vis(pg, '#card'), str(page))
-        check('T18 the books rose at least 15 cm and her hands rose with them: both still lie on the top cover (within 3 mm of how they lay) and her wrists reach the cover (within 2 mm)',
-              pile[1] - rest['pile'][1] >= 0.15 and all(abs(hands['gap'][k] - rest['hands']['gap'][k]) <= 0.003 for k in hands['gap']) and page['reach'] <= 0.002,
-              f"rose {round((pile[1] - rest['pile'][1]) * 100, 1)} cm, gap {hands['gap']} (rest {rest['hands']['gap']}), reach {page['reach']}")
+        check('T18 the books rose at least 15 cm and her wrists stay where the hands hold them (within 2 mm)',
+              pile[1] - rest['pile'][1] >= 0.15 and page['reach'] <= 0.002, f"rose {round((pile[1] - rest['pile'][1]) * 100, 1)} cm, reach {page['reach']}")
+        grip = hands['grip']
+        check('T18 raised, she holds the pile by its two sides: each hand lies against it (within 5 mm, and no more than 4 mm into a book) and none of either hand is over the cover\'s picture',
+              all(g['touch'] <= 0.005 and g['sink'] <= 0.004 and g['over'] == 0 for g in grip.values()), str({k: {a: round(b, 4) for a, b in v.items()} for k, v in grip.items()}))
         shelf = pg.evaluate("""(() => { const all = [...document.querySelectorAll('#sh-stage .book')]; const m = document.querySelector('.book[aria-current=true]'); const r = m.getBoundingClientRect();
           return { titles: all.map((b) => b.querySelector('b').textContent), mid: m.querySelector('b').textContent, x: r.left + r.width / 2, tab0: all.filter((b) => b.tabIndex === 0).length, focus: document.activeElement === m,
                    status: document.getElementById('sh-status').textContent, left: all[2].getBoundingClientRect().right, right: all[1].getBoundingClientRect().left, midL: r.left, midR: r.right }; })()""")
@@ -1821,6 +1828,148 @@ def run(p):
         after_wait = pg.evaluate("[document.getElementById('go').disabled, document.activeElement && document.activeElement.id]")
         check('T18 Esc inside the re-lock pause puts the books back, and when the pause ends the keyboard is on the start button', not pg.evaluate('__pp.page().shown') and waiting[0] is True and waiting[1] != 'go' and after_wait == [False, 'go'], f'{waiting} {after_wait}')
         check('T18 no console errors or warnings with the real lock', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T19'):
+        # Safari blocks a link opened from a locked pointer as a pop-up: WebKit hands the mouse events of a locked pointer to the page with no
+        # user gesture (its EventHandler returns from the locked branch before it makes one), and Chrome does count them. This models that rule:
+        # a tab opens only from a mouse, click or key event while the pointer is not locked, and navigator.userActivation says the same.
+        SAFARI = r"""
+          window.__opened = []; window.__g = false;
+          for (const t of ['mousedown', 'mouseup', 'click', 'keydown']) window.addEventListener(t, () => { window.__g = true; setTimeout(() => { window.__g = false; }, 0); }, true);
+          Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ get isActive() { return !document.pointerLockElement; }, hasBeenActive: true }) });
+          window.open = (u, t, f) => { const ok = window.__g && !document.pointerLockElement; window.__opened.push([u, t, f, ok]); return ok ? { closed: false } : null; };
+        """
+        LINKEDIN = 'https://www.linkedin.com/in/vatsalunadkat/'
+
+        def aim_at_linkedin(pg):
+            bar = [b for b in pg.evaluate('__pp.arcade()') if b['id'] == 'linkedin'][0]
+            pg.evaluate('__pp.freeze(true)')
+            for _ in range(3):
+                pg.evaluate(f"(() => {{ const a = __pp.aimAt({bar['x']}, {bar['y']}, {bar['z']}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+            target = pg.evaluate(f"__pp.aimAt({bar['x']}, {bar['y']}, {bar['z']})")
+            pg.evaluate('__pp.look(0, 0); __pp.freeze(false)')
+            pg.mouse.move(720, 450)
+            turn_to(pg, *target)
+            return info(pg)
+
+        # Safari knows a click as active for some seconds after it, gesture or not, so the real navigator.userActivation cannot be what tells the
+        # two browsers apart: the same page, with that still reporting true and Safari's own user agent, has to wait for the click as well.
+        SAFARI_UA = SAFARI.replace('return !document.pointerLockElement;', 'return true;') + r'''
+          Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15' });
+        '''
+        WAIT_UI = "[document.getElementById('card').hidden, document.getElementById('tip').hidden, document.getElementById('tip-text').textContent]"
+
+        for how, init, hold in (('a press that is held a moment', SAFARI, 400), ('a quick tap', SAFARI, 0),
+                                ('Safari that still reports the last click as active', SAFARI_UA, 400)):
+            ctx, pg, logs = open_page(browser, init=init)
+            pg.click('#go')
+            pg.wait_for_timeout(500)
+            check(f'T19 ({how}) the pointer is really locked, as it is in Safari', info(pg)['looking'] == 'locked', info(pg)['looking'])
+            i = aim_at_linkedin(pg)
+            check(f'T19 ({how}) she is pointing at the LinkedIn button', i['hovered'] == 'link-linkedin', str(i['hovered']))
+            pg.mouse.down()
+            if hold:
+                pg.wait_for_timeout(hold)
+                ui = pg.evaluate(WAIT_UI)
+                check(f'T19 ({how}) with the pointer let go and no click yet, the start card stays away and the label says what to do',
+                      info(pg)['looking'] == 'idle' and ui[0] is True and ui[1] is False and ui[2] == 'Click to open LinkedIn', str(ui))
+            pg.mouse.up()
+            pg.wait_for_timeout(400)
+            if not hold:
+                pg.mouse.click(720, 450)  # a quick tap can be over before the browser has let go of the pointer: the next click is the one that counts
+                pg.wait_for_timeout(400)
+            opened = pg.evaluate('window.__opened.slice()')
+            check(f'T19 ({how}) LinkedIn opens, once, in a new tab that a pop-up blocker lets through (every try came from a gesture with the pointer free)',
+                  len(opened) == 1 and opened[0][0] == LINKEDIN and opened[0][1] == '_blank' and 'noopener' in (opened[0][2] or '') and opened[0][3] is True, str(opened))
+            check(f'T19 ({how}) no console errors or warnings', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
+        # The click that opens the waiting tab must not also take the pointer again: it comes after the browser's re-lock pause, as it does once she
+        # has read the label, and she is leaving for the new tab (Safari may refuse the lock there, and the game would fall back to drag-look).
+        ctx, pg, logs = open_page(browser, init=SAFARI)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        aim_at_linkedin(pg)
+        pg.evaluate("document.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))")
+        pg.wait_for_timeout(1800)
+        pg.mouse.click(720, 450)
+        pg.wait_for_timeout(500)
+        i = info(pg)
+        opened = pg.evaluate('window.__opened.slice()')
+        check('T19 (click after the re-lock pause) it opens LinkedIn once, and does not also take the pointer again: the pointer is free and the start card is back',
+              len(opened) == 1 and opened[0][3] is True and i['looking'] == 'idle' and i['card'] is True, f"{opened} looking {i['looking']} card {i['card']}")
+        check('T19 (click after the re-lock pause) no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # A press with no click after it: the link is dropped quietly when the wait is over, and the start card is back.
+        ctx, pg, logs = open_page(browser, init=SAFARI)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        aim_at_linkedin(pg)
+        pg.evaluate("document.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))")
+        pg.wait_for_timeout(600)
+        ui = pg.evaluate(WAIT_UI)
+        check('T19 (no click follows) while it waits, the start card stays away and the label says what to do', ui[0] is True and ui[1] is False and ui[2] == 'Click to open LinkedIn', str(ui))
+        pg.wait_for_timeout(4200)
+        ui = pg.evaluate(WAIT_UI)
+        pg.mouse.click(720, 450)
+        pg.wait_for_timeout(400)
+        check('T19 (no click follows) after the wait the start card is back, the label is gone, and a late click opens nothing',
+              ui[0] is False and ui[1] is True and pg.evaluate('window.__opened.length') == 0, f'{ui} opened={pg.evaluate("window.__opened.length")}')
+        check('T19 (no click follows) no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T20'):
+        # Her cat-eye sunglasses, seen from in front of her and from the side: frameless, just the dark lenses, each filling its outline right to the
+        # edge, no frame round it, no bridge between them, no arms; and the outer top corner of each lens swept up above the inner one (the cat-eye).
+        ctx, pg, logs = open_page(browser)
+        pg.evaluate("document.getElementById('card').hidden = true; for (const id of ['tip', 'dot']) document.getElementById(id).style.visibility = 'hidden'; __pp.freeze(true); __pp.look(0, 0); __pp.step(2)")
+        h = pg.evaluate('__pp.lenses().head')
+
+        def view(cam):
+            pg.evaluate(f"__pp.cam({cam[0]}, {cam[1]}, {cam[2]}, {h[0]}, {h[1] + 0.05}, {h[2]}, 18); __pp.step(1/60)")
+            pg.wait_for_timeout(200)
+            return Image.open(io.BytesIO(pg.screenshot())).convert('RGB'), pg.evaluate('__pp.lenses()')
+
+        def inside(poly, x, y):
+            hit = False
+            for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+                if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                    hit = not hit
+            return hit
+
+        def ivory(shot, lens):
+            # How many pixels near the frame's ivory lie round her eyes: the box of both lenses, a lens's height more above and below, and a lens's width more each side.
+            pts = [q for ring in (lens['-1'], lens['1']) for q in ring]
+            x0, x1 = min(q[0] for q in pts), max(q[0] for q in pts)
+            y0, y1 = min(q[1] for q in pts), max(q[1] for q in pts)
+            wide, high = x1 - x0, y1 - y0
+            box = shot.crop((max(0, int(x0 - wide / 2)), max(0, int(y0 - high)), min(1439, int(x1 + wide / 2)), min(899, int(y1 + high))))
+            return sum(r > 180 and g - b > 8 and r - g < 20 for r, g, b in box.getdata())  # ivory is light, yellowish (green over blue) and near red; her skin is pink (blue not under green)
+
+        front, lens = view((h[0], h[1] + 0.05, h[2] - 0.55))
+        lum = lambda x, y: sum(front.getpixel((min(1439, max(0, round(x))), min(899, max(0, round(y)))))) / 3
+        for s, name in ((-1, 'left'), (1, 'right')):
+            ring = lens[str(s)]
+            cx = sum(q[0] for q in ring) / len(ring)
+            cy = sum(q[1] for q in ring) / len(ring)
+            core = [[cx + (q[0] - cx) * 0.6, cy + (q[1] - cy) * 0.6] for q in ring]  # the lens, a little in from its edge
+            xs, ys = [q[0] for q in core], [q[1] for q in core]
+            px = [(x, y) for x in range(int(min(xs)), int(max(xs)) + 1, 2) for y in range(int(min(ys)), int(max(ys)) + 1, 2) if inside(core, x, y)]
+            dark = sum(lum(x, y) < 70 for x, y in px) / max(1, len(px))
+            check(f'T20 her {name} lens is dark: at least 90% of its inside is near black ({len(px)} points)', len(px) > 200 and dark >= 0.9, f'{dark:.2f} of {len(px)}')
+            edge = [[cx + (ring[i][0] - cx) * 0.94, cy + (ring[i][1] - cy) * 0.94] for i in (0, 2, 3, 8, 9, 11)]  # just inside the outline along the nose side, the top and the bottom (the outer corner can lie under a lock of her hair)
+            black = sum(all(lum(q[0] + dx, q[1] + dy) < 70 for dx in (-2, 0, 2) for dy in (-2, 0, 2)) for q in edge) / len(edge)
+            check(f'T20 there is no frame round her {name} lens: the lens is dark right to its edge, at 5 of the 6 points along its front', black >= 5 / 6, f'{black:.2f}')
+            height = max(q[1] for q in ring) - min(q[1] for q in ring)
+            rise = ring[1][1] - ring[5][1]  # the inner top corner, minus the outer tip (screen y grows downward)
+            check(f'T20 and the outer corner of her {name} lens is swept up (at least a third of the lens\'s height above the inner top corner): cat-eye', rise >= height / 3, f'{rise:.0f} px of {height:.0f}')
+        n_front = ivory(front, lens)
+        side, lens_side = view((h[0] - 0.4, h[1] + 0.05, h[2]))
+        n_side = ivory(side, lens_side)
+        check('T20 nothing of an ivory frame, bridge or arm is left round her eyes, from the front or from the side (under 12 pixels of it)', n_front < 12 and n_side < 12, f'front {n_front}, side {n_side}')
+        check('T20 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

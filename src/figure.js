@@ -813,6 +813,39 @@ function glasses(soup, plan) {
   return V(-0.053, y + 0.016, z + 0.002);
 }
 
+// Cat-eye sunglasses with no frame: only the two dark lenses, each a thin plate that follows the face, LENS_GAP off the skin, the outer top
+// corner swept up to a point and the underside rounded off. Returns the front outline of each lens (head space, from the nose out and up), keyed by side.
+const CAT_EYE = [[-0.021, 0.002], [-0.019, 0.012], [-0.008, 0.017], [0.006, 0.021], [0.02, 0.027], [0.034, 0.038], [0.033, 0.026], [0.027, 0.01], [0.019, -0.004], [0.008, -0.013], [-0.006, -0.016], [-0.016, -0.011]];
+const LENS_AT = [0.0075, 0.012]; // the middle of that outline, which is kept where it is while the lens is scaled and moved
+const LENS_SCALE = 0.85; // a lens that suits a small face
+const LENS_X = 0.038; // how far out from the nose the middle of a lens lies
+const LENS_GAP = 0.022; // how far the back of a lens stands off the skin: far enough that the locks of her hair beside her face do not cover its swept-up corner
+const LENS_THICK = 0.0025;
+
+// The point on the face at sideways x and height y (head space), `off` out from the skin along the face.
+function onFace(plan, x, y, off) {
+  const w = sample(plan.head, 'y', y).w;
+  const phi = Math.sign(x) * Math.asin(Math.min(0.97, Math.abs(x) / w) ** (1 / 0.82));
+  return headPoint(plan, phi, y, off);
+}
+
+function sunglasses(soup, plan) {
+  const { lens } = plan.sunglasses;
+  const y = 0.101;
+  const rings = {};
+  for (const s of [-1, 1]) {
+    const at = (off) => CAT_EYE.map(([x, dy]) => onFace(plan, s * (LENS_X + (x - LENS_AT[0]) * LENS_SCALE), y + LENS_AT[1] + (dy - LENS_AT[1]) * LENS_SCALE, off));
+    const front = at(LENS_GAP + LENS_THICK);
+    const back = at(LENS_GAP);
+    const outward = V(s * 0.04, y, -0.4); // a point out in front of the lens, for which way a face points
+    soup.cap(front, mean(front), lens, V(s * 0.04, y, 0.3));
+    soup.cap(back, mean(back), lens, outward);
+    soup.loft([front, back], lens); // the edge of the plate
+    rings[s] = front;
+  }
+  return rings;
+}
+
 // ---- A whole figure in a pose. --------------------------------------------------------
 // pose: { torso: Matrix4, head: Vector3 (chin height on the head's axis), headTurn,
 //         legs: { -1|1: { knee, ankle, toe, pitch? } },   (pitch: the foot's toes-up tilt about the ankle, radians)
@@ -893,7 +926,20 @@ export function buildFigure(plan, pose) {
   skullSoup.lift(0.35);
   hairCap(skullSoup, plan);
   const corner = plan.glasses ? glasses(skullSoup, plan) : null;
+  const lensRings = plan.sunglasses ? sunglasses(skullSoup, plan) : null;
   skullSoup.mesh(head, ATLAS).receiveShadow = false;
+  let lensMarks = null; // a marker on each point of each lens's outline, on the head, for the tests
+  if (lensRings) {
+    lensMarks = {};
+    for (const s of [-1, 1]) {
+      lensMarks[s] = lensRings[s].map((pt) => {
+        const o = new THREE.Object3D();
+        o.position.subVectors(pt, ATLAS);
+        head.add(o);
+        return o;
+      });
+    }
+  }
   let glassesPoint = null; // a marker on the head that turns with it, for the pages that open from his glasses
   if (corner) {
     glassesPoint = new THREE.Object3D();
@@ -921,7 +967,7 @@ export function buildFigure(plan, pose) {
     head.quaternion.copy(qNeck).invert().multiply(qTurn).multiply(q0);
   }
 
-  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint };
+  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint, lensMarks };
 }
 
 // ---- The two people. -----------------------------------------------------------------
@@ -1014,6 +1060,7 @@ export const HER = {
   headScale: 0.88,
   crown: 0.202,
   glasses: false,
+  sunglasses: { lens: '#171220' }, // cat-eye sunglasses without a frame: near-black lenses
   hair: {
     thick: 0.012,
     // [angle round the head (+ is her right), height of the hairline there]

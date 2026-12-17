@@ -5,6 +5,7 @@ import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors, HIT_LAYER } from './interior.js';
 import { projectsCover } from './covers.js';
+import { overArt, artSize } from './grip.js';
 
 const FLOOR = 0.27;
 // His left hand sits where the nine on a clock face would be, a quarter turn from the top toward his side. The
@@ -235,12 +236,13 @@ export function buildDriver(body, interior) {
 // The lettering on a cover: gold on the cover's own colour, a framed plaque at the far end of the cover (her hands lie on the
 // near part, and her fingertips stop short of it), set so that it reads upright from her seat. It lies a hair above the cover and takes no depth, so it cannot
 // fight the cover for the pixel.
-// The art over the whole top cover (people.js lays it, covers.js draws it): opaque, a hair above the cover and under the plaque, so it
+// The art over the whole top cover (people.js lays it, covers.js draws its texture; grip.js says how big it is): opaque, a hair above the cover and under the plaque, so it
 // cannot fight either for the pixel, and it takes the shadows the cover takes.
 function coverArt(w, d, top, colour, dark) {
+  const [aw, ad] = artSize(w, d);
   const art = new THREE.Mesh(
-    new THREE.PlaneGeometry(w - 0.012, d - 0.012),
-    std('#ffffff', 0.7, 0, { map: projectsCover(colour, dark, (w - 0.012) / (d - 0.012)), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    new THREE.PlaneGeometry(aw, ad),
+    std('#ffffff', 0.7, 0, { map: projectsCover(colour, dark, aw / ad), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   );
   art.name = 'cover-art';
   art.receiveShadow = true;
@@ -347,8 +349,51 @@ export function buildPassenger(body) {
   book.add(hit);
 
   // Lifting the pile: she raises the books toward her face (the shelf of projects opens from them) and her arms go with them.
-  // The arms are solved again each frame the pile moves, the way they were built: both hands keep their place on the cover.
+  // The arms are solved again each frame the pile moves. On her lap her hands lie on the top cover; as the pile rises they slide off it,
+  // turn on their side, and take it by its two sides (the palm against the side, the fingers along it, the thumb up by the cover's edge),
+  // so that the cover she looks at is clear of them.
   const rest = { pos: book.position.clone(), rotX: book.rotation.x };
+  const HOLD = { y: 0.07, z: 0.095, toeIn: 0 }; // where on the pile's side the palm lies (its own space: up the pile, toward her), and how far the fingers point in (0: along the side)
+  const PALM_Y = 0.028; // how far the palm reaches up and down from its middle (m)
+  const PALM_Z = [-0.09, 0.1]; // the stretch of the side it lies along, from the fingertips to the wrist
+  // How far out each side of the pile is where the palm lies: the outermost point of the books it meets there (the pile is not square: each book sits a little off).
+  const sideOut = (s) => {
+    let out = 0;
+    let low = 0;
+    for (const [w, h, d, , across, along, turn] of BOOKS) {
+      const [y0, y1] = [low, low + h];
+      low = y1;
+      if (Math.min(y1, HOLD.y + PALM_Y) - Math.max(y0, HOLD.y - PALM_Y) < 0.004) continue; // a book the palm only grazes is left out
+      const t = deg(turn);
+      for (let i = 0; i <= 40; i++) {
+        for (let j = 0; j <= 60; j++) {
+          const [u, v] = [(i / 40 - 0.5) * w, (j / 60 - 0.5) * d];
+          const z = along - u * Math.sin(t) + v * Math.cos(t);
+          if (z >= PALM_Z[0] && z <= PALM_Z[1]) out = Math.max(out, s * (across + u * Math.cos(t) + v * Math.sin(t)));
+        }
+      }
+    }
+    return out;
+  };
+  const holdAt = {};
+  const hold = {};
+  const basis = (f, n) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.clone().normalize(), n.clone().normalize(), f.clone().cross(n).normalize()));
+  for (const s of [-1, 1]) {
+    holdAt[s] = V(s * (sideOut(s) + 0.004 + 0.0125 * HER.hand), HOLD.y, HOLD.z);
+    // the hand's turn from how it lies on the cover to how it holds the side, in the pile's own space
+    const onCover = basis(V(-s * Math.sin(yaw), 0, -Math.cos(yaw)), V(-s * Math.sin(roll), -Math.cos(roll), 0));
+    const onSide = basis(V(-s * Math.sin(HOLD.toeIn), 0, -Math.cos(HOLD.toeIn)), V(-s, 0, 0));
+    hold[s] = onSide.multiply(onCover.invert());
+  }
+  const coverAt = (s) => V(s * 0.079, coverTop + 0.0185, 0.096);
+  const handAt = (s, e, into) => into.set(
+    THREE.MathUtils.lerp(coverAt(s).x, holdAt[s].x, THREE.MathUtils.smoothstep(e, 0, 0.55)), // out past the pile's edge first,
+    THREE.MathUtils.lerp(coverAt(s).y, holdAt[s].y, THREE.MathUtils.smoothstep(e, 0.25, 1)), // then down its side
+    THREE.MathUtils.lerp(coverAt(s).z, holdAt[s].z, e),
+  );
+  const noTurn = new THREE.Quaternion();
+  const mid = V();
+  const pole = V();
   const LIFT = { up: 0.2, toward: 0, tilt: deg(32) }; // metres up and toward her, radians the cover tips more toward her eyes
   const bookQ0 = book.quaternion.clone();
   const handQ0 = { [-1]: p.arms[-1].hand.quaternion.clone(), 1: p.arms[1].hand.quaternion.clone() };
@@ -367,10 +412,11 @@ export function buildPassenger(body) {
     book.updateMatrix();
     reach = 0;
     for (const s of [-1, 1]) {
-      const target = V(s * 0.079, coverTop + 0.0185, 0.096).applyMatrix4(book.matrix);
-      solveIK(shoulderOf(HER, torso, s), target, 0.26, 0.23, V(s * 0.65, -0.3, 0.7).normalize(), elbow, wrist);
+      const target = handAt(s, e, mid).applyMatrix4(book.matrix);
+      solveIK(shoulderOf(HER, torso, s), target, 0.26, 0.23, pole.set(s * (0.65 - 0.3 * e), -0.3 - 0.4 * e, 0.7 - 0.2 * e).normalize(), elbow, wrist); // the elbows come in a little as she holds it
       reach = Math.max(reach, wrist.distanceTo(target));
-      turn.copy(book.quaternion).multiply(bookQ0.clone().invert()).multiply(handQ0[s]);
+      // the pile's turn since it lay on her lap, with the hand's own turn (onto its side) inside it
+      turn.copy(book.quaternion).multiply(noTurn.identity().slerp(hold[s], THREE.MathUtils.smoothstep(e, 0.1, 0.8))).multiply(bookQ0.clone().invert()).multiply(handQ0[s]);
       p.setArm(s, elbow, wrist, turn);
     }
   }
@@ -422,6 +468,38 @@ export function buildPassenger(body) {
     }
     // A book counts while its cover is still there to see: baked into the cabin, it is gone from the pile.
     return { count: book.children.filter((leaf) => leaf.children[0]?.isMesh).length, gap };
+  }
+  // For the tests: how each hand lies on the pile, read in the pile's own space (metres): `sink` is how far the worst point of the hand is inside a
+  // book, `touch` how far its nearest point is from the books (0 when it lies on them or in them), and `over` how many of its points are above the
+  // top cover's picture (its whole rectangle, in the top book's own space: grip.js), which is what a hand lying on the cover hides.
+  const rel = new THREE.Matrix4();
+  const local = V();
+  function gripFit() {
+    book.updateWorldMatrix(true, true);
+    const toPile = book.matrixWorld.clone().invert();
+    const leaves = BOOKS.map(([w, h, d], k) => ({ w, h, d, inv: book.children[k].matrix.clone().invert() }));
+    const out = {};
+    for (const s of [-1, 1]) {
+      const hand = p.arms[s].hand;
+      hand.updateWorldMatrix(true, false);
+      rel.copy(toPile).multiply(hand.matrixWorld);
+      const pos = hand.geometry.attributes.position;
+      let sink = 0;
+      let touch = Infinity;
+      let over = 0;
+      for (let i = 0; i < pos.count; i++) {
+        at.fromBufferAttribute(pos, i).applyMatrix4(rel);
+        if (overArt(local.copy(at).applyMatrix4(leaves[leaves.length - 1].inv).toArray(), BOOKS[BOOKS.length - 1])) over++;
+        for (const { w, h, d, inv } of leaves) {
+          local.copy(at).applyMatrix4(inv);
+          const [dx, dy, dz] = [Math.abs(local.x) - w / 2, Math.abs(local.y) - h / 2, Math.abs(local.z) - d / 2];
+          const deepest = Math.max(dx, dy, dz);
+          if (deepest < 0) { sink = Math.max(sink, -deepest); touch = 0; } else touch = Math.min(touch, Math.hypot(Math.max(dx, 0), Math.max(dy, 0), Math.max(dz, 0)));
+        }
+      }
+      out[s] = { sink, touch, over };
+    }
+    return out;
   }
   // For the tests: the lettering's text, and where to put a camera to look straight down at it from `d` metres, in car-body space.
   const titleView = (d) => {
@@ -476,5 +554,5 @@ export function buildPassenger(body) {
     meshes.forEach((m, i) => { m.material.side = sides[i]; });
     return { sink, float };
   }
-  return { person: p, update, amp: () => amp, book, handsOnBooks, pileFit, titleView, seatX: x0, hits: [hit], lift, spot, lifted: () => lifted, reach: () => reach };
+  return { person: p, update, amp: () => amp, book, handsOnBooks, gripFit, pileFit, titleView, seatX: x0, hits: [hit], lift, spot, lifted: () => lifted, reach: () => reach };
 }
