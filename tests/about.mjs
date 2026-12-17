@@ -14,7 +14,7 @@ ok(content.ABOUT_APPROVED === false, 'about.md stays blank until the owner appro
 
 // Blank: he asked for a blank file, so it is empty.
 const blank = aboutMarkdown(false);
-ok(aboutMarkdown() === blank, 'with no argument, about.md follows the flag, and the flag is off');
+ok(aboutMarkdown() === aboutMarkdown(content.ABOUT_APPROVED), 'with no argument, about.md follows the flag');
 ok(blank === '', `the blank file is empty: ${JSON.stringify(blank)}`);
 
 // Approved: the facts, from the same data as the page.
