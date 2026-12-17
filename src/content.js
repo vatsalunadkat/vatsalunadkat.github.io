@@ -1,8 +1,8 @@
 // What the pages that open from the car say. One place, so the page, the copy-paste prompt and about.md cannot drift apart.
 
-// about.md is a public file with facts about a person. It is published only when the owner says so; until then the
-// "Read it as a file" card is not shown and the prompt carries the facts itself.
-export const ABOUT_MD = false;
+// about.md is a public file with facts about a person. The file is always published, since the prompt points to it, but it stays BLANK until the owner has read
+// the facts and said yes: then set ABOUT_APPROVED to true, and the file carries them and the About page offers a "Read it as a file" card.
+export const ABOUT_APPROVED = false;
 export const SITE = 'https://vatsalunadkat.github.io';
 
 export const ABOUT = {
@@ -42,17 +42,18 @@ export const TIMELINE = {
   ],
 };
 
-// The facts as Markdown: about.md, and what the prompt carries while about.md is not published.
-export function aboutMarkdown() {
+// What about.md says until the owner approves it: a note, so that a reader or an assistant that opens it is not left with an empty page.
+const BLANK = '<!-- This file is blank for now. -->\n';
+
+// about.md: the facts as Markdown once approved, a blank note before.
+export function aboutMarkdown(approved = ABOUT_APPROVED) {
+  if (!approved) return BLANK;
   const lines = [`# ${ABOUT.name}`, '', ABOUT.role, '', ABOUT.intro, '', '## At a glance', '', ...ABOUT.glance.map((l) => `- ${l}`), '', '## Outside work', '', ABOUT.outside, '', '## Timeline', ''];
   for (const s of TIMELINE.stops) lines.push(`- ${s.dates}: ${s.name}, ${s.line}${s.chip ? ` (${s.chip.toLowerCase()})` : ''}.`);
   return `${lines.join('\n')}\n`;
 }
 
-const ASK = 'answer my questions about Vatsal Unadkat. Quote the line you used for each answer. If something is not there, say so.';
-
-// The prompt a visitor pastes into their own AI assistant.
+// The prompt a visitor pastes into their own AI assistant: short, it only points to about.md.
 export function agentPrompt() {
-  if (ABOUT_MD) return `Read ${SITE}/about.md and ${ASK}`;
-  return `Use only the facts below to ${ASK}\n\n${aboutMarkdown()}`;
+  return `Read ${SITE}/about.md and use only it to answer my questions about Vatsal Unadkat. If something is not there, say so.`;
 }

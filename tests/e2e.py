@@ -1290,13 +1290,23 @@ def run(p):
               page['screen'] == 'about' and page['shown'] and page['fov'] == 48 and vis('#about') and not vis('#card'), str(page))
         check('T17 he faces her while it is open', info(pg)['driver']['target'] == 'you', str(info(pg)['driver']['target']))
         text = pg.evaluate("[document.getElementById('ab-name').textContent, document.getElementById('ab-prompt').textContent, !!document.getElementById('ab-file')]")
-        check('T17 it says who he is, offers a prompt to paste into an assistant that carries the facts itself, and shows no about.md card until he agrees',
-              text[0] == 'Vatsal Unadkat' and text[1].startswith('Use only the facts below') and 'Georgia Tech' in text[1] and text[2] is False, str(text)[:200])
+        check('T17 it says who he is, offers a short prompt that only points to about.md, and shows no about.md card until he agrees',
+              text[0] == 'Vatsal Unadkat' and text[1].startswith('Read https://') and text[1].split()[1].endswith('/about.md') and len(text[1]) <= 200 and 'Georgia Tech' not in text[1] and text[2] is False, str(text)[:200])
         if URL.startswith('http'):
-            md = pg.request.get(urljoin(URL, 'about.md')).status  # not through the page: the browser logs a 404 it fetches as a console error
-            check('T17 no about.md is published (the live site answers 404) until the owner says yes', md == 404, f'status {md}')
+            md = pg.request.get(urljoin(URL, 'about.md'))  # not through the page: the browser logs a 404 it fetches as a console error
+            body = md.text() if md.status == 200 else ''
         else:
-            check('T17 the build leaves no about.md beside the page until the owner says yes', not os.path.exists(os.path.join(os.path.dirname(URL[len('file://'):]), 'about.md')))
+            path = os.path.join(os.path.dirname(URL[len('file://'):]), 'about.md')
+            body = open(path).read() if os.path.exists(path) else None
+        check('T17 about.md is published and blank until the owner says yes: one short note, none of the facts', body is not None and 0 < len(body.strip()) < 120 and not any(w in body for w in ('Vatsal', 'Svea', 'Mindstix', 'Georgia')), repr(body)[:120])
+        # The prompt box is narrow (about 265 px): a line may break at a space or after a "/" or a "." (so the address splits at its own joints), never in the middle of a word.
+        brk = pg.evaluate("""(() => {
+          const pre = document.getElementById('ab-prompt'), w = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+          const chars = []; for (let n = w.nextNode(); n; n = w.nextNode()) for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getClientRects()[0]; chars.push([n.data[i], b ? Math.round(b.top) : null]); }
+          const bad = []; for (let i = 1; i < chars.length; i++) if (chars[i][1] !== null && chars[i - 1][1] !== null && chars[i][1] > chars[i - 1][1] && !' /.'.includes(chars[i - 1][0]) && chars[i][0] !== ' ') bad.push(chars.slice(Math.max(0, i - 6), i + 6).map((c) => c[0]).join(''));
+          return { bad, lines: new Set(chars.map((c) => c[1])).size };
+        })()""")
+        check('T17 the prompt box wraps only at a space or after a "/" or a "." (the address does not split in the middle of a word)', not brk['bad'] and brk['lines'] >= 3, str(brk))
         poly = pg.evaluate("document.querySelector('#beam polygon').getAttribute('points')")
         pts = [tuple(float(v) for v in q.split(',')) for q in poly.split()] if poly else []
         g = pg.evaluate('__pp.glasses()')
@@ -1350,7 +1360,7 @@ def run(p):
           for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) if (c[i].left < c[j].right && c[j].left < c[i].right && c[i].top < c[j].bottom && c[j].top < c[i].bottom) n++; return n; })()""")
         check('T17 no two stops overlap', overlap == 0, f'{overlap} overlapping pairs')
         prompt_text = pg.evaluate("document.getElementById('ab-prompt').textContent")
-        check('T17 the prompt a visitor pastes carries the same facts (Jun 2021, "Lead Engineer", "Graduated 2021") and none of the old ones', 'Jun 2021 - Aug 2022: Mindstix' in prompt_text and 'Lead Engineer' in prompt_text and 'Graduated 2021: COEP' in prompt_text and 'Jul 2021' not in prompt_text and 'Lead Software' not in prompt_text and '2017' not in prompt_text, prompt_text[-700:])
+        check('T17 the prompt a visitor pastes carries none of the facts (they live in about.md, which node tests/about.mjs checks)', not any(w in prompt_text for w in ('Mindstix', 'Lead Engineer', 'Graduated', 'Jun 2021', 'Svea')), prompt_text[-300:])
         pg.keyboard.press('Escape')
         pg.wait_for_timeout(1000)
         after = pg.evaluate('__pp.page()')

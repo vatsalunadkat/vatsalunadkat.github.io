@@ -1,7 +1,7 @@
 // Bundles src/main.js (three.js included) into one IIFE and inlines it into
 // src/index.html, writing dist/index.html: one file that opens anywhere.
 import { build } from 'esbuild';
-import { readFile, writeFile, mkdir, copyFile, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, copyFile, readdir } from 'node:fs/promises';
 
 const result = await build({
   entryPoints: ['src/main.js'],
@@ -35,9 +35,8 @@ await mkdir('dist/img', { recursive: true });
 for (const f of await readdir('src/img')) await copyFile(`src/img/${f}`, `dist/img/${f}`);
 // A function replacer, so "$&" and friends inside the bundle stay literal.
 await writeFile('dist/index.html', page.replace('/*FONT*/', () => fontFace).replace('/*SCREENS*/', () => screensCss).replace('/*BUNDLE*/', () => code));
-// about.md is public, so it is written only while src/content.js says the owner agreed (ABOUT_MD); the page and the file read the same data.
-const { ABOUT_MD, aboutMarkdown } = await import('./src/content.js');
-// The file is published only when the owner has said yes (ABOUT_MD); a copy left by an earlier build is a build leftover, so it goes.
-if (ABOUT_MD) await writeFile('dist/about.md', aboutMarkdown());
-else await rm('dist/about.md', { force: true });
+// about.md is public and the prompt points to it, so it is always written; it is blank until src/content.js says the owner approved it (ABOUT_APPROVED),
+// and then carries the same data the page shows.
+const { aboutMarkdown } = await import('./src/content.js');
+await writeFile('dist/about.md', aboutMarkdown());
 console.log(`dist/index.html: ${(code.length / 1024).toFixed(0)} KB of script`);
