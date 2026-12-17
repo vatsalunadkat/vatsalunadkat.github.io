@@ -139,7 +139,8 @@ function fillTimeline(pane) {
   const drop = () => { drag = null; scroll.classList.remove('drag'); };
   scroll.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || e.button !== 0 || scroll.scrollWidth <= scroll.clientWidth) return;
-    if (e.clientY - scroll.getBoundingClientRect().top >= scroll.clientHeight) return; // the scrollbar's own strip: its thumb is dragged by the browser
+    // The scrollbar's own strip is left to the browser (it fires pointerdown here, and a drag would fight the thumb): the classic bar below the content, or the overlay bar drawn over the bottom edge.
+    if (e.clientY - scroll.getBoundingClientRect().top >= scroll.offsetHeight - Math.max(14, scroll.offsetHeight - scroll.clientHeight)) return;
     drag = { x: e.clientX, left: scroll.scrollLeft };
     scroll.setPointerCapture(e.pointerId);
     scroll.classList.add('drag');

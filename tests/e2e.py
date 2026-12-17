@@ -1582,6 +1582,11 @@ def run(p):
         pg.mouse.down()
         on_bar = dragging()
         pg.mouse.up()
+        # An overlay scrollbar (the Mac default) is drawn inside the box, over its bottom edge: a press there is the thumb's too.
+        pg.mouse.move(box[0] + 200, box[1] + box[2] + box[3] - 12)  # 12 px above the box's bottom edge: inside its content, where an overlay bar would be
+        pg.mouse.down()
+        on_edge = dragging()
+        pg.mouse.up()
         pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
         pg.mouse.down()
         on_road = dragging()
@@ -1590,8 +1595,8 @@ def run(p):
         pg.evaluate("(() => { const s = document.querySelector('.tl-scroll'), b = s.getBoundingClientRect(); s.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', buttons: 0, bubbles: true, clientX: b.left + 400, clientY: b.top + 100 })); })()")
         lost_left, lost_on = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, document.querySelector('.tl-scroll').classList.contains('drag')]")
         pg.mouse.up()
-        check('T17 a press on the road\'s scrollbar does not start the drag, a press on the road does (the scrollbar is drawn: %d px)' % box[3],
-              box[3] >= 6 and not on_bar and on_road, f'scrollbar {box[3]} px, drag on the bar {on_bar}, on the road {on_road}')
+        check('T17 a press on the road\'s scrollbar, or on the strip an overlay scrollbar covers at its bottom edge, does not start the drag, a press on the road does (the scrollbar is drawn: %d px)' % box[3],
+              box[3] >= 6 and not on_bar and not on_edge and on_road, f'scrollbar {box[3]} px, drag on the bar {on_bar}, on the bottom edge {on_edge}, on the road {on_road}')
         check('T17 a move with no button down ends a drag whose release was lost (it neither scrolls the road nor keeps the drag on)',
               lost_left == held and not lost_on, f'scrollLeft {held} -> {lost_left}, drag still on: {lost_on}')
         # A drag whose release never arrives (the sheet is closed while the button is held) must not stay on: back on the road with no button down, the mouse only moves.
