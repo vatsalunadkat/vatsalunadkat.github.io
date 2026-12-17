@@ -9,7 +9,8 @@ export const CV = {
       "src": "cv/page-1.webp",
       "w": 1500,
       "h": 1942,
-      "text": "Placeholder. The CV is shown here once it has been approved for the site."
+      "text": "Placeholder. The CV is shown here once it has been approved for the site.",
+      "links": []
     }
   ]
 };

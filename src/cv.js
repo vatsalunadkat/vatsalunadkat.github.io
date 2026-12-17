@@ -8,6 +8,11 @@ export const ZOOMS = [1, 1.25, 1.5, 2, 3]; // 1 is the page fitted to the width 
 export const zoomStep = (i, d) => Math.max(0, Math.min(ZOOMS.length - 1, i + d));
 export const zoomLabel = (z) => (z === 1 ? 'Fit width' : `${Math.round(z * 100)}%`);
 
+// A link of the PDF as a box over its picture (fractions of the page, from tools/cv.py): where it sits, and what a screen reader calls it. Only web and mail links.
+export const linkOk = (l) => /^(https?:|mailto:)/i.test(l.uri);
+export const linkBox = (l) => `left:${(l.x * 100).toFixed(2)}%;top:${(l.y * 100).toFixed(2)}%;width:${(l.w * 100).toFixed(2)}%;height:${(l.h * 100).toFixed(2)}%`;
+export const linkName = (l) => (/^mailto:/i.test(l.uri) ? 'Email' : l.uri.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''));
+
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -36,6 +41,7 @@ export function buildCv({ root, onClose }) {
   // The pages: a picture each (the text is behind it, for a screen reader, since a picture of a page cannot be read aloud).
   pane.replaceChildren(...CV.pages.map((p, i) => h('div', { class: 'cvpage' },
     h('img', { src: p.src, alt: '', width: p.w, height: p.h, decoding: 'async' }),
+    ...(p.links ?? []).filter(linkOk).map((l) => h('a', { class: 'cvlink', href: l.uri, target: '_blank', rel: 'noopener noreferrer', 'aria-label': linkName(l), style: linkBox(l) })),
     h('p', { class: 'sr' }, `Page ${i + 1}. ${p.text}`))));
 
   function zoom(i) {
@@ -94,5 +100,6 @@ export function buildCv({ root, onClose }) {
     open, close, isOpen: () => shown, update() {},
     narrow: () => matchMedia('(max-width:899px), (max-aspect-ratio:5/4)').matches,
     zoom: () => ZOOMS[zi], zoomTo: zoom, pages: CV.pages.length, placeholder: CV.placeholder,
+    links: CV.pages.reduce((n, p) => n + (p.links?.length ?? 0), 0), // the PDF's own count, so that a test can tell that every one was drawn
   };
 }

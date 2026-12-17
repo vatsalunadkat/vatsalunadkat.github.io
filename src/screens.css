@@ -191,7 +191,11 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .cvpane{overflow:auto;padding:16px;background:var(--line);border-radius:0 0 20px 20px;overscroll-behavior:contain}
 .cvpane:focus-visible{outline:3px solid var(--chk);outline-offset:-6px}
 .cvpage{width:calc(100% * var(--zoom));margin:0 0 16px;background:#fff;border:2px solid var(--edge);box-shadow:0 4px 0 var(--edge)}
+.cvpage{position:relative}
 .cvpage img{display:block;width:100%;height:auto}
+.cvlink{position:absolute;border-radius:3px}
+.cvlink:hover{background:rgba(42,34,56,.08)}
+.cvlink:focus-visible{outline:3px solid var(--chk);outline-offset:1px}
 @media (max-width:899px),(max-aspect-ratio:5/4){
   #cvbox{top:max(5vh,48px);bottom:8px}
   .cvbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;padding:10px 10px 10px 14px}

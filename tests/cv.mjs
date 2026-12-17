@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 const { CV } = await import('../src/cv.data.js');
-const { ZOOMS, zoomStep, zoomLabel } = await import('../src/cv.js');
+const { ZOOMS, zoomStep, zoomLabel, linkOk, linkBox, linkName } = await import('../src/cv.js');
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
@@ -21,6 +21,11 @@ for (const [i, p] of CV.pages.entries()) {
   ok(p.w > 600 && p.h > p.w, `page ${i + 1} is a portrait picture: ${p.w} by ${p.h}`);
   ok(typeof p.text === 'string' && p.text.length > 20, `page ${i + 1} carries its text for screen readers`);
   ok((await stat(`src/${p.src}`)).size > 1000, `the picture of page ${i + 1} is a file in src/cv`);
+}
+// The links of the PDF come as boxes over the picture: fractions of the page, and web or mail links only.
+for (const [i, p] of CV.pages.entries()) {
+  ok(Array.isArray(p.links), `page ${i + 1} lists its links (it may be none)`);
+  for (const l of p.links) ok([l.x, l.y, l.w, l.h].every((v) => v >= 0 && v <= 1) && l.x + l.w <= 1.001 && l.y + l.h <= 1.001 && l.w > 0 && l.h > 0 && linkOk(l), `a link box lies on page ${i + 1}: ${l.uri.slice(0, 30)}`);
 }
 const pdf = await readFile(`src/${CV.file}`);
 ok(pdf.subarray(0, 5).toString() === '%PDF-', 'the download is a PDF');
@@ -39,5 +44,10 @@ ok(zoomLabel(1) === 'Fit width' && zoomLabel(1.5) === '150%' && zoomLabel(1.25) 
 ok(zoomStep(0, -1) === 0, 'minus stops at fit width');
 ok(zoomStep(ZOOMS.length - 1, 1) === ZOOMS.length - 1, 'plus stops at the largest');
 ok(zoomStep(0, 1) === 1 && zoomStep(2, -1) === 1, 'a step moves one place');
+
+// The link helpers: where a box sits, what it is called, and which schemes are allowed.
+ok(linkBox({ x: 0.1, y: 0.25, w: 0.5, h: 0.02 }) === 'left:10.00%;top:25.00%;width:50.00%;height:2.00%', `the box: ${linkBox({ x: 0.1, y: 0.25, w: 0.5, h: 0.02 })}`);
+ok(linkName({ uri: 'https://www.example.com/in/someone/' }) === 'example.com/in/someone' && linkName({ uri: 'mailto:a@b.co' }) === 'Email', 'a link is named by its address without the scheme, a mail link Email');
+ok(linkOk({ uri: 'https://a.b' }) && linkOk({ uri: 'mailto:a@b.co' }) && !linkOk({ uri: 'javascript:alert(1)' }) && !linkOk({ uri: 'data:text/html,x' }) && !linkOk({ uri: 'file:///etc/hosts' }), 'only web and mail links are drawn');
 
 console.log(`${checks} checks passed`);

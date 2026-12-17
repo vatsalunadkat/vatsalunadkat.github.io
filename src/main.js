@@ -410,7 +410,7 @@ async function run(renderer) {
       return [THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)), THREE.MathUtils.radToDeg(Math.atan2(d.y, Math.hypot(d.x, d.z)))];
     },
     // The CV folder on the dash: where its hit volume is (car-body space, m), the page count and whether it is the placeholder.
-    cv: () => ({ at: interior.cvHit.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), pages: cv.pages, placeholder: cv.placeholder }),
+    cv: () => ({ at: interior.cvHit.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), pages: cv.pages, links: cv.links, placeholder: cv.placeholder }),
     // The glove box lid: how far it is open (0 to 1), where its hinge is, and the box round every drawn vertex of the lid, in car-body space (m).
     glove() {
       car.body.updateWorldMatrix(true, true);

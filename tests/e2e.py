@@ -2250,12 +2250,23 @@ def run(p):
         if cv_at['placeholder']:
             check('T21 the placeholder says it is one (nothing of a real CV is on the page)', 'placeholder' in cv_ui['sr'].lower(), cv_ui['sr'][:60])
 
+        # The links of the PDF are links over the picture: each one a real anchor that opens in a new tab, inside the page, and growing with it.
+        cv_ln = "[...document.querySelectorAll('.cvpage .cvlink')].map((a) => { const b = a.getBoundingClientRect(), p = a.closest('.cvpage').getBoundingClientRect(); return { href: a.href, target: a.target, rel: a.rel, name: a.getAttribute('aria-label'), inside: b.left >= p.left - 1 && b.right <= p.right + 1 && b.top >= p.top - 1 && b.bottom <= p.bottom + 1, w: b.width, h: b.height }; })"
+        cv_links = pg.evaluate(cv_ln)
+        check('T21 the PDF\'s links are links over the picture: as many as the PDF has, each an anchor to a web or mail address, opening in a new tab without the opener, named, and inside the page',
+              len(cv_links) == cv_at['links'] and all(re.match(r'(https?|mailto):', a['href']) and a['target'] == '_blank' and 'noopener' in a['rel'] and a['name'] and a['inside'] and a['w'] > 20 and a['h'] > 6 for a in cv_links),
+              f"{len(cv_links)} of {cv_at['links']}: " + ', '.join(a['name'] for a in cv_links))
+        if cv_at['placeholder']:
+            check('T21 the placeholder has no links on it', not cv_links)
+
         # Zoom: in steps, sideways scroll once it is wider than the reader, and the keyboard is never dropped onto a button that went off.
         cv_w = cv_ui['pic']['w']
         pg.click('#cv-plus')
         pg.wait_for_timeout(150)
         cv_z = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, w: document.querySelector('.cvpage img').getBoundingClientRect().width, sw: document.querySelector('#cv-pane').scrollWidth, cw: document.querySelector('#cv-pane').clientWidth, minus: document.querySelector('#cv-minus').disabled, zoom: __pp.page().zoom })")
         check('T21 zoom in once: 125 percent, a quarter wider, and the pane scrolls sideways', cv_z['label'] == '125%' and abs(cv_z['w'] / cv_w - 1.25) < 0.02 and cv_z['sw'] > cv_z['cw'] and not cv_z['minus'] and cv_z['zoom'] == 1.25, str(cv_z))
+        cv_ln2 = pg.evaluate(cv_ln)
+        check('T21 the link boxes grow with the page when it is zoomed in (a quarter wider at 125 percent)', all(abs(b['w'] / a['w'] - 1.25) < 0.03 and b['inside'] for a, b in zip(cv_links, cv_ln2)), str([(round(a['w']), round(b['w'])) for a, b in zip(cv_links, cv_ln2)]))
         for _ in range(5):
             pg.click('#cv-plus', force=True, timeout=1500) if not pg.is_disabled('#cv-plus') else None
         cv_top = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, plus: document.querySelector('#cv-plus').disabled, focus: document.activeElement.id })")
