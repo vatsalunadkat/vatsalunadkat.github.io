@@ -1583,9 +1583,11 @@ def run(p):
         hands = pg.evaluate('__pp.hands().books')
         check('T18 a click on the pile opens the shelf: the page is up, the start card is gone, the view has closed in (lens 58) and the books are fully raised',
               page['screen'] == 'projects' and page['shown'] and page['fov'] == 58 and page['lift'] == 1 and vis(pg, '#projects') and not vis(pg, '#card'), str(page))
-        check('T18 the books rose at least 15 cm and her hands rose with them: both still lie on the top cover (within 3 mm of how they lay) and her wrists reach the cover (within 2 mm)',
-              pile[1] - rest['pile'][1] >= 0.15 and all(abs(hands['gap'][k] - rest['hands']['gap'][k]) <= 0.003 for k in hands['gap']) and page['reach'] <= 0.002,
-              f"rose {round((pile[1] - rest['pile'][1]) * 100, 1)} cm, gap {hands['gap']} (rest {rest['hands']['gap']}), reach {page['reach']}")
+        check('T18 the books rose at least 15 cm and her wrists stay where the hands hold them (within 2 mm)',
+              pile[1] - rest['pile'][1] >= 0.15 and page['reach'] <= 0.002, f"rose {round((pile[1] - rest['pile'][1]) * 100, 1)} cm, reach {page['reach']}")
+        grip = hands['grip']
+        check('T18 raised, she holds the pile by its two sides: each hand lies against it (within 5 mm, and no more than 4 mm into a book) and none of either hand is over the cover\'s picture',
+              all(g['touch'] <= 0.005 and g['sink'] <= 0.004 and g['over'] == 0 for g in grip.values()), str({k: {a: round(b, 4) for a, b in v.items()} for k, v in grip.items()}))
         shelf = pg.evaluate("""(() => { const all = [...document.querySelectorAll('#sh-stage .book')]; const m = document.querySelector('.book[aria-current=true]'); const r = m.getBoundingClientRect();
           return { titles: all.map((b) => b.querySelector('b').textContent), mid: m.querySelector('b').textContent, x: r.left + r.width / 2, tab0: all.filter((b) => b.tabIndex === 0).length, focus: document.activeElement === m,
                    status: document.getElementById('sh-status').textContent, left: all[2].getBoundingClientRect().right, right: all[1].getBoundingClientRect().left, midL: r.left, midR: r.right }; })()""")
