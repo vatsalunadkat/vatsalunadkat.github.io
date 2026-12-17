@@ -5,6 +5,7 @@ import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors, HIT_LAYER } from './interior.js';
 import { projectsCover } from './covers.js';
+import { overArt } from './grip.js';
 
 const FLOOR = 0.27;
 // His left hand sits where the nine on a clock face would be, a quarter turn from the top toward his side. The
@@ -469,7 +470,7 @@ export function buildPassenger(body) {
   }
   // For the tests: how each hand lies on the pile, read in the pile's own space (metres): `sink` is how far the worst point of the hand is inside a
   // book, `touch` how far its nearest point is from the books (0 when it lies on them or in them), and `over` how many of its points are above the
-  // top cover's picture (|x| under 6 cm, |z| under 10 cm), which is what a hand lying on the cover hides.
+  // top cover's picture (its whole rectangle, in the top book's own space: grip.js), which is what a hand lying on the cover hides.
   const rel = new THREE.Matrix4();
   const local = V();
   function gripFit() {
@@ -487,7 +488,7 @@ export function buildPassenger(body) {
       let over = 0;
       for (let i = 0; i < pos.count; i++) {
         at.fromBufferAttribute(pos, i).applyMatrix4(rel);
-        if (at.y > coverTop - 0.002 && Math.abs(at.x) < 0.06 && Math.abs(at.z) < 0.1) over++;
+        if (overArt(local.copy(at).applyMatrix4(leaves[leaves.length - 1].inv).toArray(), BOOKS[BOOKS.length - 1])) over++;
         for (const { w, h, d, inv } of leaves) {
           local.copy(at).applyMatrix4(inv);
           const [dx, dy, dz] = [Math.abs(local.x) - w / 2, Math.abs(local.y) - h / 2, Math.abs(local.z) - d / 2];
