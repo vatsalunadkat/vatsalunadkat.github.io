@@ -1097,8 +1097,8 @@ def run(p):
         ctx.close()
 
     if wants('T16'):
-        # The arcade buttons: a flat overhead panel set into the roof's lining above the rear-view mirror, its face straight down (not
-        # leaning toward her seat), with one square button for each link (LinkedIn, GitHub, YouTube) in that order from her left to her
+        # The arcade buttons: a console hung on the roof's lining above the rear-view mirror, its face upright and tipped toward the back
+        # of the car (toward her seat, not her side), with one square button for each link (LinkedIn, GitHub, YouTube) in that order from her left to her
         # right, each in the site's colours and with its logo, lit from within. Pointing at one lights it and names it; a click opens its
         # address in a new tab and the button sinks and comes back.
         ctx, pg, logs = open_page(browser, init="window.__opened = []; window.open = (u, t, f) => { window.__opened.push([u, t, f]); return null; };")
@@ -1178,9 +1178,9 @@ def run(p):
         # The console lies under the roof: nothing of it is above the roof's top (a ray from above over its whole footprint meets the roof,
         # at least 1 mm over the console's highest corner), and the roof is there to be met.
         con = pg.evaluate('__pp.arcadeBar()')
-        lean = math.degrees(math.acos(-con['normal'][1]))
-        check('T16 the panel stands tipped toward the back of the car, a console on the roof: its face is turned 35 to 50 degrees from straight down, toward her seat and not toward her side',
-              abs(con['normal'][0]) < 0.005 and con['normal'][2] > 0 and 35 <= lean <= 50, f"normal {con['normal']}, {lean:.1f} degrees from down")
+        lean = math.degrees(math.atan2(-con['normal'][1], con['normal'][2]))  # how far the face looks below level: 0 is an upright wall, 90 flat in the lining
+        check('T16 the panel stands upright, tipped toward the back of the car, a console on the roof: its face looks 25 to 45 degrees below level, toward her seat and not toward her side',
+              abs(con['normal'][0]) < 0.005 and con['normal'][2] > 0 and 25 <= lean <= 45, f"normal {con['normal']}, {lean:.1f} degrees below level")
         xs = [c[0] for c in con['corners']]
         zs = [c[2] for c in con['corners']]
         top = max(c[1] for c in con['corners'])

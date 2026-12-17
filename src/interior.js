@@ -904,7 +904,7 @@ export function buildInterior(car, env) {
   const GLOW = 0.55;
   const LIFT = 1.3; // the plastic is lifted a little, and lit from within (below): a face that looks down gets almost no light from outside
   const ROOF_UNDER = 1.348; // the lowest the roof's lining is over the panel (read from the car model: 1.3478 to 1.3496 over x -0.12 to 0.12, z 0.16 to 0.23)
-  const ARC_TILT = deg(50); // how far the face is turned from the roof toward upright: 90 deg is flat against the lining (face straight down), 0 a wall facing the back
+  const ARC_TILT = deg(35); // how far the face looks below level, toward the back: 0 is an upright wall, 90 is flat against the lining (face straight down)
   const ARC_Z = 0.205; // the middle of the panel, along the car (z grows toward the back)
   const barW = LINKS.length * ARC_PITCH + 0.012;
   const arcade = { caps: {}, mats: {}, hits: [], restZ: ARC_BAR / 2 + ARC_BEZEL + ARC_UP / 2, console: null };
