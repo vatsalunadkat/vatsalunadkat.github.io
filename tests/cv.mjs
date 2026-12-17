@@ -51,7 +51,7 @@ if (CV.placeholder) {
   ok(near(lk.x, 72 / 612) && near(lk.y, 198 / 792) && near(lk.w, 140 / 612) && near(lk.h, 16 / 792), `the link box is where the link was placed: ${lk.x}, ${lk.y}, ${lk.w}, ${lk.h}`);
   ok(/placeholder/i.test(CV.pages[0].text), 'the placeholder says it is one');
 }
-ok(!JSON.stringify(CV).includes('—'), 'no em dash in the text');
+ok(!JSON.stringify(CV).includes('\u2014'), 'no em dash in the text');
 
 // The zoom: fit the width, then in steps; the buttons stop at both ends; the label says what it is.
 ok(ZOOMS[0] === 1 && ZOOMS.every((z, i) => i === 0 || z > ZOOMS[i - 1]), `the steps start at fit width and grow: ${ZOOMS}`);
