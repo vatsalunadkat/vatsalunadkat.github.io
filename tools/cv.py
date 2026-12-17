@@ -16,7 +16,6 @@ A run that stops has written nothing: it reads, checks and renders everything fi
 import io
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 
