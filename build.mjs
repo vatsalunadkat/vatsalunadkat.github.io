@@ -33,6 +33,10 @@ await copyFile('src/favicon.png', 'dist/favicon.png');
 // The pictures in the project books: files of their own, loaded when a book is opened, so the page does not carry them.
 await mkdir('dist/img', { recursive: true });
 for (const f of await readdir('src/img')) await copyFile(`src/img/${f}`, `dist/img/${f}`);
+// The CV reader's files (the page pictures and the PDF the Download button gives): files of their own, loaded when the reader is opened.
+// Until the owner approves his CV they are a placeholder (tools/cv.py).
+await mkdir('dist/cv', { recursive: true });
+for (const f of await readdir('src/cv')) await copyFile(`src/cv/${f}`, `dist/cv/${f}`);
 // A function replacer, so "$&" and friends inside the bundle stay literal.
 await writeFile('dist/index.html', page.replace('/*FONT*/', () => fontFace).replace('/*SCREENS*/', () => screensCss).replace('/*BUNDLE*/', () => code));
 // about.md is public and the prompt points to it, so it is always written; it is blank until src/content.js says the owner approved it (ABOUT_APPROVED),

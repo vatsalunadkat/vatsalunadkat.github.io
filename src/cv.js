@@ -1,0 +1,98 @@
+import { CV } from './cv.data.js';
+
+// The CV reader: it opens from the paper folder on the dash. A toolbar (the file name, the page count, zoom out and in, Download, close) above the pages as
+// pictures, with the text of each page behind them for screen readers. src/look.js decides when it opens; this file builds it and runs its keys, focus and zoom.
+// The pictures and the PDF are files of their own (src/cv/, copied to dist/cv/), made by tools/cv.py.
+
+export const ZOOMS = [1, 1.25, 1.5, 2, 3]; // 1 is the page fitted to the width of the reader
+export const zoomStep = (i, d) => Math.max(0, Math.min(ZOOMS.length - 1, i + d));
+export const zoomLabel = (z) => (z === 1 ? 'Fit width' : `${Math.round(z * 100)}%`);
+
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+
+// root: #cv; onClose({ viaClick }): the reader was put away (a click on the X or outside, or Esc).
+export function buildCv({ root, onClose }) {
+  const box = root.querySelector('#cvbox');
+  const pane = root.querySelector('#cv-pane');
+  const status = root.querySelector('#cv-page');
+  const minus = root.querySelector('#cv-minus');
+  const plus = root.querySelector('#cv-plus');
+  const label = root.querySelector('#cv-zoom');
+  const download = root.querySelector('#cv-download');
+  const closeBtn = root.querySelector('#cv-close');
+  let shown = false;
+  let zi = 0;
+
+  root.querySelector('#cv-name').textContent = CV.name;
+  status.textContent = `Page 1 of ${CV.pages.length}`;
+  download.setAttribute('href', CV.file);
+  download.setAttribute('download', CV.name);
+  pane.setAttribute('aria-label', `CV, ${CV.pages.length === 1 ? 'one page' : `${CV.pages.length} pages`}`);
+  // The pages: a picture each (the text is behind it, for a screen reader, since a picture of a page cannot be read aloud).
+  pane.replaceChildren(...CV.pages.map((p, i) => h('div', { class: 'cvpage' },
+    h('img', { src: p.src, alt: '', width: p.w, height: p.h, decoding: 'async' }),
+    h('p', { class: 'sr' }, `Page ${i + 1}. ${p.text}`))));
+
+  function zoom(i) {
+    zi = zoomStep(0, i);
+    const z = ZOOMS[zi];
+    box.style.setProperty('--zoom', String(z));
+    label.textContent = zoomLabel(z);
+    minus.disabled = zi === 0;
+    plus.disabled = zi === ZOOMS.length - 1;
+    // A button that is about to be disabled while it has the focus would drop the keyboard: it goes to the reader.
+    if (document.activeElement?.disabled) pane.focus({ preventScroll: true });
+  }
+  minus.addEventListener('click', () => zoom(zi - 1));
+  plus.addEventListener('click', () => zoom(zi + 1));
+  zoom(0);
+
+  function focusable() {
+    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled);
+  }
+  function key(e) {
+    if (!shown) return;
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      close(false);
+      return;
+    }
+    if (e.code === 'Tab') {
+      const f = focusable();
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f.at(-1).focus(); }
+      else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      else if (i < 0) { e.preventDefault(); f[0].focus(); }
+    }
+  }
+  document.addEventListener('keydown', key, true);
+  closeBtn.addEventListener('click', () => close(true));
+  root.querySelector('.scrim').addEventListener('click', () => close(true));
+
+  function open() {
+    shown = true;
+    zoom(0);
+    pane.scrollTo(0, 0);
+    root.hidden = false;
+    document.body.classList.add('screen-open');
+    pane.focus({ preventScroll: true });
+  }
+  function close(viaClick = false) {
+    if (!shown) return;
+    shown = false;
+    root.hidden = true;
+    document.body.classList.remove('screen-open');
+    onClose({ viaClick });
+  }
+  return {
+    open, close, isOpen: () => shown, update() {},
+    narrow: () => matchMedia('(max-width:899px), (max-aspect-ratio:5/4)').matches,
+    zoom: () => ZOOMS[zi], zoomTo: zoom, pages: CV.pages.length, placeholder: CV.placeholder,
+  };
+}
