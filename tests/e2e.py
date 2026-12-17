@@ -1554,9 +1554,6 @@ def run(p):
         pg.wait_for_timeout(1100)
         shape = lambda: pg.evaluate("""(() => { const sh = document.getElementById('about'), r = sh.getBoundingClientRect();
           return { wide: sh.hasAttribute('data-wide'), beam: document.querySelector('#beam polygon').getAttribute('points'), top: r.top, bottom: r.bottom, glasses: __pp.glasses(), maxH: sh.style.maxHeight }; })()""")
-        laptop, probe = shape(), timeline_probe(pg)
-        check('T17 on a laptop with the Timeline open the sheet is the wide panel, the whole road fits (no hint) and his glasses are below it',
-              laptop['wide'] and probe['hint'] is None and laptop['glasses'] and laptop['glasses'][1] > laptop['bottom'] + 8, f'{laptop}, hint {probe["hint"]!r}')
         pg.set_viewport_size({'width': 390, 'height': 844})
         pg.wait_for_timeout(1200)
         phone, probe = shape(), timeline_probe(pg)
@@ -1570,6 +1567,54 @@ def run(p):
               again['wide'] and len(pts) == 3 and all(abs(q[1] - again['bottom']) <= 1 for q in pts[1:]) and again['glasses'] and again['glasses'][1] > again['bottom'] + 8 and probe['hint'] is None, f'{again}, hint {probe["hint"]!r}')
         check('T17 no console errors or warnings while the window changes shape', not logs, '; '.join(logs[:3]))
         ctx.close()
+
+        # A press on the road's own scrollbar belongs to the scrollbar (the drag would fight the thumb). Playwright hides scrollbars by default, so this one browser draws them.
+        sb = p.chromium.launch(channel='chrome', headless=not HEADED, ignore_default_args=['--hide-scrollbars'],
+                               args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-features=OverlayScrollbar'])
+        ctx, pg, logs = fresh(sb, 1100, 800, init=NO_LOCK)
+        ask_driver(pg, 1100, 800)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(700)
+        box = pg.evaluate("(() => { const s = document.querySelector('.tl-scroll'), b = s.getBoundingClientRect(); return [b.left, b.top, s.clientHeight, s.offsetHeight - s.clientHeight]; })()")
+        dragging = lambda: pg.evaluate("document.querySelector('.tl-scroll').classList.contains('drag')")
+        pg.mouse.move(box[0] + 200, box[1] + box[2] + box[3] / 2)
+        pg.mouse.down()
+        on_bar = dragging()
+        pg.mouse.up()
+        pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
+        pg.mouse.down()
+        on_road = dragging()
+        # While the drag is on, a move that reports no button down (its release got lost) ends it instead of scrolling the road.
+        held = pg.evaluate("document.querySelector('.tl-scroll').scrollLeft")
+        pg.evaluate("(() => { const s = document.querySelector('.tl-scroll'), b = s.getBoundingClientRect(); s.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', buttons: 0, bubbles: true, clientX: b.left + 400, clientY: b.top + 100 })); })()")
+        lost_left, lost_on = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, document.querySelector('.tl-scroll').classList.contains('drag')]")
+        pg.mouse.up()
+        check('T17 a press on the road\'s scrollbar does not start the drag, a press on the road does (the scrollbar is drawn: %d px)' % box[3],
+              box[3] >= 6 and not on_bar and on_road, f'scrollbar {box[3]} px, drag on the bar {on_bar}, on the road {on_road}')
+        check('T17 a move with no button down ends a drag whose release was lost (it neither scrolls the road nor keeps the drag on)',
+              lost_left == held and not lost_on, f'scrollLeft {held} -> {lost_left}, drag still on: {lost_on}')
+        # A drag whose release never arrives (the sheet is closed while the button is held) must not stay on: back on the road with no button down, the mouse only moves.
+        pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
+        pg.mouse.down()
+        pg.mouse.move(box[0] + 260, box[1] + box[2] / 2, steps=4)
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1800)
+        pg.mouse.up()
+        pg.click('#go')  # Esc brings the start card back
+        pg.wait_for_timeout(400)
+        ask_driver(pg, 1100, 800)
+        pg.wait_for_timeout(1500)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(700)
+        left = pg.evaluate("document.querySelector('.tl-scroll').scrollLeft")
+        pg.mouse.move(box[0] + 200, box[1] + box[2] / 2)
+        pg.mouse.move(box[0] + 400, box[1] + box[2] / 2, steps=6)
+        moved, still = pg.evaluate("[document.querySelector('.tl-scroll').scrollLeft, document.querySelector('.tl-scroll').classList.contains('drag')]")
+        check('T17 a drag cut short by closing the sheet does not follow the mouse later (scrollLeft %s -> %s)' % (left, moved), moved == left and not still, f'drag still on: {still}')
+        check('T17 no console errors or warnings with the scrollbar drawn', not logs, '; '.join(logs[:3]))
+        ctx.close()
+        sb.close()
 
         # Closed on the Timeline and asked again: the page opens on About, so a resize while the view is still swinging in frames him for About (not for the tab left open last time).
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)

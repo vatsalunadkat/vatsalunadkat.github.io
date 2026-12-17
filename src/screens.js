@@ -136,14 +136,19 @@ function fillTimeline(pane) {
   pane.append(h('div', { class: 'tl' }, scroll, hint));
   // The hint says "drag": a mouse drag scrolls the road, as a finger already does.
   let drag = null;
+  const drop = () => { drag = null; scroll.classList.remove('drag'); };
   scroll.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || e.button !== 0 || scroll.scrollWidth <= scroll.clientWidth) return;
+    if (e.clientY - scroll.getBoundingClientRect().top >= scroll.clientHeight) return; // the scrollbar's own strip: its thumb is dragged by the browser
     drag = { x: e.clientX, left: scroll.scrollLeft };
     scroll.setPointerCapture(e.pointerId);
     scroll.classList.add('drag');
   });
-  scroll.addEventListener('pointermove', (e) => { if (drag) scroll.scrollLeft = drag.left - (e.clientX - drag.x); });
-  const drop = () => { drag = null; scroll.classList.remove('drag'); };
+  scroll.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!(e.buttons & 1)) drop(); // the release was lost (the sheet closed mid-drag): do not follow the mouse
+    else scroll.scrollLeft = drag.left - (e.clientX - drag.x);
+  });
   scroll.addEventListener('pointerup', drop);
   scroll.addEventListener('pointercancel', drop);
 
