@@ -26,6 +26,7 @@ node tests/projects.mjs   # no browser: the four books in the owner's order, eve
 node tests/grip.mjs   # no browser: a point of her hand is over the top cover's picture exactly when it lies within the picture's own rectangle (6 mm in from the cover's edge)
 node tests/about.mjs   # no browser: about.md is blank until the owner approves it (then it carries the facts the About page shows), and the prompt is short and only points to it
 node tests/cv.mjs   # no browser: the repository carries the marked placeholder CV (no address, one link to the site) until the owner approves his own, nothing else sits in src/cv or ships from it, the link boxes and the zoom and page-count rules hold
+node tests/cvtool.mjs   # no browser, needs uv: runs tools/cv.py in a temp folder: a run that stops writes nothing, only web and mail links become boxes
 ```
 
 The CV reader's pages (`src/cv/`, `src/cv.data.js`) are made from a PDF by `tools/cv.py` (its header says how).

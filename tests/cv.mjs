@@ -29,7 +29,8 @@ for (const [i, p] of CV.pages.entries()) {
 }
 // Only what the data names ships: a file left in src/cv by an earlier CV (a page of a longer one) would be copied to the public site by a build that copies the folder.
 const referenced = [CV.file, ...CV.pages.map((p) => p.src)].sort();
-ok(JSON.stringify((await readdir('src/cv')).map((f) => `cv/${f}`).sort()) === JSON.stringify(referenced), `src/cv holds exactly the files the data names: ${(await readdir('src/cv')).join(', ')}`);
+const inCv = (await readdir('src/cv')).filter((f) => f !== '.DS_Store'); // a Finder's file is no part of it (git ignores it, the build does not copy it)
+ok(JSON.stringify(inCv.map((f) => `cv/${f}`).sort()) === JSON.stringify(referenced), `src/cv holds exactly the files the data names: ${inCv.join(', ')}`);
 const built = await readdir('dist/cv').catch(() => null); // after a build
 if (built) ok(JSON.stringify(built.map((f) => `cv/${f}`).sort()) === JSON.stringify(referenced), `the build copies exactly the files the data names: ${built.join(', ')}`);
 const pdf = await readFile(`src/${CV.file}`);
