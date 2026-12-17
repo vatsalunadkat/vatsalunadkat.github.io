@@ -9,7 +9,12 @@ const PITCH_MIN = deg(-50);
 const PITCH_MAX = deg(70);
 const RAD_PER_PX = 0.0022;
 const RELOCK_WAIT = 1500; // ms: Chrome refuses a re-lock this soon after Esc
-const OPEN_WAIT = 3000; // ms: how long a link that is waiting for the pointer to be let go (Safari) is kept
+const OPEN_WAIT = 4000; // ms: how long a link that is waiting for the pointer to be let go (Safari) is kept
+// Safari gives the page no user gesture for the mouse events of a locked pointer (WebKit's EventHandler returns from its locked branch before
+// it makes one), so a tab opened from one is blocked as a pop-up. Chrome counts them. navigator.userActivation cannot tell the two apart for
+// certain (it stays true for some seconds after any click, gesture or not), so Safari is known by name, and any other browser by its report.
+const SAFARI = /^((?!chrome|chromium|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent);
+const noGesture = () => !!document.pointerLockElement && (SAFARI || (!!navigator.userActivation && !navigator.userActivation.isActive));
 const REACH = 1.2;
 const HOVER = new THREE.Color('#5a3d00');
 const PRESS = 0.18; // s: an arcade button sinks and comes back
@@ -75,7 +80,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
 
   // ---- The card, the dot and the corner button follow the state after every change.
   function refresh() {
-    const card = s.mode === 'fp' && s.looking === 'idle' && !s.screen;
+    const card = s.mode === 'fp' && s.looking === 'idle' && !s.screen && !s.waiting; // no card while a link waits for the click that opens it
     ui.card.hidden = !card;
     ui.dot.hidden = !(s.mode === 'fp' && s.looking === 'locked');
     ui.dot.classList.toggle('on', s.looking === 'locked' && !!s.hovered);
@@ -83,9 +88,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     const link = linkOf(s.hovered);
     const talk = s.hovered === 'driver';
     const read = s.hovered === 'books';
-    ui.tip.hidden = s.hovered !== 'switch' && !link && !talk && !read;
-    ui.tipText.textContent = link ? `Open ${link.label}` : talk ? 'Talk to him' : read ? 'Open the projects' : 'Change camera';
-    ui.tipKey.hidden = !!link || talk || read;
+    const wait = s.waiting?.link;
+    ui.tip.hidden = !wait && s.hovered !== 'switch' && !link && !talk && !read;
+    ui.tipText.textContent = wait ? `Click to open ${wait.label}` : link ? `Open ${link.label}` : talk ? 'Talk to him' : read ? 'Open the projects' : 'Change camera';
+    ui.tipKey.hidden = !!wait || !!link || talk || read;
     if (!ui.tip.hidden) placeTip();
     canvas.style.cursor = s.mode === 'fp' && s.looking === 'drag' && s.hovered ? 'pointer' : '';
   }
@@ -281,15 +287,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       const link = linkOf(s.hovered);
       if (pressed[link.id] > 0) return; // still sinking from the last click: a double click is one tab, not two
       pressed[link.id] = PRESS;
-      // Safari gives the page no user gesture for the mouse events of a locked pointer (WebKit makes the gesture after the locked branch has
-      // returned), so a tab opened from one is blocked as a pop-up; Chrome counts them. navigator.userActivation tells which it is. Without
-      // a gesture, the pointer is let go and the tab opens on the next mouse event that has one (openPending).
-      if (document.pointerLockElement && navigator.userActivation && !navigator.userActivation.isActive) {
-        s.waiting = { link, until: performance.now() + OPEN_WAIT };
-        document.exitPointerLock();
-        return;
-      }
-      openLink(link);
+      if (noGesture()) wait(link);
+      else openLink(link);
     }
   }
 
@@ -297,12 +296,22 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     window.open(link.url, '_blank', 'noopener,noreferrer');
   }
 
-  // A link that waited for the pointer to be let go: opened by the first mouse up or click that comes with the pointer free, if it comes soon.
+  // No gesture under the lock (Safari): the pointer is let go and the tab opens on the first mouse up or click after that, which has one. Until
+  // then the start card stays away and the label says what to do; if no click comes in time, the link is dropped and the card is back.
+  function wait(link) {
+    clearTimeout(s.waiting?.timer);
+    const w = { link, timer: setTimeout(() => { if (s.waiting === w) { s.waiting = null; refresh(); } }, OPEN_WAIT) };
+    s.waiting = w;
+    document.exitPointerLock();
+    refresh();
+  }
   function openPending() {
-    const p = s.waiting;
-    if (!p || document.pointerLockElement) return;
+    const w = s.waiting;
+    if (!w || document.pointerLockElement) return; // still locked: that mouse up has no gesture either
+    clearTimeout(w.timer);
     s.waiting = null;
-    if (performance.now() <= p.until) openLink(p.link);
+    openLink(w.link);
+    refresh();
   }
 
   // What lights up for each part when she points at it.

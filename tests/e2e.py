@@ -1853,8 +1853,16 @@ def run(p):
             turn_to(pg, *target)
             return info(pg)
 
-        for how, hold in (('a press that is held a moment', 150), ('a quick tap', 0)):
-            ctx, pg, logs = open_page(browser, init=SAFARI)
+        # Safari knows a click as active for some seconds after it, gesture or not, so the real navigator.userActivation cannot be what tells the
+        # two browsers apart: the same page, with that still reporting true and Safari's own user agent, has to wait for the click as well.
+        SAFARI_UA = SAFARI.replace('return !document.pointerLockElement;', 'return true;') + r'''
+          Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15' });
+        '''
+        WAIT_UI = "[document.getElementById('card').hidden, document.getElementById('tip').hidden, document.getElementById('tip-text').textContent]"
+
+        for how, init, hold in (('a press that is held a moment', SAFARI, 400), ('a quick tap', SAFARI, 0),
+                                ('Safari that still reports the last click as active', SAFARI_UA, 400)):
+            ctx, pg, logs = open_page(browser, init=init)
             pg.click('#go')
             pg.wait_for_timeout(500)
             check(f'T19 ({how}) the pointer is really locked, as it is in Safari', info(pg)['looking'] == 'locked', info(pg)['looking'])
@@ -1863,6 +1871,9 @@ def run(p):
             pg.mouse.down()
             if hold:
                 pg.wait_for_timeout(hold)
+                ui = pg.evaluate(WAIT_UI)
+                check(f'T19 ({how}) with the pointer let go and no click yet, the start card stays away and the label says what to do',
+                      info(pg)['looking'] == 'idle' and ui[0] is True and ui[1] is False and ui[2] == 'Click to open LinkedIn', str(ui))
             pg.mouse.up()
             pg.wait_for_timeout(400)
             if not hold:
@@ -1873,6 +1884,24 @@ def run(p):
                   len(opened) == 1 and opened[0][0] == LINKEDIN and opened[0][1] == '_blank' and 'noopener' in (opened[0][2] or '') and opened[0][3] is True, str(opened))
             check(f'T19 ({how}) no console errors or warnings', not logs, '; '.join(logs[:3]))
             ctx.close()
+
+        # A press with no click after it: the link is dropped quietly when the wait is over, and the start card is back.
+        ctx, pg, logs = open_page(browser, init=SAFARI)
+        pg.click('#go')
+        pg.wait_for_timeout(500)
+        aim_at_linkedin(pg)
+        pg.evaluate("document.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))")
+        pg.wait_for_timeout(600)
+        ui = pg.evaluate(WAIT_UI)
+        check('T19 (no click follows) while it waits, the start card stays away and the label says what to do', ui[0] is True and ui[1] is False and ui[2] == 'Click to open LinkedIn', str(ui))
+        pg.wait_for_timeout(4200)
+        ui = pg.evaluate(WAIT_UI)
+        pg.mouse.click(720, 450)
+        pg.wait_for_timeout(400)
+        check('T19 (no click follows) after the wait the start card is back, the label is gone, and a late click opens nothing',
+              ui[0] is False and ui[1] is True and pg.evaluate('window.__opened.length') == 0, f'{ui} opened={pg.evaluate("window.__opened.length")}')
+        check('T19 (no click follows) no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
 
     if wants('T20'):
         # Her cat-eye sunglasses, seen from in front of her: dark lenses that fill their frames, an ivory frame round each, and the outer top corner of
