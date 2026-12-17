@@ -9,7 +9,22 @@ export const CV = {
       "src": "cv/page-1.webp",
       "w": 1500,
       "h": 1942,
-      "text": "Placeholder. The CV is shown here once it has been approved for the site.",
+      "text": "Placeholder The CV is shown here once it has been approved for the site. Until then these pages stand in for it. vatsalunadkat.github.io",
+      "links": [
+        {
+          "x": 0.1176,
+          "y": 0.25,
+          "w": 0.2288,
+          "h": 0.0202,
+          "uri": "https://vatsalunadkat.github.io/"
+        }
+      ]
+    },
+    {
+      "src": "cv/page-2.webp",
+      "w": 1500,
+      "h": 1942,
+      "text": "Placeholder, page 2 A second page, so that the reader shows which page is on screen.",
       "links": []
     }
   ]

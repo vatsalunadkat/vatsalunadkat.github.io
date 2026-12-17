@@ -2,11 +2,14 @@ import { CV } from './cv.data.js';
 
 // The CV reader: it opens from the paper folder on the dash. A toolbar (the file name, the page count, zoom out and in, Download, close) above the pages as
 // pictures, with the text of each page behind them for screen readers. src/look.js decides when it opens; this file builds it and runs its keys, focus and zoom.
-// The pictures and the PDF are files of their own (src/cv/, copied to dist/cv/), made by tools/cv.py.
+// The pictures and the PDF are files of their own (src/cv/, copied to dist/cv/ by the build), made by tools/cv.py; the pictures are lazy, so they are
+// fetched when the reader is first shown and not while the scene loads.
 
 export const ZOOMS = [1, 1.25, 1.5, 2, 3]; // 1 is the page fitted to the width of the reader
 export const zoomStep = (i, d) => Math.max(0, Math.min(ZOOMS.length - 1, i + d));
 export const zoomLabel = (z) => (z === 1 ? 'Fit width' : `${Math.round(z * 100)}%`);
+// Which page is on screen: the last page whose top is at or above the middle of the reader (tops are measured from the reader's top edge).
+export const pageAt = (tops, mid) => Math.max(1, tops.filter((t) => t <= mid).length);
 
 // A link of the PDF as a box over its picture (fractions of the page, from tools/cv.py): where it sits, and what a screen reader calls it. Only web and mail links.
 export const linkOk = (l) => /^(https?:|mailto:)/i.test(l.uri);
@@ -34,15 +37,23 @@ export function buildCv({ root, onClose }) {
   let zi = 0;
 
   root.querySelector('#cv-name').textContent = CV.name;
-  status.textContent = `Page 1 of ${CV.pages.length}`;
   download.setAttribute('href', CV.file);
   download.setAttribute('download', CV.name);
   pane.setAttribute('aria-label', `CV, ${CV.pages.length === 1 ? 'one page' : `${CV.pages.length} pages`}`);
   // The pages: a picture each (the text is behind it, for a screen reader, since a picture of a page cannot be read aloud).
   pane.replaceChildren(...CV.pages.map((p, i) => h('div', { class: 'cvpage' },
-    h('img', { src: p.src, alt: '', width: p.w, height: p.h, decoding: 'async' }),
+    h('img', { src: p.src, alt: '', width: p.w, height: p.h, loading: 'lazy', decoding: 'async' }),
     ...(p.links ?? []).filter(linkOk).map((l) => h('a', { class: 'cvlink', href: l.uri, target: '_blank', rel: 'noopener noreferrer', 'aria-label': linkName(l), style: linkBox(l) })),
     h('p', { class: 'sr' }, `Page ${i + 1}. ${p.text}`))));
+
+  // The toolbar names the page that is on screen.
+  const pageEls = [...pane.querySelectorAll('.cvpage')];
+  function names() {
+    const top = pane.getBoundingClientRect().top;
+    const text = `Page ${pageAt(pageEls.map((e) => e.getBoundingClientRect().top - top), pane.clientHeight / 2)} of ${CV.pages.length}`;
+    if (status.textContent !== text) status.textContent = text;
+  }
+  pane.addEventListener('scroll', names, { passive: true });
 
   function zoom(i) {
     zi = zoomStep(0, i);
@@ -53,6 +64,7 @@ export function buildCv({ root, onClose }) {
     plus.disabled = zi === ZOOMS.length - 1;
     // A button that is about to be disabled while it has the focus would drop the keyboard: it goes to the reader.
     if (document.activeElement?.disabled) pane.focus({ preventScroll: true });
+    names();
   }
   minus.addEventListener('click', () => zoom(zi - 1));
   plus.addEventListener('click', () => zoom(zi + 1));
@@ -86,6 +98,7 @@ export function buildCv({ root, onClose }) {
     zoom(0);
     pane.scrollTo(0, 0);
     root.hidden = false;
+    names();
     document.body.classList.add('screen-open');
     pane.focus({ preventScroll: true });
   }

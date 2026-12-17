@@ -7,9 +7,14 @@ Writes <src-dir>/cv/page-N.webp (one picture per page), <src-dir>/cv/vatsal-unad
 and <src-dir>/cv.data.js (the text of each page, for screen readers, the picture sizes, and the links of the PDF as boxes over the picture).
 With --placeholder it writes a marked stand-in instead, which is what the repository carries until the owner has approved his real
 CV: the real files never go through git before that.
+To look at the real CV, run it into a copy of src/ outside the repository (a scratch folder), never into this one.
+It never deletes: if <src-dir>/cv holds a file it did not write (a page of an earlier, longer CV), it stops before it writes the data
+and names the file, which is for the owner or the session to move to the trash.
+Pages it cannot place links on (rotated, or with a crop box smaller than the page) stop it too, rather than put a link in the wrong place.
 """
 import io
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -19,14 +24,23 @@ from PIL import Image
 
 PDF_NAME = 'vatsal-unadkat-cv.pdf'
 WIDTH = 1500  # px across a page: sharp when the reader zooms to 200 percent on a phone
+SITE = 'https://vatsalunadkat.github.io/'
+PLACEHOLDER_LINK = pymupdf.Rect(72, 198, 212, 214)  # pt on a 612 x 792 page: where the placeholder's one link sits (tests/cv.mjs checks the box against it)
+LINK_OK = re.compile(r'^(https?:|mailto:)', re.I)  # the reader draws web and mail links only
 
 
 def placeholder_pdf(path):
+    # Two pages, and one link (to the site itself) on the first, so that the reader's page count and link boxes are exercised by the tests.
     doc = pymupdf.open()
     page = doc.new_page(width=612, height=792)
     page.insert_text((72, 110), 'Placeholder', fontsize=30, fontname='helv')
     page.insert_text((72, 150), 'The CV is shown here once it has been approved for the site.', fontsize=12, fontname='helv')
-    page.insert_text((72, 172), 'Until then this page stands in for it.', fontsize=12, fontname='helv')
+    page.insert_text((72, 172), 'Until then these pages stand in for it.', fontsize=12, fontname='helv')
+    page.insert_text((72, 210), 'vatsalunadkat.github.io', fontsize=12, fontname='helv', color=(0.1, 0.2, 0.63))
+    page.insert_link({'kind': pymupdf.LINK_URI, 'from': PLACEHOLDER_LINK, 'uri': SITE})
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((72, 110), 'Placeholder, page 2', fontsize=30, fontname='helv')
+    page.insert_text((72, 150), 'A second page, so that the reader shows which page is on screen.', fontsize=12, fontname='helv')
     doc.set_metadata({'title': 'CV placeholder'})
     doc.save(path)
 
@@ -47,16 +61,25 @@ def main(argv):
     doc = pymupdf.open(pdf)
     pages = []
     for i, page in enumerate(doc, 1):
+        if page.rotation or page.cropbox != page.mediabox:
+            sys.exit(f'page {i} is rotated or cropped: its links would land in the wrong place, so this tool does not handle it')
         scale = WIDTH / page.rect.width
         pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
         img = Image.open(io.BytesIO(pix.tobytes('png'))).convert('RGB')
         img.save(out / f'page-{i}.webp', 'WEBP', quality=84, method=6)
-        text = ' '.join(page.get_text().split()) if not placeholder else 'Placeholder. The CV is shown here once it has been approved for the site.'
+        text = ' '.join(page.get_text().split())
         # The PDF's own links, as boxes over the picture (fractions of the page: x, y, w, h), so that a link in the picture is a link.
         links = [{'x': round(l['from'].x0 / page.rect.width, 4), 'y': round(l['from'].y0 / page.rect.height, 4),
                   'w': round(l['from'].width / page.rect.width, 4), 'h': round(l['from'].height / page.rect.height, 4), 'uri': l['uri']}
-                 for l in page.get_links() if l.get('kind') == pymupdf.LINK_URI]
+                 for l in page.get_links() if l.get('kind') == pymupdf.LINK_URI and LINK_OK.match(l['uri'])]
+        for l in page.get_links():
+            if l.get('kind') == pymupdf.LINK_URI and not LINK_OK.match(l['uri']):
+                print(f"page {i}: left out a link that is not a web or mail address: {l['uri'][:40]}", file=sys.stderr)
         pages.append({'src': f'cv/page-{i}.webp', 'w': img.width, 'h': img.height, 'text': text, 'links': links})
+    written = {PDF_NAME, *(f'page-{i}.webp' for i in range(1, len(pages) + 1))}
+    stale = sorted(f.name for f in out.iterdir() if f.name not in written)
+    if stale:
+        sys.exit(f'{out} holds files this run did not write: {", ".join(stale)}. They may be pages of an earlier CV: move them to the trash and run again (cv.data.js was not written).')
     data = {'placeholder': placeholder, 'file': f'cv/{PDF_NAME}', 'name': PDF_NAME, 'pages': pages}
     (src / 'cv.data.js').write_text(
         '// Written by tools/cv.py: the pages of the CV as pictures (files in src/cv/, copied to dist/cv/ by the build) and their text.\n'

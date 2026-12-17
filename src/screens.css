@@ -195,7 +195,7 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .cvpage img{display:block;width:100%;height:auto}
 .cvlink{position:absolute;border-radius:3px}
 .cvlink:hover{background:rgba(42,34,56,.08)}
-.cvlink:focus-visible{outline:3px solid var(--chk);outline-offset:1px}
+.cvlink:focus-visible{outline:3px solid #2a48a0;outline-offset:1px} /* the page is white in both themes: the ring is the dark blue of the light theme */
 @media (max-width:899px),(max-aspect-ratio:5/4){
   #cvbox{top:max(5vh,48px);bottom:8px}
   .cvbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;padding:10px 10px 10px 14px}

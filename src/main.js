@@ -138,6 +138,24 @@ async function run(renderer) {
     driver.person.glassesPoint.getWorldPosition(glassesAt).project(cam);
     return glassesAt.z > 1 ? null : [(glassesAt.x * 0.5 + 0.5) * innerWidth, (-glassesAt.y * 0.5 + 0.5) * innerHeight];
   }
+  // Where the CV folder is on the screen (px), seen from the camera in use: its middle, and the box round its hit volume (left, top, right, bottom).
+  const folderAt = new THREE.Vector3();
+  function folderPx() {
+    const cam = look.camera();
+    const { width, height, depth } = interior.cvHit.geometry.parameters;
+    interior.cvHit.updateWorldMatrix(true, false);
+    cam.updateMatrixWorld(true);
+    const at = (x, y, z) => interior.cvHit.localToWorld(folderAt.set(x, y, z)).project(cam);
+    const xs = [];
+    const ys = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const p = at((sx * width) / 2, (sy * height) / 2, (sz * depth) / 2);
+      xs.push((p.x * 0.5 + 0.5) * innerWidth);
+      ys.push((-p.y * 0.5 + 0.5) * innerHeight);
+    }
+    const mid = at(0, 0, 0);
+    return { px: [(mid.x * 0.5 + 0.5) * innerWidth, (-mid.y * 0.5 + 0.5) * innerHeight].map(Math.round), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round) };
+  }
   const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closePage(o), onTab: () => look.reframe() });
   const shelf = buildShelf({ root: document.getElementById('shelf'), onClose: (o) => look.closePage(o) });
   const cv = buildCv({ root: document.getElementById('cv'), onClose: (o) => look.closePage(o) });
@@ -409,8 +427,8 @@ async function run(renderer) {
       const d = new THREE.Vector3(x, y, z).sub(car.body.worldToLocal(look.eyes.getWorldPosition(new THREE.Vector3())));
       return [THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)), THREE.MathUtils.radToDeg(Math.atan2(d.y, Math.hypot(d.x, d.z)))];
     },
-    // The CV folder on the dash: where its hit volume is (car-body space, m), the page count and whether it is the placeholder.
-    cv: () => ({ at: interior.cvHit.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), pages: cv.pages, links: cv.links, placeholder: cv.placeholder }),
+    // The CV folder on the dash: where its hit volume is (car-body space, m) and where its middle is on the screen (px), the page and link counts and whether it is the placeholder.
+    cv: () => ({ at: interior.cvHit.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), ...folderPx(), pages: cv.pages, links: cv.links, placeholder: cv.placeholder }),
     // The glove box lid: how far it is open (0 to 1), where its hinge is, and the box round every drawn vertex of the lid, in car-body space (m).
     glove() {
       car.body.updateWorldMatrix(true, true);

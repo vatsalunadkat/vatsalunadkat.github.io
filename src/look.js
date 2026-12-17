@@ -67,7 +67,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view jumps to his face instead of swinging
   const FOV_PAGE = 48; // the close shot while his page is open
   const FOV_BOOKS = 58; // and while the books are up
-  const FOV_CV = 52; // and while the CV is open
+  const FOV_CV = 64; // and while the CV is open (wide enough to show the whole folder in the gap beside the reader)
 
   const linkOf = (part) => LINKS.find((l) => `link-${l.id}` === part);
   const pressed = {}; // arcade button id -> seconds of its press left
@@ -227,9 +227,14 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   function frameBooks() {
     return frameOn(books.spot(), FOV_BOOKS);
   }
-  // The CV is the folder on the dash: on a wide screen it sits in the gap left of the reader, on a narrow one low in the view.
+  // The CV is the folder on the dash. The reader is a panel 820 px wide (or the window less 16 px) in the middle of the screen (see #cvbox in screens.css). The folder is
+  // about 0.45 of the window's height wide on screen: when the gap left of the reader is that wide (a very wide window) the view puts the folder in the middle of the
+  // gap, seen beside the reader (0.125 back from the gap's middle, because the view tilts down to the folder and that pulls it toward the edge); when it is not
+  // (a laptop, a phone) the view is the same close-up with the folder low in the middle, under the reader, so that no sliver of it shows beside the panel.
   function frameFolder() {
-    return frameOn(interior.cvHit.position, FOV_CV, screens.narrow() ? 0 : -0.68, screens.narrow() ? -0.5 : -0.2);
+    const gap = (innerWidth - Math.min(820, innerWidth - 16)) / 2;
+    const beside = !screens.narrow() && gap >= 0.5 * innerHeight;
+    return frameOn(interior.cvHit.position, FOV_CV, beside ? gap / innerWidth - 1 + 0.125 : 0, beside ? -0.2 : -0.5);
   }
   // tx, ty: where the spot sits on the screen, from -1 to 1 (the middle is 0; a negative ty is the lower half).
   function frameOn(spot, fov, tx = 0, ty = -0.5) {
