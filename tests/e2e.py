@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urljoin
+from urllib.request import urlopen
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -2203,6 +2204,123 @@ def run(p):
         n_side = ivory(side, lens_side)
         check('T20 nothing of an ivory frame, bridge or arm is left round her eyes, from the front or from the side (under 12 pixels of it)', n_front < 12 and n_side < 12, f'front {n_front}, side {n_side}')
         check('T20 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T21'):
+        # The CV: a paper folder on the dash, on her side. Point at it and it lights and says so; click it and the reader opens over the view (the file name, the page
+        # count, zoom out and in, Download, close); Esc, the X and a click outside put it away and the view comes back. Whatever CV the build carries (the placeholder
+        # until the owner approves his own) is read from the page, so the same checks hold for both.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        cv_at = pg.evaluate('__pp.cv()')
+        cv_aim = f"(() => {{ const a = __pp.aimAt({cv_at['at'][0]}, {cv_at['at'][1]}, {cv_at['at'][2]}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()"
+        for _ in range(3):
+            pg.evaluate(cv_aim)
+        pg.mouse.move(720, 450)
+        pg.evaluate('__pp.step(1/60)')
+        cv_i = info(pg)
+        check('T21 pointing at the folder on the dash names it, and it lights', cv_i['hovered'] == 'cv' and 'cv' in cv_i['lit'], f"{cv_i['hovered']}, lit {cv_i['lit']}")
+        check('T21 the label says what it is: Read his CV', pg.is_visible('#tip') and pg.inner_text('#tip').startswith('Read his CV'), pg.inner_text('#tip')[:40])
+        cv_yaw = cv_i['yaw']
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1700)
+        cv_p = pg.evaluate('__pp.page()')
+        check('T21 a click opens the reader: the page is the CV and it is up', cv_p['screen'] == 'cv' and cv_p['shown'], str(cv_p))
+        check('T21 the view closed in on the folder (a closer lens than the 48 degrees of his page)', 45 < cv_p['fov'] < 56, str(cv_p['fov']))
+        cv_ui = pg.evaluate("""() => {
+          const q = (s) => document.querySelector(s), r = (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+          const pane = q('#cv-pane'), pic = q('.cvpage img'), box = q('#cvbox');
+          return { name: q('#cv-name').textContent, pg: q('#cv-page').textContent, label: q('#cv-zoom').textContent, minus: q('#cv-minus').disabled, plus: q('#cv-plus').disabled,
+            href: q('#cv-download').getAttribute('href'), dl: q('#cv-download').getAttribute('download'), dlBox: r(q('#cv-download')), closeBox: r(q('#cv-close')), minusBox: r(q('#cv-minus')),
+            pane: r(pane), pic: r(pic), natural: pic.naturalWidth, complete: pic.complete, alt: pic.getAttribute('alt'), sr: q('.cvpage .sr').textContent, box: r(box),
+            role: box.getAttribute('role'), modal: box.getAttribute('aria-modal'), by: box.getAttribute('aria-labelledby'), title: q('#' + box.getAttribute('aria-labelledby')).textContent,
+            paneRole: pane.getAttribute('role'), paneLabel: pane.getAttribute('aria-label'), focus: document.activeElement.id, bodyOpen: document.body.classList.contains('screen-open'),
+            sheetHidden: q('#screens').hidden, shelfHidden: q('#shelf').hidden };
+        }""")
+        check('T21 the toolbar has the file name, the page count and Fit width', cv_ui['name'] == 'vatsal-unadkat-cv.pdf' and cv_ui['pg'] == 'Page 1 of 1' and cv_ui['label'] == 'Fit width', f"{cv_ui['name']} | {cv_ui['pg']} | {cv_ui['label']}")
+        check('T21 at Fit width zoom out is off and zoom in is on', cv_ui['minus'] and not cv_ui['plus'])
+        check('T21 the page is a picture that loaded, and it fills the reader across (fit width)', cv_ui['complete'] and cv_ui['natural'] > 600 and cv_ui['pane']['w'] - 40 <= cv_ui['pic']['w'] <= cv_ui['pane']['w'], f"{cv_ui['natural']} px, shown {cv_ui['pic']['w']:.0f} of {cv_ui['pane']['w']:.0f}")
+        check('T21 the picture is decoration (alt empty) and its text is there for a screen reader', cv_ui['alt'] == '' and len(cv_ui['sr']) > 20, f"alt {cv_ui['alt']!r}, {len(cv_ui['sr'])} chars")
+        check('T21 it is a modal dialog named by its title, with a labelled scroll region, and the focus is in the pane', cv_ui['role'] == 'dialog' and cv_ui['modal'] == 'true' and cv_ui['title'].endswith('vatsal-unadkat-cv.pdf') and cv_ui['paneRole'] == 'region' and bool(cv_ui['paneLabel']) and cv_ui['focus'] == 'cv-pane', f"{cv_ui['role']}, {cv_ui['by']}, {cv_ui['paneLabel']!r}, focus {cv_ui['focus']}")
+        check('T21 only the reader is up (not the About sheet or the shelf), and the page behind takes no clicks', cv_ui['sheetHidden'] and cv_ui['shelfHidden'] and cv_ui['bodyOpen'])
+        check('T21 the controls are at least 48 px, and the whole toolbar is inside the box', all(b['w'] >= 47.5 and b['h'] >= 47.5 for b in (cv_ui['dlBox'], cv_ui['closeBox'], cv_ui['minusBox'])) and cv_ui['closeBox']['x'] + cv_ui['closeBox']['w'] <= cv_ui['box']['x'] + cv_ui['box']['w'], f"close {cv_ui['closeBox']}")
+        cv_url = urljoin(URL, cv_ui['href'])
+        cv_bytes = urlopen(cv_url).read(5)
+        check('T21 Download is the PDF itself, saved under the file name, and the file is served', cv_ui['href'].endswith('cv/vatsal-unadkat-cv.pdf') and cv_ui['dl'] == 'vatsal-unadkat-cv.pdf' and cv_bytes == b'%PDF-', f"{cv_ui['href']} {cv_ui['dl']} {cv_bytes!r}")
+        if cv_at['placeholder']:
+            check('T21 the placeholder says it is one (nothing of a real CV is on the page)', 'placeholder' in cv_ui['sr'].lower(), cv_ui['sr'][:60])
+
+        # Zoom: in steps, sideways scroll once it is wider than the reader, and the keyboard is never dropped onto a button that went off.
+        cv_w = cv_ui['pic']['w']
+        pg.click('#cv-plus')
+        pg.wait_for_timeout(150)
+        cv_z = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, w: document.querySelector('.cvpage img').getBoundingClientRect().width, sw: document.querySelector('#cv-pane').scrollWidth, cw: document.querySelector('#cv-pane').clientWidth, minus: document.querySelector('#cv-minus').disabled, zoom: __pp.page().zoom })")
+        check('T21 zoom in once: 125 percent, a quarter wider, and the pane scrolls sideways', cv_z['label'] == '125%' and abs(cv_z['w'] / cv_w - 1.25) < 0.02 and cv_z['sw'] > cv_z['cw'] and not cv_z['minus'] and cv_z['zoom'] == 1.25, str(cv_z))
+        for _ in range(5):
+            pg.click('#cv-plus', force=True, timeout=1500) if not pg.is_disabled('#cv-plus') else None
+        cv_top = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, plus: document.querySelector('#cv-plus').disabled, focus: document.activeElement.id })")
+        check('T21 zoom in to the end: 300 percent, zoom in goes off and the focus moves to the reader, not to nothing', cv_top == {'label': '300%', 'plus': True, 'focus': 'cv-pane'}, str(cv_top))
+        pg.evaluate("document.querySelector('#cv-pane').scrollTo(400, 300)")
+        for _ in range(5):
+            pg.click('#cv-minus', force=True, timeout=1500) if not pg.is_disabled('#cv-minus') else None
+        cv_back = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, minus: document.querySelector('#cv-minus').disabled, focus: document.activeElement.id, w: document.querySelector('.cvpage img').getBoundingClientRect().width })")
+        check('T21 zoom out to the start: Fit width again, zoom out off, the focus in the reader', cv_back['label'] == 'Fit width' and cv_back['minus'] and cv_back['focus'] == 'cv-pane' and abs(cv_back['w'] - cv_w) < 2, str(cv_back))
+
+        # The keys: Tab stays inside the dialog both ways; Esc closes it and the view comes back to where it was.
+        cv_seen = set()
+        for _ in range(8):
+            pg.keyboard.press('Tab')
+            cv_seen.add(pg.evaluate("document.querySelector('#cvbox').contains(document.activeElement) ? document.activeElement.id || document.activeElement.tagName : 'OUT'"))
+        pg.keyboard.press('Shift+Tab')
+        cv_seen.add(pg.evaluate("document.querySelector('#cvbox').contains(document.activeElement) ? document.activeElement.id || document.activeElement.tagName : 'OUT'"))
+        check('T21 Tab and Shift+Tab never leave the reader, and reach the zoom buttons, Download and close', 'OUT' not in cv_seen and {'cv-plus', 'cv-download', 'cv-close'} <= cv_seen, str(sorted(cv_seen)))
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1200)
+        cv_gone = pg.evaluate("({ page: __pp.page(), hidden: document.getElementById('cv').hidden, open: document.body.classList.contains('screen-open'), yaw: __pp.info().yaw })")
+        check('T21 Esc closes the reader and the view comes back (the same yaw, the usual lens)', cv_gone['page']['screen'] is None and cv_gone['hidden'] and not cv_gone['open'] and abs(cv_gone['yaw'] - cv_yaw) < 1.5 and abs(cv_gone['page']['fov'] - 62) < 20, f"{cv_gone['yaw']} vs {cv_yaw}, fov {cv_gone['page']['fov']}")
+
+        # Open it again (it opens as often as it is asked), close with the X, then once more and close with a click outside the box.
+        for cv_how in ('the X', 'a click outside'):
+            if pg.is_visible('#go'):
+                pg.click('#go')
+                pg.wait_for_timeout(400)
+            for _ in range(3):
+                pg.evaluate(cv_aim)
+            pg.mouse.move(720, 450)
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.wait_for_timeout(1700)
+            cv_reopen = pg.evaluate('__pp.page()')
+            if cv_how == 'the X':
+                pg.click('#cv-close')
+            else:
+                pg.mouse.click(40, 450)
+            pg.wait_for_timeout(1200)
+            cv_after = pg.evaluate("({ screen: __pp.page().screen, hidden: document.getElementById('cv').hidden })")
+            check(f'T21 it opens again, and {cv_how} puts it away', cv_reopen['screen'] == 'cv' and cv_reopen['shown'] and cv_after['screen'] is None and cv_after['hidden'], f"{cv_reopen['screen']}, {cv_after}")
+        check('T21 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # A phone: the reader fits the screen, nothing scrolls the page sideways, and every control is still 48 px.
+        ctx, pg, logs = fresh(browser, 390, 844, init=NO_LOCK)
+        for _ in range(3):
+            pg.evaluate(cv_aim)
+        pg.mouse.move(195, 422)
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1700)
+        cv_ph = pg.evaluate("""() => {
+          const q = (s) => document.querySelector(s), r = (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+          return { screen: __pp.page().screen, doc: [document.documentElement.scrollWidth, innerWidth], box: r(q('#cvbox')), bar: r(q('.cvbar')), pane: r(q('#cv-pane')),
+            controls: ['#cv-minus', '#cv-plus', '#cv-download', '#cv-close'].map((s) => r(q(s))), pic: r(q('.cvpage img')) };
+        }""")
+        cv_in = all(b['x'] >= 0 and b['x'] + b['w'] <= 390 and b['w'] >= 47.5 and b['h'] >= 47.5 for b in cv_ph['controls'])
+        check('T21 on a phone the reader is up, the page does not scroll sideways, and every control is inside the screen and 48 px', cv_ph['screen'] == 'cv' and cv_ph['doc'][0] <= cv_ph['doc'][1] and cv_in, str(cv_ph['controls'])[:200])
+        check('T21 on a phone the toolbar takes two rows (not three) and the page gets most of the height', cv_ph['bar']['h'] < 140 and cv_ph['pane']['h'] > 500, f"bar {cv_ph['bar']['h']:.0f}, pane {cv_ph['pane']['h']:.0f}")
+        check('T21 on a phone the page is as wide as the pane (fit width)', cv_ph['pane']['w'] - 40 <= cv_ph['pic']['w'] <= cv_ph['pane']['w'], f"{cv_ph['pic']['w']:.0f} of {cv_ph['pane']['w']:.0f}")
+        check('T21 no console errors or warnings on the phone', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()
