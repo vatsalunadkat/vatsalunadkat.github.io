@@ -143,6 +143,7 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 .shot.phone img{height:260px;object-fit:contain}
 .shot figcaption{font-size:14px;color:var(--mut)}
 .links{display:grid;gap:10px}
+.look .note{margin:0;font-size:15px;line-height:1.5;color:var(--mut)}
 .links .btn{justify-self:stretch;justify-content:space-between}
 .links .btn.key{border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
 .links .btn.key:active{transform:translateY(3px);box-shadow:none}

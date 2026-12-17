@@ -65,17 +65,45 @@ function car(g, cx, cy, s) {
   g.restore();
 }
 
-// The two curly braces of the JSON Object Editor, white with an ink outline.
-function braces(g, cx, cy) {
-  g.font = 'bold 190px Georgia, "Times New Roman", serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.lineJoin = 'round';
-  g.lineWidth = 16;
+// A small graph of notes, white and pastel dots tied by ink lines: the archives vault (no gold: the plaque stays the only gold on the cover).
+function graph(g, cx, cy) {
+  const dots = [[0, 0, 15, '#ffffff'], [-46, -22, 10, '#d3ebff'], [40, -34, 11, '#ffdce3'], [-30, 40, 9, '#d6f2dd'], [48, 30, 10, '#ffefb8'], [4, 62, 8, '#d3ebff'], [-62, 14, 7, '#ffdce3'], [70, -2, 7, '#d6f2dd']];
+  const ties = [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 6], [2, 7], [4, 7], [3, 6]];
+  g.lineWidth = 6;
   g.strokeStyle = INK;
-  g.fillStyle = '#ffffff';
-  g.strokeText('{ }', cx, cy);
-  g.fillText('{ }', cx, cy);
+  g.lineCap = 'round';
+  for (const [i, j] of ties) {
+    g.beginPath();
+    g.moveTo(cx + dots[i][0], cy + dots[i][1]);
+    g.lineTo(cx + dots[j][0], cy + dots[j][1]);
+    g.stroke();
+  }
+  for (const [x, y, r, f] of dots) {
+    g.beginPath();
+    g.arc(cx + x, cy + y, r, 0, Math.PI * 2);
+    fillOutline(g, f, 5);
+  }
+}
+
+// A fridge with its two doors and a freezer drawer, standing on cy: Frigg.
+function fridge(g, cx, cy) {
+  g.beginPath();
+  g.roundRect(cx - 40, cy - 124, 80, 124, 16);
+  fillOutline(g, '#d3ebff', 6);
+  g.lineWidth = 5;
+  g.strokeStyle = INK;
+  g.beginPath();
+  g.moveTo(cx - 40, cy - 40); g.lineTo(cx + 40, cy - 40);
+  g.moveTo(cx, cy - 120); g.lineTo(cx, cy - 44);
+  g.stroke();
+  for (const x of [cx - 11, cx + 11]) {
+    g.beginPath();
+    g.roundRect(x - 3, cy - 98, 6, 28, 3);
+    fillOutline(g, '#ffffff', 3);
+  }
+  g.beginPath();
+  g.roundRect(cx - 14, cy - 26, 28, 7, 3.5);
+  fillOutline(g, '#ffffff', 3);
 }
 
 function star(g, x, y, s) {
@@ -111,15 +139,16 @@ export function projectsCover(colour, dark, aspect) {
     g.beginPath();
     g.roundRect(96, 28, w - 96 - 34, h - 56, 26);
     g.stroke();
-    // the plate with the three projects
+    // the plate with the four projects: the ERICK dial, the archives graph, Frigg's fridge and the rally car
     g.beginPath();
     g.roundRect(112, 320, w - 112 - 50, 410, 34);
     fillOutline(g, PINK, 9);
-    dial(g, 214, 440, 64);
-    braces(g, 450, 440);
-    car(g, 332, 660, 1.0);
-    star(g, 160, 690, 24);
-    star(g, 520, 380, 18);
+    dial(g, 214, 410, 52);
+    graph(g, 446, 406);
+    fridge(g, 178, 668);
+    car(g, 346, 668, 0.82);
+    star(g, 500, 600, 18);
+    star(g, 330, 520, 16);
     // lines under it, on the near part of the cover, where her hands lie (they also cover most of the plate)
     g.fillStyle = PINK;
     for (const y of [800, 850, 900]) g.fillRect(150, y, w - 150 - 92, 10);

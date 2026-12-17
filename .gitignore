@@ -6,3 +6,4 @@ tests/shots/
 studio.html
 ref/
 .DS_Store
+tests/private-words.txt
