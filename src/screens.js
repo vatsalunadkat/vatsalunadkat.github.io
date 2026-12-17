@@ -1,4 +1,4 @@
-import { ABOUT, TIMELINE, ABOUT_MD, SITE, agentPrompt } from './content.js';
+import { ABOUT, TIMELINE, ABOUT_APPROVED, SITE, agentPrompt } from './content.js';
 
 // The pages that open from the car: "About" and "Timeline", on one sheet that his glasses seem to project.
 // This file builds the sheet's content from src/content.js, runs its tabs, its focus and its light beam; src/look.js decides when it opens.
@@ -38,6 +38,12 @@ async function copyText(text, back) {
   return ok;
 }
 
+// The prompt as the box shows it: a line may also break after a "/" or a "." (an empty <wbr> there, so the address splits at its own joints, not in
+// the middle of a word); the text itself, and so what Copy puts on the clipboard, is unchanged.
+function breakable(text) {
+  return text.split(/(?<=[/.])(?=\S)/).flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part]));
+}
+
 // The About page: who, what, a copy-paste prompt for the visitor's own assistant.
 function fillAbout(pane) {
   const left = h('div', { class: 'col' });
@@ -51,7 +57,7 @@ function fillAbout(pane) {
     h('p', {}, ABOUT.outside),
   );
   const right = h('div', { class: 'col' });
-  if (ABOUT_MD) {
+  if (ABOUT_APPROVED) {
     right.append(h('div', { class: 'card2' },
       h('h2', {}, 'Read it as a file'),
       h('p', { class: 'help' }, 'The same facts, written for people and for AI assistants.'),
@@ -71,7 +77,7 @@ function fillAbout(pane) {
   right.append(h('div', { class: 'card2' },
     h('h2', {}, 'Ask an AI about me'),
     h('p', { class: 'help' }, 'Paste this into your own AI assistant:'),
-    h('pre', { class: 'code', id: 'ab-prompt', tabindex: '0', 'aria-label': 'The prompt' }, prompt),
+    h('pre', { class: 'code', id: 'ab-prompt', tabindex: '0', 'aria-label': 'The prompt' }, ...breakable(prompt)),
     copy,
     say,
   ));
