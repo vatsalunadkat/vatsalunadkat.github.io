@@ -2,6 +2,7 @@
 // src/index.html, writing dist/index.html: one file that opens anywhere.
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, copyFile, readdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 const result = await build({
   entryPoints: ['src/main.js'],
@@ -33,6 +34,14 @@ await copyFile('src/favicon.png', 'dist/favicon.png');
 // The pictures in the project books: files of their own, loaded when a book is opened, so the page does not carry them.
 await mkdir('dist/img', { recursive: true });
 for (const f of await readdir('src/img')) await copyFile(`src/img/${f}`, `dist/img/${f}`);
+// The CV reader's files (the page pictures and the PDF the Download button gives): files of their own, loaded when the reader is opened.
+// Only the files the data names are copied, so that a file an earlier CV left in src/cv (a page of a longer one) never reaches the public site.
+// Until the owner approves his CV they are a placeholder (tools/cv.py).
+const { CV } = await import('./src/cv.data.js');
+for (const f of [CV.file, ...CV.pages.map((p) => p.src)]) {
+  await mkdir(dirname(`dist/${f}`), { recursive: true });
+  await copyFile(`src/${f}`, `dist/${f}`);
+}
 // A function replacer, so "$&" and friends inside the bundle stay literal.
 await writeFile('dist/index.html', page.replace('/*FONT*/', () => fontFace).replace('/*SCREENS*/', () => screensCss).replace('/*BUNDLE*/', () => code));
 // about.md is public and the prompt points to it, so it is always written; it is blank until src/content.js says the owner approved it (ABOUT_APPROVED),
