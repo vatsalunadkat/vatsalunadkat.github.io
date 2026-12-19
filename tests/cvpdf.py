@@ -63,6 +63,6 @@ out = {
     'objects': objects,
     'strings': [t for o in objects for t in strings_of(o)],
     'outline': [entry[1] for entry in doc.get_toc()],
-    'annotations': [v for page in doc for a in page.annots() for v in a.info.values() if v],
+    'annotations': [v for page in doc for a in page.annots() for k, v in a.info.items() if v and k not in ('creationDate', 'modDate')],  # a date is digits, not a phone number
 }
 print(json.dumps(out))
