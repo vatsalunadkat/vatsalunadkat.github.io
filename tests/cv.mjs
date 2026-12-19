@@ -49,7 +49,7 @@ ok(['070-123 45 67', '98765 43210', '+46 70 123 45 67', '08-123 456 78', '070123
 ok(!PHONE.test('Sept 2024 -- Aug 2025, 15,000+ users, 95% quality, 13 Jan 2023, Nov 2020 -- June 2021'), 'and not dates, years or counts');
 
 const run = spawnSync('uv', ['run', '--quiet', '--with', 'pymupdf', 'python', '-I', 'tests/cvpdf.py', `src/${CV.file}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-ok(run.status === 0, `tests/cvpdf.py reads the PDF (needs uv): ${run.stderr.slice(0, 200)}`);
+ok(run.status === 0, `tests/cvpdf.py reads the PDF (needs uv): ${run.error ? run.error.message : ''} ${(run.stderr ?? '').slice(0, 200)}`);
 const info = JSON.parse(run.stdout);
 const tex = await readFile('docs/cv/main.tex', 'utf8');
 const readable = {
@@ -57,9 +57,14 @@ const readable = {
   'the text of the PDF': info.pages.join('\n'),
   'the PDF metadata': Object.entries(info.metadata).filter(([k]) => !/date/i.test(k)).map(([k, v]) => `${k}: ${v}`).join('\n'),
   'the addresses of the PDF links': info.links.map((l) => `${l.uri} ${l.file}`).join('\n'),
+  // Every text string written in any object of the PDF (decoded; a date left out): a custom key, an annotation's own text, anything a name or a number could hide in. The raw
+  // objects are not scanned for a phone number, since their rectangles and widths are digits too.
+  'the text strings inside the PDF': info.strings.join('\n'),
+  'the outline and annotations of the PDF': [...info.outline, ...info.annotations].join('\n'),
+  'the XMP of the PDF': info.xmp.replace(/\d{4}-\d\d-\d\d[T ][\d:.+Z-]*/g, ''), // its timestamps are digits too
   'docs/cv/main.tex': tex,
 };
-const everything = { ...readable, 'the data in src/cv.data.js': JSON.stringify(CV), 'the XMP of the PDF': info.xmp, 'every object in the PDF': info.objects.join('\n') };
+const everything = { ...readable, 'the data in src/cv.data.js': JSON.stringify(CV), 'every object in the PDF': info.objects.join('\n') };
 for (const [where, s] of Object.entries(everything)) {
   ok(!EMAIL.test(s) && !MAIL_OR_TEL.test(s), `no e-mail address, mail link or tel link in ${where}`);
   ok(!LOCAL_PATH.test(s), `no path of the machine that built it in ${where}`);

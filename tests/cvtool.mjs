@@ -15,7 +15,11 @@ import { join } from 'node:path';
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
-const uv = (...args) => spawnSync('uv', ['run', '--with', 'pymupdf', '--with', 'pillow', 'python', '-I', ...args], { encoding: 'utf8' });
+const uv = (...args) => {
+  const r = spawnSync('uv', ['run', '--with', 'pymupdf', '--with', 'pillow', 'python', '-I', ...args], { encoding: 'utf8' });
+  r.stderr = `${r.stderr ?? ''}${r.error ? ` ${r.error.message}` : ''}`; // with no uv there is no stderr (null), only the error
+  return r;
+};
 const tool = (...args) => uv('tools/cv.py', ...args);
 const work = mkdtempSync(join(tmpdir(), 'pp-cvtool-'));
 // Every file under a folder, with a hash of what it holds: the state a stopped run must leave as it found it.
