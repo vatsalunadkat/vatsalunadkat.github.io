@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T20, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T22, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urljoin
+from urllib.request import urlopen
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -97,6 +98,20 @@ def info(pg):
     return pg.evaluate('__pp.info()')
 
 
+def cv_pages_follow(pg, n, tag):
+    """In the open CV reader: bring each page to the top and read what the toolbar names, then go back to the top. Two checks, named with `tag`."""
+    names = []
+    for k in range(n):
+        pg.evaluate(f"(() => {{ const p = document.querySelector('#cv-pane'), a = document.querySelectorAll('.cvpage')[{k}]; p.scrollTo(0, p.scrollTop + a.getBoundingClientRect().top - p.getBoundingClientRect().top); }})()")
+        pg.wait_for_timeout(150)
+        names.append(pg.inner_text('#cv-page'))
+    pg.wait_for_function(f"document.querySelectorAll('.cvpage img')[{n - 1}].naturalWidth > 0", timeout=10000)
+    check(f'{tag} the page count follows the scrolling: each page, brought to the top, is the one the toolbar names', names == [f'Page {k + 1} of {n}' for k in range(n)], str(names))
+    pg.evaluate("document.querySelector('#cv-pane').scrollTo(0, 0)")
+    pg.wait_for_timeout(150)
+    check(f'{tag} and back at the top it says Page 1 again', pg.inner_text('#cv-page') == f'Page 1 of {n}', pg.inner_text('#cv-page'))
+
+
 def sky_share(png):
     """The share of the top 500 px of a 1440 px wide picture that is open blue sky."""
     raw = Image.open(io.BytesIO(png)).convert('RGB').crop((0, 0, 1440, 500)).resize((360, 125)).tobytes()
@@ -168,6 +183,28 @@ def moved(a, b, tol=12):
     pa, pb = Image.open(io.BytesIO(a)).convert('RGB').tobytes(), Image.open(io.BytesIO(b)).convert('RGB').tobytes()
     n = len(pa) // 3
     return sum(1 for i in range(n) if max(abs(pa[3 * i + k] - pb[3 * i + k]) for k in range(3)) > tol) / n
+
+
+# The CV reader's look in one theme, read in the page: the contrast of its text and the lightness of its bar (CV_COLOURS), and, after each Tab, the focus ring
+# on the control that has the focus and its contrast against what is round it (CV_RING).
+CV_HELPERS = """
+  const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgb = (c) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = '#000'; cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const bgOf = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c[3] > 0.99) return c; } return [255, 255, 255, 1]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const q = (s) => document.querySelector(s);
+"""
+CV_COLOURS = "() => {" + CV_HELPERS + """
+  const text = (s) => ratio(rgb(getComputedStyle(q(s)).color), bgOf(q(s)));
+  return { bar: +lum(bgOf(q('.cvbar'))).toFixed(3), name: text('#cv-name'), page: text('#cv-page'), zoom: text('#cv-zoom'), chip: text('.cvtab'), download: text('#cv-download') };
+}"""
+CV_RING = "() => {" + CV_HELPERS + """
+  const e = document.activeElement, st = getComputedStyle(e);
+  const name = e.id || (e.classList.contains('cvlink') ? 'link' : e.tagName);
+  return { name, style: st.outlineStyle, width: st.outlineWidth, ratio: ratio(rgb(st.outlineColor), bgOf(name === 'cv-pane' ? e : e.parentElement)) };
+}"""
 
 
 def find(pg, part):
@@ -256,8 +293,8 @@ def wants(t):
 NO_LOCK = "HTMLCanvasElement.prototype.requestPointerLock = function () { return Promise.reject(new Error('no')); };"
 
 
-def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference'):
-    """A page at the given size and colour setting, past the loader and the start card, looking."""
+def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference', url=None):
+    """A page at the given size and colour setting, past the loader and the start card, looking. `url`: another build than dist/index.html."""
     ctx = browser.new_context(viewport={'width': w, 'height': h}, color_scheme=scheme, reduced_motion=reduced)
     if init:
         ctx.add_init_script(init)
@@ -265,7 +302,7 @@ def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference'):
     logs = []
     pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
     pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
-    pg.goto(URL)
+    pg.goto(url or URL)
     pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
     pg.wait_for_timeout(500)
     pg.click('#go')
@@ -2204,6 +2241,231 @@ def run(p):
         check('T20 nothing of an ivory frame, bridge or arm is left round her eyes, from the front or from the side (under 12 pixels of it)', n_front < 12 and n_side < 12, f'front {n_front}, side {n_side}')
         check('T20 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
+
+    if wants('T21'):
+        # The CV: a paper folder on the dash, on her side. Point at it and it lights and says so; click it and the reader opens over the view (the file name, the page
+        # count, zoom out and in, Download, close); Esc, the X and a click outside put it away and the view comes back. Whatever CV the build carries is read from the page, so a CV of
+        # more than one page would be read too; his real one is a single page, and T22 reads the two-page stand-in tools/cv.py --placeholder makes.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        cv_at = pg.evaluate('__pp.cv()')
+        cv_n = cv_at['pages']
+        cv_aim = f"(() => {{ const a = __pp.aimAt({cv_at['at'][0]}, {cv_at['at'][1]}, {cv_at['at'][2]}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()"
+        for _ in range(3):
+            pg.evaluate(cv_aim)
+        pg.mouse.move(720, 450)
+        pg.evaluate('__pp.step(1/60)')
+        cv_i = info(pg)
+        check('T21 pointing at the folder on the dash names it, and it lights', cv_i['hovered'] == 'cv' and 'cv' in cv_i['lit'], f"{cv_i['hovered']}, lit {cv_i['lit']}")
+        check('T21 the label says what it is: Read his CV', pg.is_visible('#tip') and pg.inner_text('#tip').startswith('Read his CV'), pg.inner_text('#tip')[:40])
+        cv_yaw = cv_i['yaw']
+        cv_fov0 = pg.evaluate('__pp.page().fov')
+        cv_early = pg.evaluate(r"[...document.images].filter((i) => /cv\/page-/.test(i.src)).map((i) => i.naturalWidth)")
+        check('T21 the CV pictures are not fetched until the reader is asked for (every page picture is still unloaded on the dash)', len(cv_early) == cv_n and all(w == 0 for w in cv_early), str(cv_early))
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1700)
+        cv_p = pg.evaluate('__pp.page()')
+        check('T21 a click opens the reader: the page is the CV and it is up', cv_p['screen'] == 'cv' and cv_p['shown'], str(cv_p))
+        check('T21 the view closed in on the folder (a closer lens than the usual 70 degrees, and wider than the 48 of his page)', 55 < cv_p['fov'] < 70, str(cv_p['fov']))
+        cv_ui = pg.evaluate("""() => {
+          const q = (s) => document.querySelector(s), r = (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+          const pane = q('#cv-pane'), pic = q('.cvpage img'), box = q('#cvbox');
+          return { name: q('#cv-name').textContent, pg: q('#cv-page').textContent, label: q('#cv-zoom').textContent, minus: q('#cv-minus').disabled, plus: q('#cv-plus').disabled,
+            href: q('#cv-download').getAttribute('href'), dl: q('#cv-download').getAttribute('download'), dlBox: r(q('#cv-download')), closeBox: r(q('#cv-close')), minusBox: r(q('#cv-minus')),
+            pane: r(pane), pic: r(pic), natural: pic.naturalWidth, complete: pic.complete, alt: pic.getAttribute('alt'), sr: q('.cvpage .sr').textContent, box: r(box),
+            role: box.getAttribute('role'), modal: box.getAttribute('aria-modal'), by: box.getAttribute('aria-labelledby'), title: q('#' + box.getAttribute('aria-labelledby')).textContent,
+            paneRole: pane.getAttribute('role'), paneLabel: pane.getAttribute('aria-label'), focus: document.activeElement.id, bodyOpen: document.body.classList.contains('screen-open'),
+            sheetHidden: q('#screens').hidden, shelfHidden: q('#shelf').hidden };
+        }""")
+        check('T21 the toolbar has the file name, the page count and Fit width', cv_ui['name'] == 'vatsal-unadkat-cv.pdf' and cv_ui['pg'] == f'Page 1 of {cv_n}' and cv_ui['label'] == 'Fit width', f"{cv_ui['name']} | {cv_ui['pg']} | {cv_ui['label']}")
+        check('T21 at Fit width zoom out is off and zoom in is on', cv_ui['minus'] and not cv_ui['plus'])
+        check('T21 the page is a picture that loaded, and it fills the reader across (fit width)', cv_ui['complete'] and cv_ui['natural'] > 600 and cv_ui['pane']['w'] - 40 <= cv_ui['pic']['w'] <= cv_ui['pane']['w'], f"{cv_ui['natural']} px, shown {cv_ui['pic']['w']:.0f} of {cv_ui['pane']['w']:.0f}")
+        check('T21 the picture is decoration (alt empty) and its text is there for a screen reader', cv_ui['alt'] == '' and len(cv_ui['sr']) > 20, f"alt {cv_ui['alt']!r}, {len(cv_ui['sr'])} chars")
+        check('T21 it is a modal dialog named by its title, with a labelled scroll region, and the focus is in the pane', cv_ui['role'] == 'dialog' and cv_ui['modal'] == 'true' and cv_ui['title'].endswith('vatsal-unadkat-cv.pdf') and cv_ui['paneRole'] == 'region' and bool(cv_ui['paneLabel']) and cv_ui['focus'] == 'cv-pane', f"{cv_ui['role']}, {cv_ui['by']}, {cv_ui['paneLabel']!r}, focus {cv_ui['focus']}")
+        check('T21 only the reader is up (not the About sheet or the shelf), and the page behind takes no clicks', cv_ui['sheetHidden'] and cv_ui['shelfHidden'] and cv_ui['bodyOpen'])
+        check('T21 the controls are at least 48 px, and the whole toolbar is inside the box', all(b['w'] >= 47.5 and b['h'] >= 47.5 for b in (cv_ui['dlBox'], cv_ui['closeBox'], cv_ui['minusBox'])) and cv_ui['closeBox']['x'] + cv_ui['closeBox']['w'] <= cv_ui['box']['x'] + cv_ui['box']['w'], f"close {cv_ui['closeBox']}")
+        cv_url = urljoin(URL, cv_ui['href'])
+        cv_bytes = urlopen(cv_url).read(5)
+        check('T21 Download is the PDF itself, saved under the file name, and the file is served', cv_ui['href'].endswith('cv/vatsal-unadkat-cv.pdf') and cv_ui['dl'] == 'vatsal-unadkat-cv.pdf' and cv_bytes == b'%PDF-', f"{cv_ui['href']} {cv_ui['dl']} {cv_bytes!r}")
+        check('T21 the reader shows his CV, not the stand-in (the build is not marked as the placeholder, and its text for a screen reader does not say so)', not cv_at['placeholder'] and 'placeholder' not in cv_ui['sr'].lower(), cv_ui['sr'][:60])
+        cv_box = pg.evaluate('__pp.cv().box')
+        check('T21 on a laptop screen (1440 by 900) the whole folder is under the reader, no sliver of it beside the panel', cv_ui['box']['x'] <= cv_box[0] and cv_box[2] <= cv_ui['box']['x'] + cv_ui['box']['w'], f"folder {cv_box}, reader {cv_ui['box']['x']:.0f} to {cv_ui['box']['x'] + cv_ui['box']['w']:.0f}")
+
+        # Which page is on screen: bring each page to the top of the reader and the toolbar names it (a CV of one page has nothing to follow: T22 does it on two).
+        if cv_n > 1:
+            cv_pages_follow(pg, cv_n, 'T21')
+
+        # The links of the PDF are links over the picture: each one a real anchor that opens in a new tab, inside the page, and growing with it.
+        cv_ln = "[...document.querySelectorAll('.cvpage .cvlink')].map((a) => { const b = a.getBoundingClientRect(), p = a.closest('.cvpage').getBoundingClientRect(); return { href: a.href, target: a.target, rel: a.rel, name: a.getAttribute('aria-label'), inside: b.left >= p.left - 1 && b.right <= p.right + 1 && b.top >= p.top - 1 && b.bottom <= p.bottom + 1, w: b.width, h: b.height }; })"
+        cv_links = pg.evaluate(cv_ln)
+        check('T21 the PDF\'s links are links over the picture: as many as the PDF has, each an anchor to a web or mail address, opening in a new tab without the opener, named, and inside the page',
+              len(cv_links) == cv_at['links'] and all(re.match(r'(https?|mailto):', a['href']) and a['target'] == '_blank' and 'noopener' in a['rel'] and a['name'] and a['inside'] and a['w'] > 20 and a['h'] > 6 for a in cv_links),
+              f"{len(cv_links)} of {cv_at['links']}: " + ', '.join(a['name'] for a in cv_links))
+        check('T21 the links over the page are his LinkedIn and GitHub, and nothing else', sorted(a['href'] for a in cv_links) == ['https://www.github.com/vatsalunadkat', 'https://www.linkedin.com/in/vatsalunadkat'], str([a['href'] for a in cv_links]))
+
+        # Zoom: in steps, sideways scroll once it is wider than the reader, and the keyboard is never dropped onto a button that went off.
+        cv_w = cv_ui['pic']['w']
+        pg.click('#cv-plus')
+        pg.wait_for_timeout(150)
+        cv_z = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, w: document.querySelector('.cvpage img').getBoundingClientRect().width, sw: document.querySelector('#cv-pane').scrollWidth, cw: document.querySelector('#cv-pane').clientWidth, minus: document.querySelector('#cv-minus').disabled, zoom: __pp.page().zoom })")
+        check('T21 zoom in once: 125 percent, a quarter wider, and the pane scrolls sideways', cv_z['label'] == '125%' and abs(cv_z['w'] / cv_w - 1.25) < 0.02 and cv_z['sw'] > cv_z['cw'] and not cv_z['minus'] and cv_z['zoom'] == 1.25, str(cv_z))
+        cv_ln2 = pg.evaluate(cv_ln)
+        check('T21 the link boxes grow with the page when it is zoomed in (a quarter wider at 125 percent)', all(abs(b['w'] / a['w'] - 1.25) < 0.03 and b['inside'] for a, b in zip(cv_links, cv_ln2)), str([(round(a['w']), round(b['w'])) for a, b in zip(cv_links, cv_ln2)]))
+        for _ in range(5):
+            pg.click('#cv-plus', force=True, timeout=1500) if not pg.is_disabled('#cv-plus') else None
+        cv_top = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, plus: document.querySelector('#cv-plus').disabled, focus: document.activeElement.id })")
+        check('T21 zoom in to the end: 300 percent, zoom in goes off and the focus moves to the reader, not to nothing', cv_top == {'label': '300%', 'plus': True, 'focus': 'cv-pane'}, str(cv_top))
+        pg.evaluate("document.querySelector('#cv-pane').scrollTo(400, 300)")
+        for _ in range(5):
+            pg.click('#cv-minus', force=True, timeout=1500) if not pg.is_disabled('#cv-minus') else None
+        cv_back = pg.evaluate("({ label: document.querySelector('#cv-zoom').textContent, minus: document.querySelector('#cv-minus').disabled, focus: document.activeElement.id, w: document.querySelector('.cvpage img').getBoundingClientRect().width })")
+        check('T21 zoom out to the start: Fit width again, zoom out off, the focus in the reader', cv_back['label'] == 'Fit width' and cv_back['minus'] and cv_back['focus'] == 'cv-pane' and abs(cv_back['w'] - cv_w) < 2, str(cv_back))
+
+        # The keys: Tab stays inside the dialog both ways; Esc closes it and the view comes back to where it was.
+        cv_seen = set()
+        for _ in range(8):
+            pg.keyboard.press('Tab')
+            cv_seen.add(pg.evaluate("document.querySelector('#cvbox').contains(document.activeElement) ? document.activeElement.id || document.activeElement.tagName : 'OUT'"))
+        pg.keyboard.press('Shift+Tab')
+        cv_seen.add(pg.evaluate("document.querySelector('#cvbox').contains(document.activeElement) ? document.activeElement.id || document.activeElement.tagName : 'OUT'"))
+        check('T21 Tab and Shift+Tab never leave the reader, and reach the zoom buttons, Download and close', 'OUT' not in cv_seen and {'cv-plus', 'cv-download', 'cv-close'} <= cv_seen, str(sorted(cv_seen)))
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(1200)
+        cv_gone = pg.evaluate("({ page: __pp.page(), hidden: document.getElementById('cv').hidden, open: document.body.classList.contains('screen-open'), yaw: __pp.info().yaw })")
+        check('T21 Esc closes the reader and the view comes back (the same yaw, the same lens as before)', cv_gone['page']['screen'] is None and cv_gone['hidden'] and not cv_gone['open'] and abs(cv_gone['yaw'] - cv_yaw) < 1.5 and abs(cv_gone['page']['fov'] - cv_fov0) < 0.6, f"yaw {cv_gone['yaw']} vs {cv_yaw}, fov {cv_gone['page']['fov']} vs {cv_fov0}")
+
+        # Open it again (it opens as often as it is asked), close with the X, then once more and close with a click outside the box.
+        for cv_how in ('the X', 'a click outside'):
+            if pg.is_visible('#go'):
+                pg.click('#go')
+                pg.wait_for_timeout(400)
+            for _ in range(3):
+                pg.evaluate(cv_aim)
+            pg.mouse.move(720, 450)
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.wait_for_timeout(1700)
+            cv_reopen = pg.evaluate('__pp.page()')
+            if cv_how == 'the X':
+                pg.click('#cv-close')
+            else:
+                pg.mouse.click(40, 450)
+            pg.wait_for_timeout(1200)
+            cv_after = pg.evaluate("({ screen: __pp.page().screen, hidden: document.getElementById('cv').hidden })")
+            check(f'T21 it opens again, and {cv_how} puts it away', cv_reopen['screen'] == 'cv' and cv_reopen['shown'] and cv_after['screen'] is None and cv_after['hidden'], f"{cv_reopen['screen']}, {cv_after}")
+        check('T21 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # Its look in each theme: the text reads (4.5 to 1), the bar is light in the light theme and dark in the dark one, and every kind of control shows a solid 3 px ring
+        # when reached by Tab that stands out (3 to 1) from what is round it: the zoom in and Download and close buttons, the reader itself, and a link over the page.
+        for cv_scheme in ('light', 'dark'):
+            ctx, pg, logs = fresh(browser, 1440, 810, init=NO_LOCK, scheme=cv_scheme)
+            for _ in range(3):
+                pg.evaluate(cv_aim)
+            pg.mouse.move(720, 405)
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.wait_for_timeout(1700)
+            cv_c = pg.evaluate(CV_COLOURS)
+            check(f'T21 ({cv_scheme}) the text of the toolbar reads: 4.5 to 1 or better', min(cv_c['name'], cv_c['page'], cv_c['zoom'], cv_c['chip'], cv_c['download']) >= 4.5, str(cv_c))
+            check(f'T21 ({cv_scheme}) the bar is {"light" if cv_scheme == "light" else "dark"}', (cv_c['bar'] > 0.7) if cv_scheme == 'light' else (cv_c['bar'] < 0.1), str(cv_c['bar']))
+            cv_rings = {}
+            for _ in range(10):
+                pg.keyboard.press('Tab')
+                cv_r = pg.evaluate(CV_RING)
+                cv_rings[cv_r['name']] = cv_r
+            cv_want = {'cv-pane', 'cv-plus', 'cv-download', 'cv-close'} | ({'link'} if cv_at['links'] else set())
+            check(f'T21 ({cv_scheme}) Tab reaches the reader, zoom in, Download, close and the link over the page', cv_want <= set(cv_rings), str(sorted(cv_rings)))
+            check(f'T21 ({cv_scheme}) each shows a solid 3 px ring that stands out 3 to 1 from what is round it', all(r['style'] == 'solid' and r['width'] == '3px' and r['ratio'] >= 3 for r in cv_rings.values()), str({k: (r['style'], r['width'], r['ratio']) for k, r in cv_rings.items()}))
+            check(f'T21 ({cv_scheme}) no console errors or warnings', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
+        # Where the folder is while the reader is open, by the width of the window: with room beside the reader (1920 by 1080) the whole folder is seen in the gap; at a
+        # mid width (1000 by 700, a laptop window with room for no gap) the view is the usual close-up and the whole folder is under the reader, no sliver of it beside it.
+        for cv_w, cv_h, cv_where in ((1920, 1080, 'beside'), (1000, 700, 'under')):
+            ctx, pg, logs = fresh(browser, cv_w, cv_h, init=NO_LOCK)
+            for _ in range(3):
+                pg.evaluate(cv_aim)
+            pg.mouse.move(cv_w // 2, cv_h // 2)
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.wait_for_timeout(1700)
+            cv_mid = pg.evaluate("(() => { const b = document.querySelector('#cvbox').getBoundingClientRect(); return { screen: __pp.page().screen, box: __pp.cv().box, left: b.left, right: b.right }; })()")
+            if cv_where == 'beside':
+                cv_fit = cv_mid['box'][0] >= 0 and cv_mid['box'][2] <= cv_mid['left'] + 4 and cv_mid['box'][1] >= 0 and cv_mid['box'][3] <= cv_h
+            else:
+                cv_fit = cv_mid['left'] <= cv_mid['box'][0] and cv_mid['box'][2] <= cv_mid['right']
+            check(f'T21 at {cv_w} by {cv_h} the reader opens and the whole folder is {"in the gap beside it" if cv_where == "beside" else "under it, no sliver of it beside the reader"}', cv_mid['screen'] == 'cv' and cv_fit, str(cv_mid))
+            check(f'T21 no console errors or warnings at {cv_w} by {cv_h}', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
+        # A phone: the reader fits the screen, nothing scrolls the page sideways, and every control is still 48 px.
+        ctx, pg, logs = fresh(browser, 390, 844, init=NO_LOCK)
+        for _ in range(3):
+            pg.evaluate(cv_aim)
+        pg.mouse.move(195, 422)
+        pg.evaluate('__pp.step(1/60)')
+        pg.mouse.down()
+        pg.mouse.up()
+        pg.wait_for_timeout(1700)
+        cv_ph = pg.evaluate("""() => {
+          const q = (s) => document.querySelector(s), r = (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+          return { screen: __pp.page().screen, doc: [document.documentElement.scrollWidth, innerWidth], box: r(q('#cvbox')), bar: r(q('.cvbar')), pane: r(q('#cv-pane')),
+            controls: ['#cv-minus', '#cv-plus', '#cv-download', '#cv-close'].map((s) => r(q(s))), pic: r(q('.cvpage img')) };
+        }""")
+        cv_in = all(b['x'] >= 0 and b['x'] + b['w'] <= 390 and b['w'] >= 47.5 and b['h'] >= 47.5 for b in cv_ph['controls'])
+        check('T21 on a phone the reader is up, the page does not scroll sideways, and every control is inside the screen and 48 px', cv_ph['screen'] == 'cv' and cv_ph['doc'][0] <= cv_ph['doc'][1] and cv_in, str(cv_ph['controls'])[:200])
+        check('T21 on a phone the toolbar takes two rows (not three) and the page gets most of the height', cv_ph['bar']['h'] < 140 and cv_ph['pane']['h'] > 500, f"bar {cv_ph['bar']['h']:.0f}, pane {cv_ph['pane']['h']:.0f}")
+        check('T21 on a phone the page is as wide as the pane (fit width)', cv_ph['pane']['w'] - 40 <= cv_ph['pic']['w'] <= cv_ph['pane']['w'], f"{cv_ph['pic']['w']:.0f} of {cv_ph['pane']['w']:.0f}")
+        check('T21 no console errors or warnings on the phone', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    if wants('T22'):
+        # A CV of more than one page. His is a single page, so the page counter ("Page k of n", following the scroll) and the stand-in's own marks have nothing to read in the real
+        # build: a scratch copy of the sources is built with the two-page stand-in that tools/cv.py --placeholder makes, and read in the reader the way T21 reads the real one.
+        # Failures are checks, never exceptions.
+        if not os.path.isdir(os.path.join(ROOT, 'node_modules')) or shutil.which('uv') is None:
+            print('note: T22 skipped (there is no node_modules, or no uv)')
+        else:
+            work = os.path.join(ROOT, 'tests', 'shots', 'cv-two-pages')  # tests/shots is not tracked
+            built_ok, why = True, ''
+            try:
+                os.makedirs(work, exist_ok=True)
+                shutil.copytree(os.path.join(ROOT, 'src'), os.path.join(work, 'src'), dirs_exist_ok=True)
+                shutil.copy(os.path.join(ROOT, 'build.mjs'), work)
+                if not os.path.islink(os.path.join(work, 'node_modules')):
+                    os.symlink(os.path.join(ROOT, 'node_modules'), os.path.join(work, 'node_modules'))
+                made = subprocess.run(['uv', 'run', '--quiet', '--with', 'pymupdf', '--with', 'pillow', 'python', '-I', os.path.join(ROOT, 'tools', 'cv.py'), '--placeholder', os.path.join(work, 'src')],
+                                      cwd=ROOT, capture_output=True, text=True)
+                done = subprocess.run(['node', 'build.mjs'], cwd=work, capture_output=True, text=True) if made.returncode == 0 else made
+                built_ok = made.returncode == 0 and done.returncode == 0 and os.path.exists(os.path.join(work, 'dist', 'cv', 'page-2.webp'))
+                why = (made.stderr + done.stderr)[-200:]
+            except OSError as err:
+                built_ok, why = False, str(err)
+            check('T22 the page builds from a scratch copy of the sources with the two-page stand-in CV', built_ok, why)
+            if built_ok:
+                ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html'))
+                cv2 = pg.evaluate('__pp.cv()')
+                aim2 = f"(() => {{ const a = __pp.aimAt({cv2['at'][0]}, {cv2['at'][1]}, {cv2['at'][2]}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()"
+                for _ in range(3):
+                    pg.evaluate(aim2)
+                pg.mouse.move(720, 450)
+                pg.evaluate('__pp.step(1/60)')
+                pg.mouse.down()
+                pg.mouse.up()
+                pg.wait_for_timeout(1700)
+                st = pg.evaluate("""() => ({ screen: __pp.page().screen, shown: __pp.page().shown, count: document.querySelectorAll('.cvpage').length, pg: document.querySelector('#cv-page').textContent,
+                  sr: document.querySelector('.cvpage .sr').textContent, links: [...document.querySelectorAll('.cvpage .cvlink')].map((a) => a.href) })""")
+                check('T22 the build carries the stand-in: marked as the placeholder, with two pages', cv2['placeholder'] is True and cv2['pages'] == 2, str(cv2['pages']))
+                check('T22 the reader opens on it and the toolbar says Page 1 of 2', st['screen'] == 'cv' and st['shown'] and st['count'] == 2 and st['pg'] == 'Page 1 of 2', str(st))
+                cv_pages_follow(pg, 2, 'T22')
+                check('T22 the stand-in says it is one (nothing of a real CV is on the page)', 'placeholder' in st['sr'].lower(), st['sr'][:60])
+                check('T22 and it has its one link, to the site, over the first page', st['links'] == ['https://vatsalunadkat.github.io/'], str(st['links']))
+                check('T22 no console errors or warnings', not logs, '; '.join(logs[:3]))
+                ctx.close()
 
     browser.close()
 

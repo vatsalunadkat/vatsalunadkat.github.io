@@ -878,6 +878,29 @@ export function buildInterior(car, env) {
   gloveHit.userData.part = 'glovebox';
   body.add(gloveHit);
 
+  // The CV: a paper folder lying on the dash slope on her side, right of the two vents. A click on it opens the reader (src/cv.js). It has a
+  // paint of its own (like the glove lid), so that the hover can light it, and a hit volume that sits where it does.
+  const cvMats = { paint: mats.paint.clone() };
+  cvMats.paint.map = null; // paper: no worn-paint grain (the kit divides its colours by the grain's mean, so the material takes it back)
+  cvMats.paint.color.multiplyScalar(PLAIN);
+  const cvAt = V(0.545, slopeY(-0.355) + 0.004, -0.355);
+  const cvQ = tilt.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, deg(-9), 0)));
+  const cvKit = kit(rand);
+  const onCv = (dx, h, dz) => V(dx, h, dz).applyQuaternion(cvQ).add(cvAt).toArray();
+  cvKit.add(chamfer(0.236, 0.007, 0.168, 0.003), '#caa35c', { at: onCv(0, 0.0035, 0), quat: cvQ, edge: true }); // the back cover
+  cvKit.add(chamfer(0.216, 0.004, 0.156, 0.0012), '#f3eddc', { at: onCv(0.002, 0.0085, -0.003), quat: cvQ }); // the sheets
+  cvKit.add(chamfer(0.236, 0.005, 0.148, 0.003), '#dcb86d', { at: onCv(0, 0.0125, 0.01), quat: cvQ, edge: true }); // the front cover
+  cvKit.add(chamfer(0.072, 0.005, 0.02, 0.002), '#dcb86d', { at: onCv(-0.07, 0.0125, -0.074), quat: cvQ, edge: true }); // the tab on its far edge
+  cvKit.add(chamfer(0.092, 0.002, 0.036, 0.001), '#f6f3ea', { at: onCv(-0.04, 0.0158, 0.03), quat: cvQ }); // the label
+  cvKit.add(chamfer(0.092, 0.0024, 0.006, 0.0008), '#d42a1f', { at: onCv(-0.04, 0.0166, 0.0405), quat: cvQ }); // its red stripe
+  cvKit.build(body, { paint: cvMats.paint, metal: mats.metal, line: mats.line });
+  const cvHit = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.05, 0.185), new THREE.MeshBasicMaterial());
+  cvHit.quaternion.copy(cvQ);
+  cvHit.position.set(...onCv(0, 0.02, 0));
+  cvHit.layers.set(HIT_LAYER);
+  cvHit.userData.part = 'cv';
+  body.add(cvHit);
+
   // The pod's two small round parts in picture 6: a red lamp up beside the oil gauge, and a blank black button between the big dials.
   const LAMP = { x: -0.199, y: 0.902 };
   cabin.add(cyl(0.0135, 0.01, 14), C.black, { at: [LAMP.x, LAMP.y, GZ + 0.003], rot: [90, 0, 0] });
@@ -977,6 +1000,6 @@ export function buildInterior(car, env) {
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, mirrors: { makeup, rear },
-    glove, gloveHit, gloveMats, pod, arcade,
+    glove, gloveHit, gloveMats, cvHit, cvMats, pod, arcade,
   };
 }

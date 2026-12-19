@@ -7,6 +7,7 @@ import { buildDrive } from './drive.js';
 import { buildInterior } from './interior.js';
 import { buildDriver, buildPassenger } from './people.js';
 import { buildLook } from './look.js';
+import { buildCv } from './cv.js';
 import { buildScreens } from './screens.js';
 import { buildShelf } from './shelf.js';
 import { LINKS } from './links.js';
@@ -137,9 +138,28 @@ async function run(renderer) {
     driver.person.glassesPoint.getWorldPosition(glassesAt).project(cam);
     return glassesAt.z > 1 ? null : [(glassesAt.x * 0.5 + 0.5) * innerWidth, (-glassesAt.y * 0.5 + 0.5) * innerHeight];
   }
+  // Where the CV folder is on the screen (px), seen from the camera in use: its middle, and the box round its hit volume (left, top, right, bottom).
+  const folderAt = new THREE.Vector3();
+  function folderPx() {
+    const cam = look.camera();
+    const { width, height, depth } = interior.cvHit.geometry.parameters;
+    interior.cvHit.updateWorldMatrix(true, false);
+    cam.updateMatrixWorld(true);
+    const at = (x, y, z) => interior.cvHit.localToWorld(folderAt.set(x, y, z)).project(cam);
+    const xs = [];
+    const ys = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const p = at((sx * width) / 2, (sy * height) / 2, (sz * depth) / 2);
+      xs.push((p.x * 0.5 + 0.5) * innerWidth);
+      ys.push((-p.y * 0.5 + 0.5) * innerHeight);
+    }
+    const mid = at(0, 0, 0);
+    return { px: [(mid.x * 0.5 + 0.5) * innerWidth, (-mid.y * 0.5 + 0.5) * innerHeight].map(Math.round), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round) };
+  }
   const screens = buildScreens({ root: document.getElementById('screens'), project: glassesPx, onClose: (o) => look.closePage(o), onTab: () => look.reframe() });
   const shelf = buildShelf({ root: document.getElementById('shelf'), onClose: (o) => look.closePage(o) });
-  look.attach(screens, shelf);
+  const cv = buildCv({ root: document.getElementById('cv'), onClose: (o) => look.closePage(o) });
+  look.attach(screens, shelf, cv);
   const baked = bakeStatic(car.body);
   const post = buildPost(renderer, scene, STYLE, look.eyes);
   const drive = buildDrive(SPEED);
@@ -393,10 +413,10 @@ async function run(renderer) {
     },
     pile: () => passenger.book.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), // where the pile in her lap is, in car-body space (m)
     // The page that is open ('about' or null), its tab, and the driver's hit volumes (where a click lands on him).
-    // The page that is open (null, 'about' or 'projects'), whether it is up, the About tab, the lens, the open book (its id) and the one in the middle of the shelf, and how far the pile is lifted (0 to 1).
+    // The page that is open (null, 'about', 'projects' or 'cv'), whether it is up, the About tab, the lens, the open book (its id) and the one in the middle of the shelf, how far the pile is lifted (0 to 1), and the CV's zoom.
     page: () => ({
-      screen: look.state.screen, shown: (look.state.screen === 'projects' ? shelf : screens).isOpen(), tab: screens.tab(), fov: Math.round(look.eyes.fov * 10) / 10,
-      book: shelf.book(), shelf: shelf.index(), lift: Math.round(passenger.lifted() * 1000) / 1000, reach: Math.round(passenger.reach() * 1e5) / 1e5,
+      screen: look.state.screen, shown: ({ projects: shelf, cv }[look.state.screen] ?? screens).isOpen(), tab: screens.tab(), fov: Math.round(look.eyes.fov * 10) / 10,
+      book: shelf.book(), shelf: shelf.index(), zoom: cv.zoom(), lift: Math.round(passenger.lifted() * 1000) / 1000, reach: Math.round(passenger.reach() * 1e5) / 1e5,
     }),
     // Where the corner of his glasses is on the screen (px).
     glasses: () => glassesPx()?.map(Math.round) ?? null,
@@ -407,6 +427,8 @@ async function run(renderer) {
       const d = new THREE.Vector3(x, y, z).sub(car.body.worldToLocal(look.eyes.getWorldPosition(new THREE.Vector3())));
       return [THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)), THREE.MathUtils.radToDeg(Math.atan2(d.y, Math.hypot(d.x, d.z)))];
     },
+    // The CV folder on the dash: where its hit volume is (car-body space, m) and where its middle is on the screen (px), the page and link counts and whether it is the placeholder.
+    cv: () => ({ at: interior.cvHit.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), ...folderPx(), pages: cv.pages, links: cv.links, placeholder: cv.placeholder }),
     // The glove box lid: how far it is open (0 to 1), where its hinge is, and the box round every drawn vertex of the lid, in car-body space (m).
     glove() {
       car.body.updateWorldMatrix(true, true);

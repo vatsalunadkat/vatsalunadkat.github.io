@@ -169,3 +169,39 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
   .x.round{right:8px;top:8px}
 }
 @media (prefers-reduced-motion:reduce){.book,.book.far,.book:not([aria-current="true"]){transition:none}}
+
+/* The CV reader: a centred panel with a toolbar, and the pages as pictures in a pane that scrolls both ways when zoomed in. */
+#cv{position:fixed;inset:0;z-index:5;pointer-events:none}
+#cv[hidden]{display:none}
+#cv .scrim{position:absolute;inset:0;pointer-events:auto;background:rgba(42,34,56,.3)}
+#cvbox{--zoom:1;position:absolute;left:50%;top:max(7.4vh,48px);bottom:7.4vh;width:min(820px,calc(100vw - 16px));transform:translateX(-50%);pointer-events:auto;display:grid;grid-template-rows:auto minmax(0,1fr);
+  background:var(--bg);border:2px solid var(--edge);border-radius:22px;box-shadow:var(--float)}
+#cvbox:focus{outline:none}
+.cvtab{position:absolute;left:0;top:-36px;height:38px;padding:0 20px;display:flex;align-items:center;border:2px solid var(--edge);border-bottom:0;border-radius:16px 16px 0 0;background:var(--kbg);color:var(--kfg);font:800 15px/1 var(--rounded)}
+.cvbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px 10px 18px;border-bottom:2px solid var(--edge);background:var(--panel);border-radius:20px 20px 0 0}
+.cvname{margin:0;flex:1 1 11em;min-width:0;font-size:16px;line-height:1.3;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cvpg{margin:0;font-weight:700;color:var(--mut)}
+.cvzoom{display:flex;align-items:center;gap:8px}
+.cvlabel{min-width:5.5em;text-align:center;font-weight:700;color:var(--mut)}
+.cvbtn{flex:none;width:48px;height:48px;padding:0;border-radius:50%;display:grid;place-items:center;cursor:pointer}
+.cvbtn:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
+.cvbtn:disabled{opacity:.45;cursor:default}
+.cvbtn svg,#cv-download svg{width:20px;height:20px;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#cv-download svg{margin-right:8px}
+.cvpane{overflow:auto;padding:16px;background:var(--line);border-radius:0 0 20px 20px;overscroll-behavior:contain}
+.cvpane:focus-visible{outline:3px solid var(--chk);outline-offset:-6px}
+.cvpage{width:calc(100% * var(--zoom));margin:0 0 16px;background:#fff;border:2px solid var(--edge);box-shadow:0 4px 0 var(--edge)}
+.cvpage{position:relative}
+.cvpage img{display:block;width:100%;height:auto}
+.cvlink{position:absolute;border-radius:3px}
+.cvlink:hover{background:rgba(42,34,56,.08)}
+.cvlink:focus-visible{outline:3px solid #2a48a0;outline-offset:1px} /* the page is white in both themes: the ring is the dark blue of the light theme */
+@media (max-width:899px),(max-aspect-ratio:5/4){
+  #cvbox{top:max(5vh,48px);bottom:8px}
+  .cvbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;padding:10px 10px 10px 14px}
+  .cvname{grid-area:1/1}.cvpg{grid-area:1/2}#cv-close{grid-area:1/3}.cvzoom{grid-area:2/1/2/3}#cv-download{grid-area:2/3;justify-self:end}
+  #cv-download{width:48px;padding:0;border-radius:50%}
+  #cv-download svg{margin:0}
+  .dltext{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} /* Download is the icon alone on a phone; its name stays */
+  .cvpane{padding:10px}
+}

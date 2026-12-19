@@ -98,6 +98,24 @@ body:has(#go[aria-busy]) #c{pointer-events:none} /* a click on the scene does no
     <article id="sh-book" class="open" hidden><div class="pages"></div></article>
   </section>
 </div>
+<div id="cv" hidden>
+  <div class="scrim"></div>
+  <section id="cvbox" role="dialog" aria-modal="true" aria-labelledby="cv-title" tabindex="-1">
+    <span class="cvtab" aria-hidden="true">CV</span>
+    <header class="cvbar">
+      <h1 id="cv-title" class="cvname"><span class="sr">His CV: </span><span id="cv-name"></span></h1>
+      <p id="cv-page" class="cvpg"></p>
+      <div class="cvzoom" role="group" aria-label="Zoom">
+        <button id="cv-minus" class="cvbtn plain" type="button" aria-label="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg></button>
+        <span id="cv-zoom" class="cvlabel" role="status"></span>
+        <button id="cv-plus" class="cvbtn plain" type="button" aria-label="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg></button>
+      </div>
+      <a id="cv-download" class="btn plain" href="#"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-3.5L10 13.5l4-4M4 16.5h12"/></svg><span class="dltext">Download</span></a>
+      <button id="cv-close" class="cvbtn plain" type="button" aria-label="Close the CV"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16"/></svg></button>
+    </header>
+    <div id="cv-pane" class="cvpane" tabindex="0" role="region"></div>
+  </section>
+</div>
 <section id="card" class="card" aria-labelledby="card-h">
   <h1 id="card-h">Ride along with Vatsal</h1>
   <p id="card-p">Move the mouse to look around, then click what catches your eye.</p>
