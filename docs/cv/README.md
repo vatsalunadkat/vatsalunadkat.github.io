@@ -6,7 +6,8 @@ This public copy has no e-mail address and no phone number, on purpose: the CV o
 
 ## To change the CV
 
-1. Edit `main.tex`, and keep it free of an e-mail address and a phone number (`tests/cv.mjs` fails if either reaches the site).
+1. Edit `main.tex`, and keep it free of an e-mail address and a phone number: `node tests/cv.mjs` fails if either is in `main.tex` or in the files the site serves (the PDF's text, metadata and links too).
+   No CI step runs it (the owner ruled that the node tests stay local), so run it yourself before the pull request.
 2. Build the PDF: `xelatex main.tex` with Calibri installed.
    Calibri is not on every machine: Carlito has the same metrics and the same look, so a build with `\setmainfont{Carlito}` on a Mac without Office is a faithful stand-in.
    (The PDF now on the site was built that way, with `tectonic`, on 2026-12-19.)

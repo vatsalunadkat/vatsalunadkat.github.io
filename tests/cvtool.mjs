@@ -3,7 +3,8 @@
 // tools/cv.py, run for real in a folder of its own under the system's temp folder (nothing in the repository is touched; the folders are left to the system to clear):
 //   - a run that stops (a stray file in cv/, a rotated page, a cropped page) changes nothing: no file is written, replaced or created, and the old data stays as it was;
 //   - a Finder's .DS_Store is not a stray file; a page of an earlier CV is;
-//   - only web and mail links of a PDF become boxes over the picture, in the place the PDF put them.
+//   - only web and mail links of a PDF become boxes over the picture, in the place the PDF put them;
+//   - the marked stand-in (--placeholder) that tests/e2e.py T22 builds a page from, to read a CV of more than one page: two pages, one link, to the site's own address, nothing of his.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -53,6 +54,20 @@ ok(made.status === 0 && existsSync(join(work, 'cropped.pdf')), `the test PDFs ar
 const src = join(work, 'a', 'src');
 let r = tool('--placeholder', src);
 ok(r.status === 0 && existsSync(join(src, 'cv.data.js')), `a first run writes the files: ${r.stderr}`);
+// What the stand-in is: marked as one, two pages (so that the page counter has something to count), and one link on the first page, to the site's own address and in the place
+// the tool was told (72, 198 to 212, 214 pt of a 612 by 792 pt page), so that the link boxes are drawn and tested; nothing of his, no address, no mail or LinkedIn or GitHub link.
+const standData = readFileSync(join(src, 'cv.data.js'), 'utf8');
+const stand = JSON.parse(standData.slice(standData.indexOf('{'), standData.lastIndexOf('}') + 1));
+const SITE_URL = 'https://vatsalunadkat.github.io/';
+const near = (a, b) => Math.abs(a - b) < 0.0006;
+ok(stand.placeholder === true && stand.pages.length === 2 && /placeholder/i.test(stand.pages[0].text), 'the stand-in says it is one and has two pages');
+const [lk] = stand.pages[0].links;
+ok(stand.pages[0].links.length === 1 && stand.pages[1].links.length === 0 && lk.uri === SITE_URL, 'it has one link, to the site, on page 1');
+ok(near(lk.x, 72 / 612) && near(lk.y, 198 / 792) && near(lk.w, 140 / 612) && near(lk.h, 16 / 792), `the link box is where the link was placed: ${lk.x}, ${lk.y}, ${lk.w}, ${lk.h}`);
+const standPdf = readFileSync(join(src, 'cv', 'vatsal-unadkat-cv.pdf')).toString('latin1');
+const uris = [...standPdf.matchAll(/\/URI\s*\(([^)]*)\)/g)].map((m) => m[1]);
+ok(uris.length === 1 && uris[0] === SITE_URL, `the PDF's one link is the site's own address: ${uris}`);
+ok(!/[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(standData + standPdf) && !/mailto:|linkedin|github\.com|gmail/i.test(standData + standPdf), 'the stand-in has no address and no link to anything of his');
 writeFileSync(join(src, 'cv', 'page-1.webp'), 'old picture');
 writeFileSync(join(src, 'cv.data.js'), 'old data');
 

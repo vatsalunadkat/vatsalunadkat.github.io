@@ -1,8 +1,9 @@
-// Run:  node tests/cv.mjs      (no browser)
+// Run:  node tests/cv.mjs      (no browser; needs `uv`, which fetches pymupdf the first time, as tests/cvtool.mjs does)
 //
 // The CV reader's data and its zoom steps (src/cv.data.js, src/cv.js). The repository carries the owner's real CV, which he approved for the site on 2026-12-19
 // without his e-mail address and phone number (its source is docs/cv/main.tex); the guard below fails if either reaches the public files.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile, readdir, stat } from 'node:fs/promises';
 const { CV } = await import('../src/cv.data.js');
 const { ZOOMS, zoomStep, zoomLabel, linkOk, linkBox, linkName, pageAt } = await import('../src/cv.js');
@@ -35,33 +36,42 @@ if (built) ok(JSON.stringify(built.map((f) => `cv/${f}`).sort()) === JSON.string
 const pdf = await readFile(`src/${CV.file}`);
 ok(pdf.subarray(0, 5).toString() === '%PDF-', 'the download is a PDF');
 
-// While it is the placeholder it says so, and holds no address, no number and nothing of the real CV.
-if (CV.placeholder) {
-  const raw = pdf.toString('latin1');
-  const all = JSON.stringify(CV) + raw;
-  // One link, to the site's own address, so that the reader's link boxes are drawn (and tested) with the placeholder; nothing of his.
-  const SITE_URL = 'https://vatsalunadkat.github.io/';
-  const uris = [...raw.matchAll(/\/URI\s*\(([^)]*)\)/g)].map((m) => m[1]);
-  ok(uris.length === 1 && uris[0] === SITE_URL, `the PDF's one link is the site's own address: ${uris}`);
-  ok(!/[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(all) && !/mailto:|linkedin|github\.com|gmail/i.test(all), 'the placeholder has no address and no link to anything of his');
-  // The box the tool wrote is where the tool was told to put the link: tools/cv.py places it at (72, 198) to (212, 214) pt of a 612 by 792 pt page.
-  const [lk] = CV.pages[0].links;
-  const near = (a, b) => Math.abs(a - b) < 0.0006;
-  ok(CV.pages[0].links.length === 1 && CV.pages.slice(1).every((p) => p.links.length === 0) && lk.uri === SITE_URL, 'the data has that one link, on page 1');
-  ok(near(lk.x, 72 / 612) && near(lk.y, 198 / 792) && near(lk.w, 140 / 612) && near(lk.h, 16 / 792), `the link box is where the link was placed: ${lk.x}, ${lk.y}, ${lk.w}, ${lk.h}`);
-  ok(/placeholder/i.test(CV.pages[0].text), 'the placeholder says it is one');
-} else {
-  // His real CV is public: the owner's yes was for a copy without his e-mail address and phone number, so neither may be anywhere in the data, the text or the PDF,
-  // and the only links are the two he lists (LinkedIn and GitHub).
-  const all = JSON.stringify(CV) + pdf.toString('latin1');
-  ok(!/[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(all) && !/mailto:|gmail/i.test(all), 'the CV carries no e-mail address and no mail link');
-  ok(!/\+\d[\d ()-]{7,}|\b\d{3}[ -]\d{3}[ -]\d{3,}|\btel:/i.test(all), 'the CV carries no phone number');
-  const uris = CV.pages.flatMap((p) => p.links.map((l) => l.uri));
-  ok(uris.length === 2 && uris.every((u) => /^https:\/\/www\.(linkedin\.com\/in|github\.com)\/vatsalunadkat$/.test(u)), `its links are his LinkedIn and GitHub: ${uris}`);
-  ok(!/placeholder/i.test(CV.pages.map((p) => p.text).join(' ')), 'it does not say it is the placeholder');
-  const tex = await readFile('docs/cv/main.tex', 'utf8');
-  ok(!/[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(tex) && !/mailto:|gmail/i.test(tex), 'docs/cv/main.tex, the public source, carries no e-mail address either');
+// His real CV is public. The owner's yes was for a copy without his e-mail address and phone number, so neither may be anywhere a visitor or a reader of the repository can
+// find it: the data and the text of each page, the PDF (its text, its Info dictionary and XMP, every dictionary in it, also those packed into compressed object streams,
+// and the address of every link), and the public source docs/cv/main.tex. A PDF made by LaTeX is compressed, so a search of its raw bytes sees none of that: tests/cvpdf.py
+// reads it with pymupdf. No CI step runs these node tests (the owner ruled on 2026-12-15 that tests stay local), so run this before a pull request that touches the CV.
+const EMAIL = /[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i;
+const MAIL_OR_TEL = /mailto:|tel:|gmail/i;
+// A phone number: nine digits or more in a run, one or two spaces, dots, dashes or brackets allowed between them, with or without a plus (070-123 45 67, 98765 43210, +46 70 123 45 67, 08-123 456 78).
+const PHONE = /(?<![\w.])\+?\d(?:[ ().-]{0,2}\d){8,}(?![\w])/;
+const LOCAL_PATH = /\/Users\/|\/home\/|\b[A-Za-z]:\\/; // the machine that built the PDF
+ok(['070-123 45 67', '98765 43210', '+46 70 123 45 67', '08-123 456 78', '0701234567', '(070) 123 45 67'].every((n) => PHONE.test(n)), 'the phone pattern finds the usual ways to write a number');
+ok(!PHONE.test('Sept 2024 -- Aug 2025, 15,000+ users, 95% quality, 13 Jan 2023, Nov 2020 -- June 2021'), 'and not dates, years or counts');
+
+const run = spawnSync('uv', ['run', '--quiet', '--with', 'pymupdf', 'python', '-I', 'tests/cvpdf.py', `src/${CV.file}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+ok(run.status === 0, `tests/cvpdf.py reads the PDF (needs uv): ${run.stderr.slice(0, 200)}`);
+const info = JSON.parse(run.stdout);
+const tex = await readFile('docs/cv/main.tex', 'utf8');
+const readable = {
+  'the page text in src/cv.data.js': CV.pages.map((p) => p.text).join('\n'),
+  'the text of the PDF': info.pages.join('\n'),
+  'the PDF metadata': Object.entries(info.metadata).filter(([k]) => !/date/i.test(k)).map(([k, v]) => `${k}: ${v}`).join('\n'),
+  'the addresses of the PDF links': info.links.map((l) => `${l.uri} ${l.file}`).join('\n'),
+  'docs/cv/main.tex': tex,
+};
+const everything = { ...readable, 'the data in src/cv.data.js': JSON.stringify(CV), 'the XMP of the PDF': info.xmp, 'every object in the PDF': info.objects.join('\n') };
+for (const [where, s] of Object.entries(everything)) {
+  ok(!EMAIL.test(s) && !MAIL_OR_TEL.test(s), `no e-mail address, mail link or tel link in ${where}`);
+  ok(!LOCAL_PATH.test(s), `no path of the machine that built it in ${where}`);
 }
+for (const [where, s] of Object.entries(readable)) ok(!PHONE.test(s), `no phone number in ${where}`);
+ok(!info.metadata.author && info.embedded.length === 0, `the PDF names no author and carries no embedded file: ${JSON.stringify(info.metadata)}`);
+// The links of the PDF itself (not only the boxes the tool copied into the data): his LinkedIn and GitHub, and nothing else.
+const LINKS = /^https:\/\/www\.(linkedin\.com\/in|github\.com)\/vatsalunadkat$/;
+ok(info.links.length === 2 && info.links.every((l) => l.kind === 2 && LINKS.test(l.uri)), `the PDF's own links are his LinkedIn and GitHub: ${JSON.stringify(info.links)}`);
+const uris = CV.pages.flatMap((p) => p.links.map((l) => l.uri));
+ok(uris.length === 2 && uris.every((u) => LINKS.test(u)), `the link boxes in the data are those two: ${uris}`);
+ok(!/placeholder/i.test(CV.pages.map((p) => p.text).join(' ')), 'it does not say it is the placeholder');
 ok(!JSON.stringify(CV).includes('\u2014'), 'no em dash in the text');
 
 // The zoom: fit the width, then in steps; the buttons stop at both ends; the label says what it is.

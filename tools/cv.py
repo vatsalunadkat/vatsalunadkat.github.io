@@ -25,7 +25,7 @@ from PIL import Image
 PDF_NAME = 'vatsal-unadkat-cv.pdf'
 WIDTH = 1500  # px across a page: sharp when the reader zooms to 200 percent on a phone
 SITE = 'https://vatsalunadkat.github.io/'
-PLACEHOLDER_LINK = pymupdf.Rect(72, 198, 212, 214)  # pt on a 612 x 792 page: where the placeholder's one link sits (tests/cv.mjs checks the box against it)
+PLACEHOLDER_LINK = pymupdf.Rect(72, 198, 212, 214)  # pt on a 612 x 792 page: where the placeholder's one link sits (tests/cvtool.mjs checks the box against it)
 LINK_OK = re.compile(r'^(https?:|mailto:)', re.I)  # the reader draws web and mail links only
 
 

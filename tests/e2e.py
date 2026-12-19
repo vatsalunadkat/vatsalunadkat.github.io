@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T20, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T22, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -96,6 +96,20 @@ def corr(a, b):
 
 def info(pg):
     return pg.evaluate('__pp.info()')
+
+
+def cv_pages_follow(pg, n, tag):
+    """In the open CV reader: bring each page to the top and read what the toolbar names, then go back to the top. Two checks, named with `tag`."""
+    names = []
+    for k in range(n):
+        pg.evaluate(f"(() => {{ const p = document.querySelector('#cv-pane'), a = document.querySelectorAll('.cvpage')[{k}]; p.scrollTo(0, p.scrollTop + a.getBoundingClientRect().top - p.getBoundingClientRect().top); }})()")
+        pg.wait_for_timeout(150)
+        names.append(pg.inner_text('#cv-page'))
+    pg.wait_for_function(f"document.querySelectorAll('.cvpage img')[{n - 1}].naturalWidth > 0", timeout=10000)
+    check(f'{tag} the page count follows the scrolling: each page, brought to the top, is the one the toolbar names', names == [f'Page {k + 1} of {n}' for k in range(n)], str(names))
+    pg.evaluate("document.querySelector('#cv-pane').scrollTo(0, 0)")
+    pg.wait_for_timeout(150)
+    check(f'{tag} and back at the top it says Page 1 again', pg.inner_text('#cv-page') == f'Page 1 of {n}', pg.inner_text('#cv-page'))
 
 
 def sky_share(png):
@@ -279,8 +293,8 @@ def wants(t):
 NO_LOCK = "HTMLCanvasElement.prototype.requestPointerLock = function () { return Promise.reject(new Error('no')); };"
 
 
-def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference'):
-    """A page at the given size and colour setting, past the loader and the start card, looking."""
+def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference', url=None):
+    """A page at the given size and colour setting, past the loader and the start card, looking. `url`: another build than dist/index.html."""
     ctx = browser.new_context(viewport={'width': w, 'height': h}, color_scheme=scheme, reduced_motion=reduced)
     if init:
         ctx.add_init_script(init)
@@ -288,7 +302,7 @@ def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference'):
     logs = []
     pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
     pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
-    pg.goto(URL)
+    pg.goto(url or URL)
     pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
     pg.wait_for_timeout(500)
     pg.click('#go')
@@ -2230,8 +2244,8 @@ def run(p):
 
     if wants('T21'):
         # The CV: a paper folder on the dash, on her side. Point at it and it lights and says so; click it and the reader opens over the view (the file name, the page
-        # count, zoom out and in, Download, close); Esc, the X and a click outside put it away and the view comes back. Whatever CV the build carries (his real one, or the
-        # stand-in tools/cv.py --placeholder makes) is read from the page, so the same checks hold for both.
+        # count, zoom out and in, Download, close); Esc, the X and a click outside put it away and the view comes back. Whatever CV the build carries is read from the page, so a CV of
+        # more than one page would be read too; his real one is a single page, and T22 reads the two-page stand-in tools/cv.py --placeholder makes.
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
         cv_at = pg.evaluate('__pp.cv()')
         cv_n = cv_at['pages']
@@ -2273,23 +2287,13 @@ def run(p):
         cv_url = urljoin(URL, cv_ui['href'])
         cv_bytes = urlopen(cv_url).read(5)
         check('T21 Download is the PDF itself, saved under the file name, and the file is served', cv_ui['href'].endswith('cv/vatsal-unadkat-cv.pdf') and cv_ui['dl'] == 'vatsal-unadkat-cv.pdf' and cv_bytes == b'%PDF-', f"{cv_ui['href']} {cv_ui['dl']} {cv_bytes!r}")
-        if cv_at['placeholder']:
-            check('T21 the placeholder says it is one (nothing of a real CV is on the page)', 'placeholder' in cv_ui['sr'].lower(), cv_ui['sr'][:60])
+        check('T21 the reader shows his CV, not the stand-in (the build is not marked as the placeholder, and its text for a screen reader does not say so)', not cv_at['placeholder'] and 'placeholder' not in cv_ui['sr'].lower(), cv_ui['sr'][:60])
         cv_box = pg.evaluate('__pp.cv().box')
         check('T21 on a laptop screen (1440 by 900) the whole folder is under the reader, no sliver of it beside the panel', cv_ui['box']['x'] <= cv_box[0] and cv_box[2] <= cv_ui['box']['x'] + cv_ui['box']['w'], f"folder {cv_box}, reader {cv_ui['box']['x']:.0f} to {cv_ui['box']['x'] + cv_ui['box']['w']:.0f}")
 
-        # Which page is on screen: bring each page to the top of the reader and the toolbar names it.
+        # Which page is on screen: bring each page to the top of the reader and the toolbar names it (a CV of one page has nothing to follow: T22 does it on two).
         if cv_n > 1:
-            cv_names = []
-            for cv_k in range(cv_n):
-                pg.evaluate(f"(() => {{ const p = document.querySelector('#cv-pane'), a = document.querySelectorAll('.cvpage')[{cv_k}]; p.scrollTo(0, p.scrollTop + a.getBoundingClientRect().top - p.getBoundingClientRect().top); }})()")
-                pg.wait_for_timeout(150)
-                cv_names.append(pg.inner_text('#cv-page'))
-            pg.wait_for_function(f"document.querySelectorAll('.cvpage img')[{cv_n - 1}].naturalWidth > 0", timeout=10000)
-            check('T21 the page count follows the scrolling: each page, brought to the top, is the one the toolbar names', cv_names == [f'Page {k + 1} of {cv_n}' for k in range(cv_n)], str(cv_names))
-            pg.evaluate("document.querySelector('#cv-pane').scrollTo(0, 0)")
-            pg.wait_for_timeout(150)
-            check('T21 and back at the top it says Page 1 again', pg.inner_text('#cv-page') == f'Page 1 of {cv_n}', pg.inner_text('#cv-page'))
+            cv_pages_follow(pg, cv_n, 'T21')
 
         # The links of the PDF are links over the picture: each one a real anchor that opens in a new tab, inside the page, and growing with it.
         cv_ln = "[...document.querySelectorAll('.cvpage .cvlink')].map((a) => { const b = a.getBoundingClientRect(), p = a.closest('.cvpage').getBoundingClientRect(); return { href: a.href, target: a.target, rel: a.rel, name: a.getAttribute('aria-label'), inside: b.left >= p.left - 1 && b.right <= p.right + 1 && b.top >= p.top - 1 && b.bottom <= p.bottom + 1, w: b.width, h: b.height }; })"
@@ -2297,8 +2301,7 @@ def run(p):
         check('T21 the PDF\'s links are links over the picture: as many as the PDF has, each an anchor to a web or mail address, opening in a new tab without the opener, named, and inside the page',
               len(cv_links) == cv_at['links'] and all(re.match(r'(https?|mailto):', a['href']) and a['target'] == '_blank' and 'noopener' in a['rel'] and a['name'] and a['inside'] and a['w'] > 20 and a['h'] > 6 for a in cv_links),
               f"{len(cv_links)} of {cv_at['links']}: " + ', '.join(a['name'] for a in cv_links))
-        if cv_at['placeholder']:
-            check('T21 the placeholder has its one link, to the site, over the first page', len(cv_links) == 1 and cv_links[0]['href'] == 'https://vatsalunadkat.github.io/', str(cv_links))
+        check('T21 the links over the page are his LinkedIn and GitHub, and nothing else', sorted(a['href'] for a in cv_links) == ['https://www.github.com/vatsalunadkat', 'https://www.linkedin.com/in/vatsalunadkat'], str([a['href'] for a in cv_links]))
 
         # Zoom: in steps, sideways scroll once it is wider than the reader, and the keyboard is never dropped onto a button that went off.
         cv_w = cv_ui['pic']['w']
@@ -2419,6 +2422,50 @@ def run(p):
         check('T21 on a phone the page is as wide as the pane (fit width)', cv_ph['pane']['w'] - 40 <= cv_ph['pic']['w'] <= cv_ph['pane']['w'], f"{cv_ph['pic']['w']:.0f} of {cv_ph['pane']['w']:.0f}")
         check('T21 no console errors or warnings on the phone', not logs, '; '.join(logs[:3]))
         ctx.close()
+
+    if wants('T22'):
+        # A CV of more than one page. His is a single page, so the page counter ("Page k of n", following the scroll) and the stand-in's own marks have nothing to read in the real
+        # build: a scratch copy of the sources is built with the two-page stand-in that tools/cv.py --placeholder makes, and read in the reader the way T21 reads the real one.
+        # Failures are checks, never exceptions.
+        if not os.path.isdir(os.path.join(ROOT, 'node_modules')) or shutil.which('uv') is None:
+            print('note: T22 skipped (there is no node_modules, or no uv)')
+        else:
+            work = os.path.join(ROOT, 'tests', 'shots', 'cv-two-pages')  # tests/shots is not tracked
+            built_ok, why = True, ''
+            try:
+                os.makedirs(work, exist_ok=True)
+                shutil.copytree(os.path.join(ROOT, 'src'), os.path.join(work, 'src'), dirs_exist_ok=True)
+                shutil.copy(os.path.join(ROOT, 'build.mjs'), work)
+                if not os.path.islink(os.path.join(work, 'node_modules')):
+                    os.symlink(os.path.join(ROOT, 'node_modules'), os.path.join(work, 'node_modules'))
+                made = subprocess.run(['uv', 'run', '--quiet', '--with', 'pymupdf', '--with', 'pillow', 'python', '-I', os.path.join(ROOT, 'tools', 'cv.py'), '--placeholder', os.path.join(work, 'src')],
+                                      cwd=ROOT, capture_output=True, text=True)
+                done = subprocess.run(['node', 'build.mjs'], cwd=work, capture_output=True, text=True) if made.returncode == 0 else made
+                built_ok = made.returncode == 0 and done.returncode == 0 and os.path.exists(os.path.join(work, 'dist', 'cv', 'page-2.webp'))
+                why = (made.stderr + done.stderr)[-200:]
+            except OSError as err:
+                built_ok, why = False, str(err)
+            check('T22 the page builds from a scratch copy of the sources with the two-page stand-in CV', built_ok, why)
+            if built_ok:
+                ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html'))
+                cv2 = pg.evaluate('__pp.cv()')
+                aim2 = f"(() => {{ const a = __pp.aimAt({cv2['at'][0]}, {cv2['at'][1]}, {cv2['at'][2]}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()"
+                for _ in range(3):
+                    pg.evaluate(aim2)
+                pg.mouse.move(720, 450)
+                pg.evaluate('__pp.step(1/60)')
+                pg.mouse.down()
+                pg.mouse.up()
+                pg.wait_for_timeout(1700)
+                st = pg.evaluate("""() => ({ screen: __pp.page().screen, shown: __pp.page().shown, count: document.querySelectorAll('.cvpage').length, pg: document.querySelector('#cv-page').textContent,
+                  sr: document.querySelector('.cvpage .sr').textContent, links: [...document.querySelectorAll('.cvpage .cvlink')].map((a) => a.href) })""")
+                check('T22 the build carries the stand-in: marked as the placeholder, with two pages', cv2['placeholder'] is True and cv2['pages'] == 2, str(cv2['pages']))
+                check('T22 the reader opens on it and the toolbar says Page 1 of 2', st['screen'] == 'cv' and st['shown'] and st['count'] == 2 and st['pg'] == 'Page 1 of 2', str(st))
+                cv_pages_follow(pg, 2, 'T22')
+                check('T22 the stand-in says it is one (nothing of a real CV is on the page)', 'placeholder' in st['sr'].lower(), st['sr'][:60])
+                check('T22 and it has its one link, to the site, over the first page', st['links'] == ['https://vatsalunadkat.github.io/'], str(st['links']))
+                check('T22 no console errors or warnings', not logs, '; '.join(logs[:3]))
+                ctx.close()
 
     browser.close()
 

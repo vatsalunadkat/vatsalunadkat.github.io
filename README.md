@@ -25,8 +25,8 @@ node tests/shelf.mjs   # no browser: with three books each stands left of, in or
 node tests/projects.mjs   # no browser: the four books in the owner's order, every picture a real file, the private projects (archives, Frigg) with a note and no link, only the public links, no email address or detail of a kind that stays off the page, and none of the words in tests/private-words.txt (an untracked file, kept only on the owner's machine)
 node tests/grip.mjs   # no browser: a point of her hand is over the top cover's picture exactly when it lies within the picture's own rectangle (6 mm in from the cover's edge)
 node tests/about.mjs   # no browser: about.md is blank until the owner approves it (then it carries the facts the About page shows), and the prompt is short and only points to it
-node tests/cv.mjs   # no browser: the repository carries the owner's approved CV with no e-mail address, no phone number and only his LinkedIn and GitHub links, nothing else sits in src/cv or ships from it, the link boxes and the zoom and page-count rules hold
-node tests/cvtool.mjs   # no browser, needs uv: runs tools/cv.py in a temp folder: a run that stops writes nothing, only web and mail links become boxes
+node tests/cv.mjs   # no browser, needs uv: the repository carries the owner's approved CV with no e-mail address, no phone number and only his LinkedIn and GitHub links (read inside the compressed PDF too, and in docs/cv/main.tex), nothing else sits in src/cv or ships from it, the link boxes and the zoom and page-count rules hold
+node tests/cvtool.mjs   # no browser, needs uv: runs tools/cv.py in a temp folder: a run that stops writes nothing, only web and mail links become boxes, the two-page stand-in is what it should be
 ```
 
 The CV reader's pages (`src/cv/`, `src/cv.data.js`) are made from a PDF by `tools/cv.py` (its header says how).
