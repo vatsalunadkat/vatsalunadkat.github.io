@@ -36,7 +36,7 @@ await mkdir('dist/img', { recursive: true });
 for (const f of await readdir('src/img')) await copyFile(`src/img/${f}`, `dist/img/${f}`);
 // The CV reader's files (the page pictures and the PDF the Download button gives): files of their own, loaded when the reader is opened.
 // Only the files the data names are copied, so that a file an earlier CV left in src/cv (a page of a longer one) never reaches the public site.
-// Until the owner approves his CV they are a placeholder (tools/cv.py).
+// They are made from the CV's PDF by tools/cv.py (docs/cv says how).
 const { CV } = await import('./src/cv.data.js');
 for (const f of [CV.file, ...CV.pages.map((p) => p.src)]) {
   await mkdir(dirname(`dist/${f}`), { recursive: true });

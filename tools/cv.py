@@ -5,9 +5,9 @@
 
 Writes <src-dir>/cv/page-N.webp (one picture per page), <src-dir>/cv/vatsal-unadkat-cv.pdf (the file the Download button gives)
 and <src-dir>/cv.data.js (the text of each page, for screen readers, the picture sizes, and the links of the PDF as boxes over the picture).
-With --placeholder it writes a marked stand-in instead, which is what the repository carries until the owner has approved his real
-CV: the real files never go through git before that.
-To look at the real CV, run it into a copy of src/ outside the repository (a scratch folder), never into this one.
+With --placeholder it writes a marked stand-in instead, which the tests of this tool use; the repository carries the owner's real CV (approved
+2026-12-19, made from docs/cv/main.tex, which holds no e-mail address and no phone number).
+To look at a CV before it goes in, run it into a copy of src/ outside the repository (a scratch folder).
 It never deletes: if <src-dir>/cv holds a file it did not write (a page of an earlier, longer CV; a Finder's .DS_Store does not count),
 it stops and names the file, which is for the owner or the session to move to the trash.
 Pages it cannot place links on (rotated, or with a crop box smaller than the page) stop it too, rather than put a link in the wrong place.
@@ -88,7 +88,7 @@ def main(argv):
     data = {'placeholder': placeholder, 'file': f'cv/{PDF_NAME}', 'name': PDF_NAME, 'pages': pages}
     (src / 'cv.data.js').write_text(
         '// Written by tools/cv.py: the pages of the CV as pictures (files in src/cv/, copied to dist/cv/ by the build) and their text.\n'
-        '// `placeholder` is true until the owner has approved his real CV; it is never edited by hand.\n'
+        '// `placeholder` is true only for the stand-in the tests make; it is never edited by hand.\n'
         f'export const CV = {json.dumps(data, indent=2, ensure_ascii=False)};\n')
     print(f'{len(pages)} page(s), {sum(f.stat().st_size for f in out.iterdir() if f.is_file()) // 1024} KB in {out}')
 

@@ -1,7 +1,7 @@
 // Run:  node tests/cv.mjs      (no browser)
 //
-// The CV reader's data and its zoom steps (src/cv.data.js, src/cv.js). Until the owner has approved his real CV, the repository carries a marked placeholder
-// (tools/cv.py --placeholder) and nothing of the real CV: the real files go in with one commit made after his yes.
+// The CV reader's data and its zoom steps (src/cv.data.js, src/cv.js). The repository carries the owner's real CV, which he approved for the site on 2026-12-19
+// without his e-mail address and phone number (its source is docs/cv/main.tex); the guard below fails if either reaches the public files.
 import assert from 'node:assert/strict';
 import { readFile, readdir, stat } from 'node:fs/promises';
 const { CV } = await import('../src/cv.data.js');
@@ -9,9 +9,8 @@ const { ZOOMS, zoomStep, zoomLabel, linkOk, linkBox, linkName, pageAt } = await 
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
-// The flag: the placeholder is what is shipped. When the owner has read his CV as it will show and approved it, make the real files with tools/cv.py (its header
-// says how), and change this one line to false; the browser suite (T21) follows the data by itself.
-ok(CV.placeholder === true, 'the repository carries the placeholder until the owner approves his CV (CV.placeholder is true)');
+// The flag: his real CV is what is shipped (the marked stand-in tools/cv.py --placeholder makes is for the tool's tests only); the browser suite (T21) follows the data by itself.
+ok(CV.placeholder === false, 'the repository carries his real CV, not the stand-in (CV.placeholder is false)');
 
 // The data is whole: a file, a name, and a picture and some text for every page.
 ok(typeof CV.file === 'string' && CV.file.endsWith('.pdf') && CV.name === CV.file.split('/').pop(), `the file and its name: ${CV.file}, ${CV.name}`);
@@ -51,6 +50,17 @@ if (CV.placeholder) {
   ok(CV.pages[0].links.length === 1 && CV.pages.slice(1).every((p) => p.links.length === 0) && lk.uri === SITE_URL, 'the data has that one link, on page 1');
   ok(near(lk.x, 72 / 612) && near(lk.y, 198 / 792) && near(lk.w, 140 / 612) && near(lk.h, 16 / 792), `the link box is where the link was placed: ${lk.x}, ${lk.y}, ${lk.w}, ${lk.h}`);
   ok(/placeholder/i.test(CV.pages[0].text), 'the placeholder says it is one');
+} else {
+  // His real CV is public: the owner's yes was for a copy without his e-mail address and phone number, so neither may be anywhere in the data, the text or the PDF,
+  // and the only links are the two he lists (LinkedIn and GitHub).
+  const all = JSON.stringify(CV) + pdf.toString('latin1');
+  ok(!/[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(all) && !/mailto:|gmail/i.test(all), 'the CV carries no e-mail address and no mail link');
+  ok(!/\+\d[\d ()-]{7,}|\b\d{3}[ -]\d{3}[ -]\d{3,}|\btel:/i.test(all), 'the CV carries no phone number');
+  const uris = CV.pages.flatMap((p) => p.links.map((l) => l.uri));
+  ok(uris.length === 2 && uris.every((u) => /^https:\/\/www\.(linkedin\.com\/in|github\.com)\/vatsalunadkat$/.test(u)), `its links are his LinkedIn and GitHub: ${uris}`);
+  ok(!/placeholder/i.test(CV.pages.map((p) => p.text).join(' ')), 'it does not say it is the placeholder');
+  const tex = await readFile('docs/cv/main.tex', 'utf8');
+  ok(!/[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(tex) && !/mailto:|gmail/i.test(tex), 'docs/cv/main.tex, the public source, carries no e-mail address either');
 }
 ok(!JSON.stringify(CV).includes('\u2014'), 'no em dash in the text');
 

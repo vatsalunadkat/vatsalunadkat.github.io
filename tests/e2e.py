@@ -2230,8 +2230,8 @@ def run(p):
 
     if wants('T21'):
         # The CV: a paper folder on the dash, on her side. Point at it and it lights and says so; click it and the reader opens over the view (the file name, the page
-        # count, zoom out and in, Download, close); Esc, the X and a click outside put it away and the view comes back. Whatever CV the build carries (the placeholder
-        # until the owner approves his own) is read from the page, so the same checks hold for both.
+        # count, zoom out and in, Download, close); Esc, the X and a click outside put it away and the view comes back. Whatever CV the build carries (his real one, or the
+        # stand-in tools/cv.py --placeholder makes) is read from the page, so the same checks hold for both.
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
         cv_at = pg.evaluate('__pp.cv()')
         cv_n = cv_at['pages']
