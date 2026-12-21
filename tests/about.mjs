@@ -20,8 +20,8 @@ ok(blank === '', `the blank file is empty: ${JSON.stringify(blank)}`);
 // Approved: the facts, from the same data as the page.
 const full = aboutMarkdown(true);
 for (const f of [ABOUT.name, ABOUT.role, ABOUT.intro, ABOUT.outside, ...ABOUT.glance]) ok(full.includes(f), `the approved file carries: ${f.slice(0, 40)}`);
-for (const want of ['Jun 2021 - Aug 2022: Mindstix', 'Lead Engineer', 'Graduated 2021: COEP']) ok(full.includes(want), `the approved file carries: ${want}`);
-for (const old of ['Jul 2021', 'Lead Software', '2017']) ok(!full.includes(old), `the approved file has none of the old fact: ${old}`);
+for (const want of ['Jun 2021 - Aug 2022: Mindstix', 'Lead Software Engineer', '2023 - 2025: Georgia Tech', 'Graduated 2021: COEP']) ok(full.includes(want), `the approved file carries: ${want}`);
+for (const old of ['Jul 2021', '2016', '2017', 'Lead Engineer']) ok(!full.includes(old), `the approved file has none of the old fact: ${old}`);
 ok(!full.includes('—'), 'the approved file has no em dash');
 ok(!/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(full + blank), 'no email address in either file');
 

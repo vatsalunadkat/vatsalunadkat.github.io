@@ -767,6 +767,8 @@ export function buildInterior(car, env) {
   // ---- Visors hinged along the top of the windscreen; the passenger's has the makeup mirror.
   const visors = {};
   const visorMats = {};
+  let visorSlab; // hers, for the words under it
+  const VISOR = { w: 0.29, d: 0.135 }; // the slab; the cloth's map covers each of its big faces once
   for (const x of [-0.38, 0.38]) {
     const hinge = new THREE.Group();
     hinge.position.set(x, car.ROOF_Y + 0.008, -car.RF - 0.02);
@@ -774,7 +776,8 @@ export function buildInterior(car, env) {
     const mat = std('#1f1d1c', 0.95, 0, { emissive: '#000000' }).clone();
     mat.map = maps.cloth;
     mat.color.multiplyScalar(1 / PLAIN);
-    mesh(chamfer(0.29, 0.011, 0.135, 0.004), mat, 0, -0.0055, 0.076, hinge);
+    const slab = mesh(chamfer(VISOR.w, 0.011, VISOR.d, 0.004), mat, 0, -0.0055, 0.076, hinge);
+    if (x > 0) visorSlab = slab;
     mesh(cyl(0.005, 0.34, 6), std('#131417', 0.7), 0, 0, 0, hinge).rotation.z = Math.PI / 2;
     hinge.userData.live = true;
     visors[x < 0 ? 'driver' : 'passenger'] = hinge;
@@ -786,6 +789,56 @@ export function buildInterior(car, env) {
   makeup.mesh.position.set(0, 0.0015, 0.076);
   visors.passenger.add(makeup.mesh);
   mesh(new THREE.BoxGeometry(0.165, 0.002, 0.11), std('#cfcfcf', 0.4), 0, -0.0002, 0.076, visors.passenger);
+  // The words for visitors who do not know how to give the pointer back (the game captures it), stitched into the underside of her visor: the face she sees while
+  // it is up. A plane just under the cloth, turned to face down with the top of the letters toward the free edge, so from her seat they read upright and not
+  // mirrored. They sit toward the hinge, which from her seat is the lower part of the shut visor: there the whole line is on screen in the view the drive opens
+  // with (in the middle of the visor the top edge of the window cuts it). The thread is the visor's own weave (the same map at the same size), so it takes the
+  // cloth's grain and light; the letters' coverage is the alpha, cut across by slanted satin stitches. She sees that face at a slant, so the letters are drawn
+  // `tall` times their natural height and look right from the seat.
+  const LABEL = { text: 'To get your cursor back, press Esc', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#ada695', glow: '#969083' };
+  const thread = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, w, h);
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.font = '600 100px Arial, Helvetica, sans-serif';
+    const size = 100 * (w * 0.95) / g.measureText(LABEL.text).width;
+    g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
+    g.save();
+    g.translate(w / 2, h / 2);
+    g.scale(1, LABEL.tall);
+    g.fillStyle = '#fff';
+    g.fillText(LABEL.text, 0, size * 0.27); // between the middle of the capitals and of the small letters, leaving room for the descenders
+    g.restore();
+    // The stitches: thin, part-clear slants across the letters (on the black ground they change nothing).
+    g.strokeStyle = 'rgba(0,0,0,0.22)';
+    g.lineWidth = size * 0.045;
+    for (let x = -h; x < w; x += size * 0.13) {
+      g.beginPath();
+      g.moveTo(x, h);
+      g.lineTo(x + h, 0);
+      g.stroke();
+    }
+  }, { aniso: 16 });
+  thread.colorSpace = THREE.NoColorSpace; // read as plain numbers (alpha), not as a colour
+  thread.wrapS = thread.wrapT = THREE.ClampToEdgeWrapping;
+  // The cloth's map over the same stretch of visor, its light and dark patches softened, so that no word comes out paler than the next.
+  const weave = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
+    const cloth = maps.cloth.image;
+    g.drawImage(cloth, 0, 0, cloth.width * LABEL.w / VISOR.w, cloth.height * LABEL.h / VISOR.d, 0, 0, w, h); // as large as on the slab
+    g.fillStyle = 'rgba(137,137,137,0.6)'; // the map's plain spot (PLAIN)
+    g.fillRect(0, 0, w, h);
+  }, { aniso: 16 });
+  const dyed = (hex) => new THREE.Color(hex).multiplyScalar(1 / PLAIN); // the weave's plain spot keeps the thread's own colour
+  const labelMat = new THREE.MeshStandardMaterial({
+    color: dyed(LABEL.color), map: weave, emissive: dyed(LABEL.glow), emissiveMap: weave, roughness: 0.96, metalness: 0,
+    alphaMap: thread, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const visorLabel = mesh(new THREE.PlaneGeometry(LABEL.w, LABEL.h), labelMat, 0, -0.0113, 0.042, visors.passenger);
+  visorLabel.rotation.x = Math.PI / 2;
+  visorLabel.castShadow = false;
+  labelMat.userData.hoverGlow = dyed('#dcd4c0'); // pointed at: more light of its own, warm, so the words keep their step from the lit cloth (src/look.js)
+  visorMats.label = labelMat;
   const visorHit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.17), new THREE.MeshBasicMaterial());
   visorHit.position.set(0, -0.008, 0.076);
   visorHit.layers.set(HIT_LAYER);
@@ -999,7 +1052,7 @@ export function buildInterior(car, env) {
 
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
-    visors, visorMats, visorHit, mirrors: { makeup, rear },
+    visors, visorMats, visorHit, visorLabel, visorSlab, mirrors: { makeup, rear },
     glove, gloveHit, gloveMats, cvHit, cvMats, pod, arcade,
   };
 }
