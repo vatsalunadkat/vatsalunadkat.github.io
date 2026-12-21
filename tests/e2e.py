@@ -818,10 +818,10 @@ def run(p):
             # it draws, to catch a regression rather than to hold it to the plain look's numbers.
             look = pg.evaluate('__pp.style')
             max_calls, max_tris = {'smooth': (700, 22e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
-            # The third view is the one with the passenger's visor down, looking at it: the makeup mirror draws a second view of the scene and the words on the cloth
-            # are one more mesh, so a slowdown there would show nowhere else. It is last, since the first two do not touch the visor.
-            visor_view = "__pp.mode('fp'); __pp.visorTo(1); (() => { const a = __pp.aimAt(0.38, 1.22, -0.12); __pp.look(a[0], a[1]); })()"
-            for label, setup in (('ahead', '__pp.look(0, -4)'), ('chase', "__pp.mode('chase')"), ('visor down', visor_view)):
+            # The third view has the words under the passenger's visor on screen (one more see-through mesh, which a slowdown or extra draw calls in them would show
+            # nowhere else): she looks up at the middle of the shut visor. It is last, since it turns the head the others do not.
+            visor_view = "__pp.mode('fp'); __pp.visorTo(0); (() => { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); })()"
+            for label, setup in (('ahead', '__pp.look(0, -4)'), ('chase', "__pp.mode('chase')"), ('visor words', visor_view)):
                 pg.evaluate(setup)
                 pg.wait_for_timeout(3000)
                 i = info(pg)
@@ -2560,53 +2560,60 @@ def run(p):
                 ctx.close()
 
     if wants('T23'):
-        # The words on the sun visor: "To get your cursor back, press Esc", printed on the cloth of the passenger's visor, for a visitor who does not know how to leave.
-        # They show on the face she sees when it is down (upright, not mirrored, readable at a laptop window and at a phone's, clear of the mirror), and not when it is up.
+        # The words on the sun visor: "To get your cursor back, press Esc", stitched into the underside of the passenger's visor, the face she sees while it is up,
+        # for a visitor who does not know how to leave. Upright, not mirrored, inside the visor's edges, readable at a laptop window and at a phone's, at rest and
+        # while the visor is lit, and not on the mirror side.
         for (w, h) in ((1440, 900), (390, 844)):
             ctx, pg, logs = fresh(browser, w, h, init=NO_LOCK)
             tag = f'T23 at {w}x{h}'
             pg.evaluate('__pp.freeze(true)')
-            up0 = pg.evaluate('__pp.visorLabel()')
-            check(f'{tag}: with the visor up the words face the roof, away from her', up0['open'] == 0 and not up0['facing'], str(up0))
-            target = centre_of(pg, 'visor')  # where the centre ray hits the shut visor
-            pg.evaluate(f'__pp.look({target[0]}, {target[1]})' if target else '__pp.look(0, 0)')
+            opening = pg.evaluate('__pp.visorLabel()')['corners']  # before she turns her head: the view the drive opens with
+            first = visor_ink(pg.screenshot(), opening)
+            check(f'{tag}: the view the drive opens with already has the whole line on screen, not cut by the top edge',
+                  all(-0.025 * w <= q[0] <= 1.025 * w and 0 <= q[1] <= h for q in opening) and first['letters'] and first['upright'] and first['contrast'] >= 4.5,
+                  f'{opening}, {first}')  # the plane keeps 2.5 percent of its width clear each side of the lettering, so only those margins may pass the window's sides
+            for _ in range(3):  # she looks up at the middle of the shut visor
+                pg.evaluate("(() => { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
             pg.mouse.move(w // 2, h // 2)
             pg.evaluate('__pp.step(1/60)')
-            up_png = pg.screenshot()
-            lab_up = pg.evaluate('__pp.visorLabel()')
-            ink_up = visor_ink(up_png, lab_up['corners'])
-            check(f'{tag}: with the visor up there are no words where they would be', not ink_up['words'] and not ink_up['upright'], str(ink_up))
-            pointed = info(pg)['hovered']
-            pg.mouse.down()
-            pg.mouse.up()
-            pg.evaluate('__pp.step(1)')
-            for _ in range(3):  # she looks at the face that came down: the dot is on the visor again
-                pg.evaluate("(() => { const a = __pp.aimAt(0.38, 1.22, -0.12); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
             lab = pg.evaluate('__pp.visorLabel()')
             c = lab['corners']
-            check(f'{tag}: a real click on the visor brings it down (and it was pointed at)', pointed == 'visor' and lab['open'] == 1 and info(pg)['hovered'] == 'visor', f"{pointed}, {lab['open']}")
-            check(f'{tag}: the words face her and read left to right and top to bottom (not mirrored, not upside down)',
-                  lab['facing'] and c[0][0] < c[1][0] and c[2][0] < c[3][0] and c[0][1] < c[2][1] and c[1][1] < c[3][1], str(lab))
-            check(f'{tag}: the words are on the screen and big enough to read (320 px wide and 30 px tall or more)',
-                  all(0 <= q[0] <= w and 0 <= q[1] <= h for q in c) and (c[1][0] - c[0][0]) >= 320 and (c[2][1] - c[0][1]) >= 30, str(c))
-            down_png = pg.screenshot()  # the dot is still on the visor, so the cloth is lit
-            ink = visor_ink(down_png, c)
-            check(f'{tag}: the letters are there (read off the picture), upright, with the words where they belong, and clear of the cloth (contrast 3 or more while it is lit), and small: a care label that takes 60 to 85 percent of the band width, not a headline',
-                  ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 3 and 0.6 <= ink['span'] <= 0.85, str(ink))
+            check(f'{tag}: with the visor up the words face her and read left to right and top to bottom (not mirrored, not upside down)',
+                  lab['open'] == 0 and lab['facing'] and c[0][0] < c[1][0] and c[2][0] < c[3][0] and c[0][1] < c[2][1] and c[1][1] < c[3][1], str(lab))
+            words, cloth = lab['words'], lab['cloth']
+            check(f'{tag}: the words are inside the visor\'s edges (1 cm or more of cloth all round) and on its underside, not the mirror side',
+                  all(words['min'][i] >= cloth['min'][i] + 0.01 and words['max'][i] <= cloth['max'][i] - 0.01 for i in (0, 2))
+                  and cloth['min'][1] - 0.001 <= words['min'][1] and words['max'][1] < cloth['min'][1], f'words {words}, cloth {cloth}')
+            check(f'{tag}: the words are on the screen and big enough to read (300 px wide and 16 px tall or more)',
+                  all(0 <= q[0] <= w and 0 <= q[1] <= h for q in c) and (c[1][0] - c[0][0]) >= 300 and (c[2][1] - c[0][1]) >= 16, str(c))
+            lit_png = pg.screenshot()  # the dot is on the visor, so the cloth is lit
+            pointed = info(pg)['hovered']
+            ink = visor_ink(lit_png, c)
+            check(f'{tag}: while the visor is lit the letters are there (read off the picture), upright, with the words where they belong, and still clear of the cloth (contrast 4.5 or more)',
+                  pointed == 'visor' and ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 4.5, f'{pointed}, {ink}')
             pg.mouse.move(60, h - 60)  # point away: the cloth goes back to its own colour
             pg.evaluate('__pp.step(1/60)')
-            quiet = visor_ink(pg.screenshot(), pg.evaluate('__pp.visorLabel()')['corners'])
-            check(f'{tag}: and at rest they are readable (contrast 4.5 or more) yet quiet (under 9, not white on black)', quiet['letters'] and quiet['words'] and 4.5 <= quiet['contrast'] < 9, str(quiet))
-            Image.open(io.BytesIO(down_png)).save(os.path.join(SHOTS, f't23-visor-{w}.png'))
-            # The words stay clear of the mirror: the mirror's frame ends above them.
-            check(f'{tag}: the words stand clear of the mirror, under its frame (not over it)', min(c[0][1], c[1][1]) >= lab['frameBottom'], f"words from y {min(c[0][1], c[1][1])}, frame ends at {lab['frameBottom']}")
+            rest_png = pg.screenshot()
+            quiet = visor_ink(rest_png, c)
+            check(f'{tag}: and at rest they are readable (contrast 4.5 or more) yet quiet (under 9, not white on black)',
+                  info(pg)['hovered'] is None and quiet['letters'] and quiet['upright'] and quiet['words'] and 4.5 <= quiet['contrast'] < 9, str(quiet))
+            Image.open(io.BytesIO(rest_png)).save(os.path.join(SHOTS, f't23-visor-{w}.png'))
             pg.mouse.move(w // 2, h // 2)  # the dot back on the visor
             pg.evaluate('__pp.step(1/60)')
             pg.mouse.down()
             pg.mouse.up()
             pg.evaluate('__pp.step(1)')
+            for _ in range(3):  # she looks at the face that came down: the mirror side
+                pg.evaluate("(() => { const a = __pp.aimAt(0.38, 1.22, -0.12); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+            down = pg.evaluate('__pp.visorLabel()')
+            seen = visor_ink(pg.screenshot(), down['corners'])
+            check(f'{tag}: a real click on the visor brings it down, and the words are not on the mirror side (they face away, and none are drawn there)',
+                  down['open'] == 1 and not down['facing'] and not seen['words'], f'{down}, {seen}')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(1)')
             back = pg.evaluate('__pp.visorLabel()')
-            check(f'{tag}: a second click puts the visor up and the words face away again', back['open'] == 0 and not back['facing'], str(back))
+            check(f'{tag}: a second click puts the visor up and the words face her again', back['open'] == 0 and back['facing'], str(back))
             check(f'{tag}: no console errors or warnings', not logs, '; '.join(logs[:3]))
             ctx.close()
 
