@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T22, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T24, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -388,6 +388,87 @@ def ask_driver(pg, w, h):
     pg.evaluate('__pp.step(1/60)')
     pg.mouse.down()
     pg.mouse.up()
+
+
+# Every frame: the camera in use (where it is, which way it looks, its lens).
+REC = "(() => { window.__rec = []; const f = () => { window.__rec.push(__pp.view()); window.__raf = requestAnimationFrame(f); }; window.__raf = requestAnimationFrame(f); })()"
+# The next press, click or key is followed by eight frames that each take 150 ms: a slow start to the movement it asks for.
+SLOW = """(() => {
+  const slow = (n) => { const t = performance.now(); while (performance.now() - t < 150); if (n > 1) requestAnimationFrame(() => slow(n - 1)); };
+  const go = () => { for (const e of ['mouseup', 'click', 'keydown']) removeEventListener(e, go, true); requestAnimationFrame(() => slow(8)); };
+  for (const e of ['mouseup', 'click', 'keydown']) addEventListener(e, go, true);
+})()"""
+
+
+def angle(a, b):
+    """The angle (degrees) between two view directions."""
+    return math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b))))))
+
+
+def record(pg, act, slow=False, ms=900):
+    """The camera on every frame from just before `act` until the movement it starts is over."""
+    pg.evaluate(REC)
+    pg.wait_for_timeout(100)
+    if slow:
+        pg.evaluate(SLOW)
+    act()
+    pg.wait_for_timeout(ms + (1300 if slow else 0))
+    return pg.evaluate('(cancelAnimationFrame(window.__raf), window.__rec)')
+
+
+def smooth(rec, fov_change):
+    """Whether a recorded movement went smoothly to its place: (ok, what was measured). No frame covers more than 12 percent of the turn or of the
+    lens's change, it takes 8 frames or more, the first and last steps are under half the largest one (eased at both ends), and the lens goes one way
+    by `fov_change` degrees (0: it stays)."""
+    turns = [angle(a['dir'], b['dir']) for a, b in zip(rec, rec[1:])]
+    lens = [b['fov'] - a['fov'] for a, b in zip(rec, rec[1:])]
+    moving = [i for i in range(len(turns)) if turns[i] > 0.005 or abs(lens[i]) > 0.005]
+    if not moving:
+        return False, 'nothing moved'
+    total, zoom = angle(rec[0]['dir'], rec[-1]['dir']), rec[-1]['fov'] - rec[0]['fov']
+    part = max(turns) / max(total, 1e-9)
+    zpart = max(map(abs, lens)) / abs(zoom) if abs(zoom) > 0.5 else 0.0
+    ease = max(turns[moving[0]], turns[moving[-1]]) / max(turns)
+    one_way = all(d * zoom >= -1e-9 for d in lens) if abs(zoom) > 0.5 else max(map(abs, lens)) < 0.01
+    ok = total > 3 and part <= 0.12 and zpart <= 0.12 and len(moving) >= 8 and ease < 0.5 and one_way and abs(zoom - fov_change) < 0.5
+    return ok, f'turn {total:.1f} deg in {len(moving)} frames, largest step {max(turns):.2f} deg ({part:.0%}), lens {zoom:+.1f} deg, largest step {max(map(abs, lens)):.2f} ({zpart:.0%}), end steps {ease:.2f} of the largest'
+
+
+def largest(rec):
+    """The largest step of one frame in a recording: (turn, lens), degrees."""
+    return (max(angle(a['dir'], b['dir']) for a, b in zip(rec, rec[1:])), max(abs(b['fov'] - a['fov']) for a, b in zip(rec, rec[1:])))
+
+
+def aim_driver(pg):
+    look_again(pg)
+    for _ in range(3):
+        pg.evaluate("(() => { const a = __pp.aimAt(-0.38, 1.13, 0.5); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+    pg.mouse.move(720, 450)
+    pg.wait_for_timeout(150)
+
+
+def press(pg):
+    pg.mouse.down()
+    pg.mouse.up()
+
+
+def look_again(pg):
+    """With the pointer free, Esc also stops the looking and brings the start card up: press its button, if it is there."""
+    if pg.is_visible('#go'):
+        pg.click('#go')
+        pg.wait_for_timeout(60)
+
+
+def point_at_driver(pg, yaw):
+    """Look `yaw` degrees, then move the free pointer to somewhere on the driver (True), if any of him is in sight."""
+    pg.evaluate(f'__pp.look({yaw}, -8); __pp.step(1/60)')
+    for x in range(20, 720, 40):
+        for y in range(300, 880, 60):
+            pg.mouse.move(x, y)
+            pg.wait_for_timeout(20)
+            if info(pg)['hovered'] == 'driver':
+                return True
+    return False
 
 
 def run(p):
@@ -1806,18 +1887,18 @@ def run(p):
               and vis('#card') and pg.evaluate('__pp.page().fov') == 70 and i3['driver']['target'] != 'you', f"{pg.evaluate('__pp.page()')}, card {vis('#card')}, driver {i3['driver']['target']}")
         ctx.close()
 
-        # Reduced motion: the view jumps to his face and the page is up at once; with motion allowed it is not up after 150 ms.
+        # Reduced motion: the view moves to his face too, only more briefly (0.4 s), so the page is up sooner; with motion allowed it is not up yet.
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, reduced='reduce')
         ask_driver(pg, 1440, 900)
-        pg.wait_for_timeout(150)
+        pg.wait_for_timeout(460)
         calm = pg.evaluate('__pp.page()')
         ctx.close()
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
         ask_driver(pg, 1440, 900)
-        pg.wait_for_timeout(150)
+        pg.wait_for_timeout(460)
         lively = pg.evaluate('__pp.page()')
         ctx.close()
-        check('T17 with reduced motion the view is on his face and the page is up within 150 ms; with motion allowed it is not (the swing takes 0.7 s)', calm['shown'] and calm['fov'] == 48 and not lively['shown'] and lively['fov'] > 48, f'reduced {calm}, normal {lively}')
+        check('T17 with reduced motion the view is on his face and the page is up within 460 ms; with motion allowed it is not yet (the swing takes 0.7 s)', calm['shown'] and calm['fov'] == 48 and not lively['shown'] and lively['fov'] > 48, f'reduced {calm}, normal {lively}')
 
         # A browser that refuses the clipboard: the fallback must give the keyboard back to the button.
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK + "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });")
@@ -2616,6 +2697,108 @@ def run(p):
             check(f'{tag}: a second click puts the visor up and the words face her again', back['open'] == 0 and back['facing'], str(back))
             check(f'{tag}: no console errors or warnings', not logs, '; '.join(logs[:3]))
             ctx.close()
+
+    if wants('T24'):
+        # The view moves to its place and back, it does not jump: measured frame by frame through real clicks, with and without reduced motion, and with slow frames.
+        for reduced in ('no-preference', 'reduce'):
+            for slow in (False, True):
+                ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, reduced=reduced)
+                tag = f"T24 {'reduced motion' if reduced == 'reduce' else 'motion allowed'}{', slow first frames' if slow else ''}:"
+                aim_driver(pg)
+                ok, said = smooth(record(pg, lambda: press(pg), slow), -22)
+                check(f'{tag} a click on the driver zooms in smoothly to his face', ok and pg.evaluate('__pp.page().shown'), said)
+                ok, said = smooth(record(pg, lambda: pg.click('#tab-timeline'), slow), 0)
+                check(f'{tag} a click on the Timeline tab moves the view smoothly to its place', ok, said)
+                ok, said = smooth(record(pg, lambda: pg.click('#tab-about'), slow), 0)
+                check(f'{tag} and the About tab moves it back just as smoothly', ok, said)
+                ok, said = smooth(record(pg, lambda: pg.keyboard.press('Escape'), slow), 22)
+                check(f'{tag} Esc zooms back out smoothly', ok, said)
+                aim_driver(pg)
+                press(pg)
+                pg.wait_for_timeout(1100)
+                ok, said = smooth(record(pg, lambda: pg.click('#ab-close'), slow), 22)
+                check(f'{tag} and so does the X', ok, said)
+                ctx.close()
+
+        # From a view off to one side (the pointer free, only part of him in sight), and the books and the CV, which open with the same movement.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        seen = point_at_driver(pg, -15)
+        ok, said = smooth(record(pg, lambda: press(pg)), -22) if seen else (False, 'no part of him under the pointer')
+        check('T24 a click on the part of him in sight, looking well to the side of his face, zooms in smoothly too', ok, said)
+        ok, said = smooth(record(pg, lambda: pg.keyboard.press('Escape')), 22)
+        back = info(pg)['yaw']
+        check('T24 and Esc takes the view smoothly back to that side', ok and abs(back + 15) < 0.5, f'{said}; yaw {back}')
+        for name, spot, lens in (('the books', '0.38, 0.69, 0.3', -12), ('the CV folder', None, -6)):
+            at = spot or ', '.join(str(v) for v in pg.evaluate('__pp.cv().at'))
+            look_again(pg)
+            for _ in range(3):
+                pg.evaluate(f'(() => {{ const a = __pp.aimAt({at}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()')
+            pg.mouse.move(720, 450)
+            pg.wait_for_timeout(150)
+            ok, said = smooth(record(pg, lambda: press(pg)), lens)
+            check(f'T24 a click on {name} zooms in smoothly', ok, said)
+            ok, said = smooth(record(pg, lambda: pg.keyboard.press('Escape')), -lens)
+            check(f'T24 and Esc leaves {name} smoothly', ok, said)
+
+        # Changing her mind in the middle of a movement: it goes on from where the view is.
+        aim_driver(pg)
+        start = pg.evaluate('__pp.view()')
+
+        def back_early():
+            press(pg)
+            pg.wait_for_timeout(280)
+            pg.keyboard.press('Escape')
+
+        rec = record(pg, back_early, ms=1000)
+        turn, lens = largest(rec)
+        check('T24 Esc in the middle of the zoom turns back from where the view is, with no snap', turn <= 3 and lens <= 3 and min(v['fov'] for v in rec) < 65 and rec[-1]['fov'] == 70 and angle(rec[-1]['dir'], start['dir']) < 0.1,
+              f'largest step {turn:.2f} deg, lens {lens:.2f}, lens went down to {min(v["fov"] for v in rec):.1f}, ends {rec[-1]["fov"]:.1f}')
+        aim_driver(pg)
+        start = pg.evaluate('__pp.view()')
+        press(pg)
+        pg.wait_for_timeout(1100)
+
+        at_click = []
+
+        def in_again():
+            pg.keyboard.press('Escape')
+            pg.wait_for_timeout(120)
+            pg.evaluate("document.getElementById('go').click()")  # Esc brought the start card up (the pointer is free); at once, while the view is on its way
+            x, y = pg.evaluate('__pp.glasses()')
+            pg.mouse.move(x, y + 60)  # on him, where he is now
+            pg.wait_for_timeout(40)
+            at_click.append(pg.evaluate('__pp.view().fov'))
+            press(pg)
+
+        rec = record(pg, in_again, ms=1200)
+        turn, lens = largest(rec)
+        check('T24 a click on him while the view is still on its way back goes in again from where it is, with no snap', turn <= 3 and lens <= 3 and pg.evaluate('__pp.page().shown') and rec[-1]['fov'] == 48 and 50 < at_click[0] < 69,
+              f'largest step {turn:.2f} deg, lens {lens:.2f}, lens at the second click {at_click[0]:.1f}, shown {pg.evaluate("__pp.page().shown")}')
+        rec = record(pg, lambda: pg.keyboard.press('Escape'))
+        check('T24 and Esc after that still gives back the view she had before the first of the two clicks', angle(rec[-1]['dir'], start['dir']) < 0.1 and rec[-1]['fov'] == 70, f'{angle(rec[-1]["dir"], start["dir"]):.2f} deg off, lens {rec[-1]["fov"]}')
+        aim_driver(pg)
+        press(pg)
+        pg.wait_for_timeout(1100)
+
+        def two_tabs():
+            pg.click('#tab-timeline')
+            pg.wait_for_timeout(250)
+            pg.click('#tab-about')
+
+        rec = record(pg, two_tabs, ms=1100)
+        turn, lens = largest(rec)
+        check('T24 a change of tab in the middle of the movement goes on from where the view is, with no snap', turn <= 3 and lens <= 0.01, f'largest step {turn:.2f} deg, lens {lens:.2f}')
+        check('T24 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # Eyes: the dark cat-eye lenses are hers alone, close enough to read as one pair; his clear glasses stay.
+        ctx, pg, logs = open_page(browser)
+        eyes = pg.evaluate('__pp.eyewear()')
+        him, her = eyes['driver'], eyes['passenger']
+        check('T24 the driver wears no dark lenses, and still wears his clear glasses', not him['dark'] and him['clear'], str(him))
+        check('T24 she wears the dark lenses and no clear glasses', her['dark'] and not her['clear'], str(her))
+        check('T24 her two lenses read as one pair: the gap over her nose is 10 to 20 mm, under 40 percent of a lens', 10 <= her.get('gap', 0) <= 20 and her['gap'] <= 0.4 * her['width'], f"gap {her.get('gap', 0):.1f} mm, lens {her.get('width', 0):.1f} mm")
+        ctx.close()
 
     browser.close()
 

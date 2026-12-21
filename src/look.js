@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, deg, easeInOut } from './util.js';
+import { clamp, deg, easeInOut } from './util.js';
 import { HIT_LAYER } from './interior.js';
 import { MIRROR_LAYER } from './mirror.js';
 import { LINKS } from './links.js';
@@ -19,6 +19,13 @@ const REACH = 1.2;
 const HOVER = new THREE.Color('#5a3d00');
 const PRESS = 0.18; // s: an arcade button sinks and comes back
 const PRESS_DEPTH = 0.0045; // m
+// The view's own movements (to a close shot, from one tab's shot to the next, and back). Each is eased at both ends and takes this long, in seconds; with
+// reduced motion on it is the same short path, gentler: quicker, so that there is less movement to watch, but still a movement.
+const SWING_IN = 0.7;
+const SWING_BACK = 0.6;
+const SWING_CALM = 0.4;
+// The most of a movement that one frame may cover: after a slow frame it takes longer instead of jumping ahead.
+const SWING_STEP = 0.05;
 
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
@@ -59,12 +66,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false, waiting: null, noStartUntil: 0,
-    screen: null, swing: 0, ret: 0, before: null, swingFrom: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
+    screen: null, swing: 1, returning: false, before: null, swingFrom: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
   const pages = {}; // the pages that open from the car, by name: 'about', 'projects' and 'cv'
   const FOV = eyes.fov;
-  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view jumps to his face instead of swinging
+  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view still moves to his face, more briefly (SWING_CALM)
   const FOV_PAGE = 48; // the close shot while his page is open
   const FOV_BOOKS = 58; // and while the books are up
   const FOV_CV = 64; // and while the CV is open (wide enough to show the whole folder in the gap beside the reader)
@@ -139,7 +146,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   });
 
   function turn(dx, dy) {
-    if (s.screen || s.ret > 0) return; // his page is open, or the view is still coming back from it
+    if (s.screen || s.returning) return; // his page is open, or the view is still coming back from it
     s.yaw = clamp(s.yaw + dx * RAD_PER_PX, -YAW_MAX, YAW_MAX);
     s.pitch = clamp(s.pitch - dy * RAD_PER_PX, PITCH_MIN, PITCH_MAX);
   }
@@ -264,15 +271,20 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       fov: FOV_PAGE,
     };
   }
+  // Start a movement from where the view is now (also in the middle of another one) to `frame`.
+  function moveTo(frame) {
+    s.swingFrom = { yaw: s.yaw, pitch: s.pitch, fov: eyes.fov };
+    s.frame = frame;
+    s.swing = 0;
+  }
   function openPage(name) {
     if (s.screen || !pages[name]) return;
     s.screen = name;
     s.refocus = false;
-    s.swing = 0;
-    s.ret = 0;
-    s.before = { yaw: s.yaw, pitch: s.pitch, fov: FOV };
-    s.swingFrom = s.before; // where the swing to the close shot starts (a change of tab starts a new one); `before` is what Esc gives back
-    s.frame = frameOf();
+    // `before` is what closing gives back; asked again while still on the way back, that is where she was looking the first time.
+    if (!s.returning) s.before = { yaw: s.yaw, pitch: s.pitch, fov: FOV };
+    s.returning = false;
+    moveTo(frameOf());
     if (name === 'about') driver.faceYou(true);
     else if (name === 'projects') books.lift(true, calm.matches);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -284,15 +296,14 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // His page changed tab while open (the Timeline wants him lower than the About page does): swing to the new close shot from where the view is now.
   function reframe() {
     if (!s.screen || !pages[s.screen].isOpen()) return;
-    s.swingFrom = { yaw: s.yaw, pitch: s.pitch, fov: eyes.fov };
-    s.frame = frameOf(pages[s.screen].tab?.());
-    s.swing = 0;
+    moveTo(frameOf(pages[s.screen].tab?.()));
   }
   function closePage({ viaClick = false } = {}) {
     if (!s.screen) return;
     const was = s.screen;
     s.screen = null;
-    s.ret = 0.6;
+    s.returning = true;
+    moveTo(s.before);
     s.refocus = !viaClick;
     if (was === 'about') driver.faceYou(false);
     else if (was === 'projects') books.lift(false, calm.matches);
@@ -379,24 +390,18 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
 
   // The close shot: from where she was looking to his face (and back), with the lens drawing in.
   function swing(dt) {
+    if (!s.screen && !s.returning) return;
+    const time = calm.matches ? SWING_CALM : s.screen ? SWING_IN : SWING_BACK;
+    s.swing = Math.min(1, s.swing + Math.min(dt / time, SWING_STEP));
+    const e = easeInOut(s.swing);
+    s.yaw = s.swingFrom.yaw + (s.frame.yaw - s.swingFrom.yaw) * e;
+    s.pitch = s.swingFrom.pitch + (s.frame.pitch - s.swingFrom.pitch) * e;
+    eyes.fov = s.swingFrom.fov + (s.frame.fov - s.swingFrom.fov) * e;
+    eyes.updateProjectionMatrix();
     if (s.screen) {
-      s.swing = calm.matches ? 1 : Math.min(1, s.swing + dt / 0.7);
-      const e = easeInOut(s.swing);
-      s.yaw = s.swingFrom.yaw + (s.frame.yaw - s.swingFrom.yaw) * e;
-      s.pitch = s.swingFrom.pitch + (s.frame.pitch - s.swingFrom.pitch) * e;
-      eyes.fov = s.swingFrom.fov + (s.frame.fov - s.swingFrom.fov) * e;
-      eyes.updateProjectionMatrix();
       if (s.swing >= 0.8 && !pages[s.screen].isOpen()) pages[s.screen].open('about');
       pages[s.screen].update();
-    } else if (s.ret > 0) {
-      s.ret = Math.max(0, s.ret - dt);
-      const done = s.ret === 0 || calm.matches;
-      if (done) s.ret = 0;
-      s.yaw = done ? s.before.yaw : damp(s.yaw, s.before.yaw, 12, dt);
-      s.pitch = done ? s.before.pitch : damp(s.pitch, s.before.pitch, 12, dt);
-      eyes.fov = done ? FOV : damp(eyes.fov, FOV, 12, dt);
-      eyes.updateProjectionMatrix();
-    }
+    } else if (s.swing === 1) s.returning = false;
   }
 
   function update(dt) {
@@ -453,6 +458,5 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     visorTo(v) { s.visorT = s.visorTarget = clamp(v, 0, 1); },
     gloveTo(v) { s.gloveT = s.gloveTarget = clamp(v, 0, 1); },
     act,
-    damp,
   };
 }

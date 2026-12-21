@@ -818,7 +818,7 @@ function glasses(soup, plan) {
 const CAT_EYE = [[-0.021, 0.002], [-0.019, 0.012], [-0.008, 0.017], [0.006, 0.021], [0.02, 0.027], [0.034, 0.038], [0.033, 0.026], [0.027, 0.01], [0.019, -0.004], [0.008, -0.013], [-0.006, -0.016], [-0.016, -0.011]];
 const LENS_AT = [0.0075, 0.012]; // the middle of that outline, which is kept where it is while the lens is scaled and moved
 const LENS_SCALE = 0.85; // a lens that suits a small face
-const LENS_X = 0.038; // how far out from the nose the middle of a lens lies
+const LENS_X = 0.031; // how far out from the nose the middle of a lens lies: it sets the gap over her nose (about 15 mm, a bridge's width, so the two read as one pair)
 const LENS_GAP = 0.022; // how far the back of a lens stands off the skin: far enough that the locks of her hair beside her face do not cover its swept-up corner
 const LENS_THICK = 0.0025;
 
@@ -1146,6 +1146,7 @@ export const HIM = {
   headScale: 0.9,
   crown: 0.211,
   glasses: true,
+  sunglasses: null, // the dark lenses are hers alone
   hair: {
     thick: 0.011,
     line: [[-180, 0.048], [-160, 0.048], [-140, 0.056], [-120, 0.1], [-105, 0.12], [-78, 0.126], [-48, 0.162], [-22, 0.17],
