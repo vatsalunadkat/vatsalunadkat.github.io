@@ -793,7 +793,7 @@ export function buildInterior(car, env) {
   // the free edge. A plane on the cloth's top face (so it is hidden against the headliner when the visor is up and faces her when it is down), upright and not
   // mirrored (the same turn as the mirror's: its image up is toward the hinge, its right is her right). The letters are the texture's alpha, so every mip level
   // keeps the letters' own colour; the texture is mipmapped and 16x anisotropic, drawn at 7600 px per metre so it stays sharp at a laptop window.
-  const LABEL = { text: 'To get your cursor back, press Esc', w: 0.27, h: 0.0264, px: 2048, color: '#a39a89', glow: '#79746a' };
+  const LABEL = { text: 'To get your cursor back, press Esc', w: 0.27, h: 0.0264, px: 2048, color: '#a39a89', glow: '#928c80' };
   const labelTex = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
     g.fillStyle = '#000';
     g.fillRect(0, 0, w, h);
@@ -802,8 +802,8 @@ export function buildInterior(car, env) {
     g.textBaseline = 'alphabetic';
     let size = h * 0.6;
     g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
-    size = Math.min(size, size * (w * 0.95) / g.measureText(LABEL.text).width); // never wider than the plane
-    g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
+    size = Math.min(size, size * (w * 0.95) / g.measureText(LABEL.text).width) * 0.8; // a small care label: four fifths of the size that once filled the plane, in a light weight
+    g.font = `400 ${size}px Arial, Helvetica, sans-serif`;
     g.fillText(LABEL.text, w / 2, h / 2 + size * 0.36); // the middle of the capitals, not of the descenders
   }, { aniso: 16 });
   labelTex.colorSpace = THREE.NoColorSpace; // read as plain numbers (alpha), not as a colour
@@ -815,7 +815,7 @@ export function buildInterior(car, env) {
   const visorLabel = mesh(new THREE.PlaneGeometry(LABEL.w, LABEL.h), labelMat, 0, 0.0003, FACE_Z.label, visors.passenger);
   visorLabel.rotation.x = -Math.PI / 2;
   visorLabel.castShadow = false;
-  labelMat.userData.hoverGlow = new THREE.Color('#8f897d').add(new THREE.Color('#5a3d00')); // pointed at: the same amber the cloth takes (src/look.js), on top of a little more light of its own, so the words keep their step from the cloth
+  labelMat.userData.hoverGlow = new THREE.Color('#a9a396').add(new THREE.Color('#5a3d00')); // pointed at: the same amber the cloth takes (src/look.js), on top of a little more light of its own, so the words keep their step from the cloth
   visorMats.label = labelMat;
   const visorHit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.17), new THREE.MeshBasicMaterial());
   visorHit.position.set(0, -0.008, 0.076);

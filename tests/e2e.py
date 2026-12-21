@@ -144,6 +144,7 @@ def visor_ink(png, corners):
     head, foot = sum(sum(ink[y][a:a + reach]) for y in trows[:fifth]), sum(sum(ink[y][a:a + reach]) for y in trows[-fifth:])
     out['upright'] = head >= 2 * max(1, foot)
     out['T'] = [head, foot]
+    out['span'] = round((b - a + 1) / (x1 - x0), 2)  # how much of the plane's width the lettering takes
     # The gaps: runs of empty columns about a space wide (at least 1 percent of the lettering's width), inside the lettering.
     wide = max(2, int((b - a + 1) * 0.012))
     gaps, run = [], 0
@@ -817,7 +818,10 @@ def run(p):
             # it draws, to catch a regression rather than to hold it to the plain look's numbers.
             look = pg.evaluate('__pp.style')
             max_calls, max_tris = {'smooth': (700, 22e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
-            for label, setup in (('ahead', '__pp.look(0, -4)'), ('chase', "__pp.mode('chase')")):
+            # The third view is the one with the passenger's visor down, looking at it: the makeup mirror draws a second view of the scene and the words on the cloth
+            # are one more mesh, so a slowdown there would show nowhere else. It is last, since the first two do not touch the visor.
+            visor_view = "__pp.mode('fp'); __pp.visorTo(1); (() => { const a = __pp.aimAt(0.38, 1.22, -0.12); __pp.look(a[0], a[1]); })()"
+            for label, setup in (('ahead', '__pp.look(0, -4)'), ('chase', "__pp.mode('chase')"), ('visor down', visor_view)):
                 pg.evaluate(setup)
                 pg.wait_for_timeout(3000)
                 i = info(pg)
@@ -2587,8 +2591,8 @@ def run(p):
                   all(0 <= q[0] <= w and 0 <= q[1] <= h for q in c) and (c[1][0] - c[0][0]) >= 320 and (c[2][1] - c[0][1]) >= 30, str(c))
             down_png = pg.screenshot()  # the dot is still on the visor, so the cloth is lit
             ink = visor_ink(down_png, c)
-            check(f'{tag}: the letters are there (read off the picture), upright, with the words where they belong, and clear of the cloth (contrast 3 or more while it is lit)',
-                  ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 3, str(ink))
+            check(f'{tag}: the letters are there (read off the picture), upright, with the words where they belong, and clear of the cloth (contrast 3 or more while it is lit), and small: a care label that takes 60 to 85 percent of the band width, not a headline',
+                  ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 3 and 0.6 <= ink['span'] <= 0.85, str(ink))
             pg.mouse.move(60, h - 60)  # point away: the cloth goes back to its own colour
             pg.evaluate('__pp.step(1/60)')
             quiet = visor_ink(pg.screenshot(), pg.evaluate('__pp.visorLabel()')['corners'])
