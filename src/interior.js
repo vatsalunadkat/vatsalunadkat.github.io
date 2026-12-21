@@ -768,6 +768,7 @@ export function buildInterior(car, env) {
   const visors = {};
   const visorMats = {};
   let visorSlab; // hers, for the words under it
+  const VISOR = { w: 0.29, d: 0.135 }; // the slab; the cloth's map covers each of its big faces once
   for (const x of [-0.38, 0.38]) {
     const hinge = new THREE.Group();
     hinge.position.set(x, car.ROOF_Y + 0.008, -car.RF - 0.02);
@@ -775,7 +776,7 @@ export function buildInterior(car, env) {
     const mat = std('#1f1d1c', 0.95, 0, { emissive: '#000000' }).clone();
     mat.map = maps.cloth;
     mat.color.multiplyScalar(1 / PLAIN);
-    const slab = mesh(chamfer(0.29, 0.011, 0.135, 0.004), mat, 0, -0.0055, 0.076, hinge);
+    const slab = mesh(chamfer(VISOR.w, 0.011, VISOR.d, 0.004), mat, 0, -0.0055, 0.076, hinge);
     if (x > 0) visorSlab = slab;
     mesh(cyl(0.005, 0.34, 6), std('#131417', 0.7), 0, 0, 0, hinge).rotation.z = Math.PI / 2;
     hinge.userData.live = true;
@@ -823,8 +824,8 @@ export function buildInterior(car, env) {
   thread.wrapS = thread.wrapT = THREE.ClampToEdgeWrapping;
   // The cloth's map over the same stretch of visor, its light and dark patches softened, so that no word comes out paler than the next.
   const weave = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
-    const cloth = maps.cloth.image, perMetre = cloth.width / TILE.cloth;
-    g.drawImage(cloth, 0, 0, LABEL.w * perMetre, LABEL.h * perMetre, 0, 0, w, h);
+    const cloth = maps.cloth.image;
+    g.drawImage(cloth, 0, 0, cloth.width * LABEL.w / VISOR.w, cloth.height * LABEL.h / VISOR.d, 0, 0, w, h); // as large as on the slab
     g.fillStyle = 'rgba(137,137,137,0.6)'; // the map's plain spot (PLAIN)
     g.fillRect(0, 0, w, h);
   }, { aniso: 16 });
