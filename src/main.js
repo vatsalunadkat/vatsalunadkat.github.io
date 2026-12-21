@@ -349,6 +349,26 @@ async function run(renderer) {
       const ys = pts.map((q) => (1 - q.y) / 2 * innerHeight);
       return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
     },
+    // The words printed on the passenger's sun visor, seen by the camera in use: their four corners on the screen (CSS px: top left, top right, bottom left,
+    // bottom right of the text as it reads), whether the eye is on the side the words face, how far down the visor is, and where the mirror's frame ends (screen y).
+    visorLabel: () => {
+      const cam = debugCam || look.camera();
+      const m = interior.visorLabel;
+      m.updateWorldMatrix(true, false);
+      cam.updateMatrixWorld(true);
+      const { width: w, height: h } = m.geometry.parameters;
+      const corners = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sy]) => {
+        const q = m.localToWorld(new THREE.Vector3(sx * w / 2, sy * h / 2, 0)).project(cam);
+        return [Math.round((q.x + 1) / 2 * innerWidth), Math.round((1 - q.y) / 2 * innerHeight)];
+      });
+      const at = m.getWorldPosition(new THREE.Vector3());
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(m.matrixWorld);
+      // The foot of the mirror's frame (its pane 0.081 tall and a frame 7.5 mm wide round it), as a screen y: the words must start below it.
+      const mm = interior.mirrors.makeup.mesh;
+      mm.updateWorldMatrix(true, false);
+      const frameBottom = Math.round((1 - mm.localToWorld(new THREE.Vector3(0, -(mm.geometry.parameters.height / 2 + 0.0075), 0)).project(cam).y) / 2 * innerHeight);
+      return { corners, facing: normal.dot(cam.getWorldPosition(new THREE.Vector3()).sub(at)) > 0, open: look.visorOpen(), frameBottom };
+    },
     // A ray at the console's face, `dx` along it and `dy` up it from its middle, from 30 cm out along its normal straight at it: the
     // distance to the first solid thing it meets (null if none).
     consoleRay: (dx, dy) => {

@@ -780,12 +780,43 @@ export function buildInterior(car, env) {
     visors[x < 0 ? 'driver' : 'passenger'] = hinge;
     visorMats[x < 0 ? 'driver' : 'passenger'] = mat;
   }
-  const makeup = new Mirror(0.15, 0.095, 384, 256);
+  // The face she sees when it is down (the visor is 0.29 wide and 0.135 deep: z 0.0085 at the hinge to 0.1435 at the free edge). The mirror sits in a frame
+  // close to the hinge and leaves a band along the free edge, which is the bottom of what she sees; a line of printed words fits there.
+  const FACE_Z = { mirror: 0.0665, label: 0.129 };
+  const makeup = new Mirror(0.15, 0.081, 384, 208);
   // On the visor's top side: hidden against the headliner when up, facing her when down.
   makeup.mesh.rotation.x = -Math.PI / 2;
-  makeup.mesh.position.set(0, 0.0015, 0.076);
+  makeup.mesh.position.set(0, 0.0015, FACE_Z.mirror);
   visors.passenger.add(makeup.mesh);
-  mesh(new THREE.BoxGeometry(0.165, 0.002, 0.11), std('#cfcfcf', 0.4), 0, -0.0002, 0.076, visors.passenger);
+  mesh(new THREE.BoxGeometry(0.165, 0.002, 0.096), std('#cfcfcf', 0.4), 0, -0.0002, FACE_Z.mirror, visors.passenger);
+  // The words for visitors who do not know how to give the pointer back (the game captures it). Printed on the cloth like a care label: a thin, muted line along
+  // the free edge. A plane on the cloth's top face (so it is hidden against the headliner when the visor is up and faces her when it is down), upright and not
+  // mirrored (the same turn as the mirror's: its image up is toward the hinge, its right is her right). The letters are the texture's alpha, so every mip level
+  // keeps the letters' own colour; the texture is mipmapped and 16x anisotropic, drawn at 7600 px per metre so it stays sharp at a laptop window.
+  const LABEL = { text: 'To get your cursor back, press Esc', w: 0.27, h: 0.0264, px: 2048, color: '#a39a89', glow: '#79746a' };
+  const labelTex = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    let size = h * 0.6;
+    g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
+    size = Math.min(size, size * (w * 0.95) / g.measureText(LABEL.text).width); // never wider than the plane
+    g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
+    g.fillText(LABEL.text, w / 2, h / 2 + size * 0.36); // the middle of the capitals, not of the descenders
+  }, { aniso: 16 });
+  labelTex.colorSpace = THREE.NoColorSpace; // read as plain numbers (alpha), not as a colour
+  labelTex.wrapS = labelTex.wrapT = THREE.ClampToEdgeWrapping;
+  const labelMat = new THREE.MeshStandardMaterial({
+    color: LABEL.color, emissive: LABEL.glow, roughness: 0.95, metalness: 0, alphaMap: labelTex, transparent: true, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const visorLabel = mesh(new THREE.PlaneGeometry(LABEL.w, LABEL.h), labelMat, 0, 0.0003, FACE_Z.label, visors.passenger);
+  visorLabel.rotation.x = -Math.PI / 2;
+  visorLabel.castShadow = false;
+  labelMat.userData.hoverGlow = new THREE.Color('#8f897d').add(new THREE.Color('#5a3d00')); // pointed at: the same amber the cloth takes (src/look.js), on top of a little more light of its own, so the words keep their step from the cloth
+  visorMats.label = labelMat;
   const visorHit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.17), new THREE.MeshBasicMaterial());
   visorHit.position.set(0, -0.008, 0.076);
   visorHit.layers.set(HIT_LAYER);
@@ -999,7 +1030,7 @@ export function buildInterior(car, env) {
 
   return {
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
-    visors, visorMats, visorHit, mirrors: { makeup, rear },
+    visors, visorMats, visorHit, visorLabel, mirrors: { makeup, rear },
     glove, gloveHit, gloveMats, cvHit, cvMats, pod, arcade,
   };
 }

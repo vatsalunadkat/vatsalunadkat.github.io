@@ -70,6 +70,14 @@ for (const [where, s] of Object.entries(everything)) {
   ok(!LOCAL_PATH.test(s), `no path of the machine that built it in ${where}`);
 }
 for (const [where, s] of Object.entries(readable)) ok(!PHONE.test(s), `no phone number in ${where}`);
+// The dates the owner confirmed on 2026-12-21: Mindstix from June 2021 (the same in the source, the PDF's text and the reader's text), Syneos "Lead Software Engineer", one page.
+for (const where of ['the page text in src/cv.data.js', 'the text of the PDF']) {
+  const text = readable[where].replace(/\s+/g, ' ');
+  ok(/June 2021 \u2013 Aug 2022 Mindstix/.test(text) && !/July 2021/.test(text), `${where} says Mindstix ran from June 2021 to Aug 2022, never July 2021`);
+  ok(/Lead Software Engineer Sept 2024 \u2013 Aug 2025/.test(text), `${where} says Lead Software Engineer, Sept 2024 to Aug 2025`);
+}
+ok(tex.includes('{June 2021 -- Aug 2022}') && !tex.includes('July 2021'), 'docs/cv/main.tex has Mindstix from June 2021');
+ok(CV.pages.length === 1 && info.pages.length === 1, `the CV is one page: ${CV.pages.length} in the data, ${info.pages.length} in the PDF`);
 ok(!info.metadata.author && info.embedded.length === 0, `the PDF names no author and carries no embedded file: ${JSON.stringify(info.metadata)}`);
 // The links of the PDF itself (not only the boxes the tool copied into the data): his LinkedIn and GitHub, and nothing else.
 const LINKS = /^https:\/\/www\.(linkedin\.com\/in|github\.com)\/vatsalunadkat$/;

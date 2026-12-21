@@ -124,7 +124,7 @@ function fillTimeline(pane) {
     if (s.chip) sign.append(h('span', { class: 'chip' }, s.chip));
     const to = s.to ?? now;
     if (s.from <= now && to >= now) sign.dataset.now = ''; // what he is doing now
-    const bars = [h('i', { class: `bar ${s.kind}${s.approx ? ' dash' : ''}`, 'data-i': String(i), style: `background:${s.color}` })];
+    const bars = [h('i', { class: `bar ${s.kind}`, 'data-i': String(i), style: `background:${s.color}` })];
     if (to > now) bars.push(h('i', { class: `bar ${s.kind} dash`, 'data-i': String(i), style: `background:${s.color}` }));
     return { s, i, sign, post: h('i', { class: 'post' }), bars, to };
   });

@@ -14,7 +14,7 @@ import sys
 from urllib.parse import urljoin
 from urllib.request import urlopen
 
-from PIL import Image
+from PIL import Image, ImageFont
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -96,6 +96,75 @@ def corr(a, b):
 
 def info(pg):
     return pg.evaluate('__pp.info()')
+
+
+def visor_ink(png, corners):
+    """The words on the passenger's sun visor, read off a picture inside the rectangle `corners` (top left, top right, bottom left, bottom right, in px) that the page
+    says they fill: whether there are letters at all (lighter than the cloth by 25 levels or more), the contrast ratio of the letters against the cloth, whether they
+    stand the right way up (the first letter, a T, is wide at the top and narrow at the foot) and not mirrored (the six gaps between the seven words fall where the text puts them: found from the lengths of the words, which every
+    typeface keeps within a few percent)."""
+    img = Image.open(io.BytesIO(png)).convert('RGB')
+    x0, y0 = max(0, min(c[0] for c in corners) + 2), max(0, min(c[1] for c in corners) + 2)
+    x1, y1 = min(img.width, max(c[0] for c in corners) - 2), min(img.height, max(c[1] for c in corners) - 2)
+    out = {'rect': [x0, y0, x1, y1], 'letters': False, 'contrast': 0.0, 'upright': False, 'words': False}
+    if x1 - x0 < 20 or y1 - y0 < 6:
+        return out
+    crop = img.crop((x0, y0, x1, y1))
+    w, h = crop.size
+    px = crop.load()
+    lum = [[0.2126 * px[x, y][0] + 0.7152 * px[x, y][1] + 0.0722 * px[x, y][2] for x in range(w)] for y in range(h)]
+    flat = sorted(v for row in lum for v in row)
+    cloth, top = flat[len(flat) // 2], flat[int(len(flat) * 0.97)]
+    if top - cloth < 25:
+        return out
+    thr = cloth + 0.5 * (top - cloth)
+    ink = [[1 if lum[y][x] > thr else 0 for x in range(w)] for y in range(h)]
+    cols = [sum(ink[y][x] for y in range(h)) for x in range(w)]
+    rows = [sum(r) for r in ink]
+    xs, ys = [x for x in range(w) if cols[x]], [y for y in range(h) if rows[y]]
+    if not xs or not ys:
+        return out
+    a, b = xs[0], xs[-1]
+    core = cloth + 0.8 * (top - cloth)
+    inked = [px[x, y] for y in range(h) for x in range(w) if lum[y][x] >= core]  # the heart of the letters, not their soft edges
+    ground = [px[x, y] for y in range(h) for x in range(w) if lum[y][x] <= cloth + 6]
+    def rel(rgb):
+        v = [c / 255 for c in rgb]
+        v = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    mean = lambda l: tuple(sum(p[i] for p in l) / len(l) for i in range(3))
+    li, lg = rel(mean(inked)), rel(mean(ground))
+    out.update(letters=True, contrast=round((max(li, lg) + 0.05) / (min(li, lg) + 0.05), 2))
+    # Upright: the first letter is a T, whose bar is wide at the top and whose stem is narrow at the foot. Look at its left 2.2 percent of the lettering (the bar and the stem,
+    # not the o that tucks in beside it): the ink in its top fifth of rows is at least twice the ink in its bottom fifth.
+    reach = max(3, int((b - a + 1) * 0.022))
+    trows = [y for y in range(h) if any(ink[y][a:a + reach])]
+    span = trows[-1] - trows[0] + 1
+    fifth = max(1, span // 5)
+    head, foot = sum(sum(ink[y][a:a + reach]) for y in trows[:fifth]), sum(sum(ink[y][a:a + reach]) for y in trows[-fifth:])
+    out['upright'] = head >= 2 * max(1, foot)
+    out['T'] = [head, foot]
+    # The gaps: runs of empty columns about a space wide (at least 1 percent of the lettering's width), inside the lettering.
+    wide = max(2, int((b - a + 1) * 0.012))
+    gaps, run = [], 0
+    for x in range(a, b + 1):
+        if cols[x] == 0:
+            run += 1
+        else:
+            if run >= wide:
+                gaps.append((x - run / 2 - a) / (b - a + 1))
+            run = 0
+    text = 'To get your cursor back, press Esc'
+    font = ImageFont.load_default(100)
+    total = font.getlength(text)
+    want, k = [], 0
+    for word in text.split(' ')[:-1]:
+        k += len(word) + 1
+        want.append((font.getlength(text[:k - 1]) + font.getlength(' ') / 2) / total)
+    out['words'] = len(gaps) <= len(want) + 2 and all(any(abs(g - e) < 0.03 for g in gaps) for e in want)
+    out['gaps'] = [round(g, 3) for g in gaps]
+    out['want'] = [round(e, 3) for e in want]
+    return out
 
 
 def cv_pages_follow(pg, n, tag):
@@ -1414,15 +1483,34 @@ def run(p):
         pg.click('#tab-timeline')
         pg.wait_for_timeout(1100)  # the camera swings to the Timeline's close shot (0.7 s)
         geo = timeline_probe(pg)
-        # The facts as the owner-checked draft in the vault has them (Personal/Projects/portfolio-site/about-draft.md, 2026-12-08, "Yes to all"), newest first: dates, name, role (and the chip).
+        # The facts as the owner confirmed them on 2026-12-21, newest first: dates, name, role (and the chip).
         want = [['May 2026 - now', 'Svea Solar', 'Full Stack Engineer'], ['Aug 2025 - 2027', 'Uppsala University', "Master's in Information Systems"],
-                ['Sep 2024 - Aug 2025', 'Syneos Health', 'Lead Engineer'], ['2023 - 2025', 'Georgia Tech', "Master's in Computer Science"],
+                ['Sep 2024 - Aug 2025', 'Syneos Health', 'Lead Software Engineer'], ['2023 - 2025', 'Georgia Tech', "Master's in Computer Science"],
                 ['Sep 2022 - Aug 2024', 'Ridecell', 'Associate Backend Engineer', 'Won the 2023 hackathon'], ['Jun 2021 - Aug 2022', 'Mindstix Software Labs', 'Member of Technical Staff'],
                 ['Nov 2020 - Jun 2021', 'iSynergy TechSys', 'Software Trainee'], ['Graduated 2021', 'COEP, Pune', "Bachelor's in Computer Engineering"]]
         got = pg.evaluate("[...document.querySelectorAll('.chart .sign')].map((e) => [...e.children].map((c) => c.textContent))")
-        check('T17 the eight stops say what the owner-checked draft says, newest first (Mindstix from Jun 2021, Syneos "Lead Engineer", COEP only "Graduated 2021")', got == want, str(got))
+        check('T17 the eight stops say what the owner confirmed, newest first (Mindstix Jun 2021 - Aug 2022, Syneos "Lead Software Engineer", Georgia Tech "2023 - 2025", COEP only "Graduated 2021" and no 2016 anywhere)',
+              got == want and '2016' not in str(got), str(got))
         dashed = [b for b in geo['bars'] if b[1] == 'dashed']
-        check('T17 only the bars with no known start or end are dashed (COEP, whose start the draft does not give, and Uppsala past the end of 2026)', len(dashed) == 2 and any('study' in b[0] for b in dashed), str(geo['bars']))
+        check('T17 only the part of a bar past the end of 2026 is dashed (Uppsala, one bar): every other bar is solid, COEP included, since its start is known', len(dashed) == 1 and 'study' in dashed[0][0], str(geo['bars']))
+        # Where the study bars stand, read off the year marks (each mark's style.left is the start of its year, in the chart's own px): COEP from the road's edge
+        # (2020) to mid 2021, solid; Georgia Tech from mid 2023 to mid 2025.
+        bg = pg.evaluate("""(() => {
+          const yr = Object.fromEntries([...document.querySelectorAll('.chart .yr')].map((e) => [e.textContent, parseFloat(e.style.left)]));
+          const bars = (name) => { const sg = [...document.querySelectorAll('.chart .sign')].find((e) => e.querySelector('b').textContent === name); if (!sg) return [];
+            return [...document.querySelectorAll('.chart .bar[data-i="' + sg.dataset.i + '"]')].map((b) => [parseFloat(b.style.left), parseFloat(b.style.width), getComputedStyle(b).borderStyle]); };
+          return { yr, coep: bars('COEP, Pune'), gt: bars('Georgia Tech') };
+        })()""")
+        ch = bg['yr']
+        ppy = ch['2021'] - ch['2020'] if ch else 0
+        def span_in_years(b):  # [start, end] of a bar as years (a year with a fraction), from the marks
+            return [round(2020 + (b[0] - ch['2020']) / ppy, 2), round(2020 + (b[0] + b[1] - ch['2020']) / ppy, 2)] if ppy else [0, 0]
+        coep = bg['coep'][0] if len(bg['coep']) == 1 else None
+        gt = bg['gt'][0] if len(bg['gt']) == 1 else None
+        check('T17 the COEP bar is one solid bar: it starts at the road\'s edge (2020, its mid 2016 start is off the road) and ends at mid 2021',
+              coep is not None and coep[2] == 'solid' and span_in_years(coep) == [2020.0, 2021.5], str(bg['coep']) + ' ' + str(coep and span_in_years(coep)))
+        check('T17 the Georgia Tech bar is one solid bar from mid 2023 to mid 2025',
+              gt is not None and gt[2] == 'solid' and span_in_years(gt) == [2023.5, 2025.5], str(bg['gt']) + ' ' + str(gt and span_in_years(gt)))
         chip = pg.evaluate("(() => { const t = document.querySelector('.chart .sign .chip'), s = document.querySelector('.chart .sign'); if (!t || !s) return [false, false]; const c = getComputedStyle(t), p = getComputedStyle(s); const ratio = (x) => Math.round(parseFloat(x.lineHeight) / parseFloat(x.fontSize) * 100) / 100; return [c.fontFamily === p.fontFamily, ratio(c) === ratio(p), c.fontFamily, ratio(c), ratio(p)]; })()")
         check('T17 the stop chip in the Timeline keeps the page\'s own face and line spacing (not the README tag\'s monospace)', chip[0] and chip[1], str(chip))
         ys = geo['years']
@@ -1453,7 +1541,7 @@ def run(p):
         pg.click('#tab-timeline')
         pg.wait_for_timeout(1100)
         prompt_text = pg.evaluate("document.getElementById('ab-prompt').textContent")
-        check('T17 the prompt a visitor pastes carries none of the facts (they live in about.md, which node tests/about.mjs checks)', not any(w in prompt_text for w in ('Mindstix', 'Lead Engineer', 'Graduated', 'Jun 2021', 'Svea')), prompt_text[-300:])
+        check('T17 the prompt a visitor pastes carries none of the facts (they live in about.md, which node tests/about.mjs checks)', not any(w in prompt_text for w in ('Mindstix', 'Lead Software Engineer', 'Graduated', 'Jun 2021', 'Svea')), prompt_text[-300:])
         pg.keyboard.press('Escape')
         pg.wait_for_timeout(1000)
         after = pg.evaluate('__pp.page()')
@@ -1491,7 +1579,7 @@ def run(p):
             if built_ok:
                 body2 = open(os.path.join(work, 'dist', 'about.md')).read()
                 if other:
-                    check('T17 (approved) about.md then carries the facts the page shows', body2.startswith('# Vatsal Unadkat') and 'Jun 2021 - Aug 2022: Mindstix' in body2 and 'Lead Engineer' in body2, body2[:80])
+                    check('T17 (approved) about.md then carries the facts the page shows', body2.startswith('# Vatsal Unadkat') and 'Jun 2021 - Aug 2022: Mindstix' in body2 and 'Lead Software Engineer' in body2, body2[:80])
                 else:
                     check('T17 (blank) about.md is then empty', body2 == '', repr(body2)[:80])
                 ctx2, pg2, logs2 = open_page(browser, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html'))
@@ -2466,6 +2554,57 @@ def run(p):
                 check('T22 and it has its one link, to the site, over the first page', st['links'] == ['https://vatsalunadkat.github.io/'], str(st['links']))
                 check('T22 no console errors or warnings', not logs, '; '.join(logs[:3]))
                 ctx.close()
+
+    if wants('T23'):
+        # The words on the sun visor: "To get your cursor back, press Esc", printed on the cloth of the passenger's visor, for a visitor who does not know how to leave.
+        # They show on the face she sees when it is down (upright, not mirrored, readable at a laptop window and at a phone's, clear of the mirror), and not when it is up.
+        for (w, h) in ((1440, 900), (390, 844)):
+            ctx, pg, logs = fresh(browser, w, h, init=NO_LOCK)
+            tag = f'T23 at {w}x{h}'
+            pg.evaluate('__pp.freeze(true)')
+            up0 = pg.evaluate('__pp.visorLabel()')
+            check(f'{tag}: with the visor up the words face the roof, away from her', up0['open'] == 0 and not up0['facing'], str(up0))
+            target = centre_of(pg, 'visor')  # where the centre ray hits the shut visor
+            pg.evaluate(f'__pp.look({target[0]}, {target[1]})' if target else '__pp.look(0, 0)')
+            pg.mouse.move(w // 2, h // 2)
+            pg.evaluate('__pp.step(1/60)')
+            up_png = pg.screenshot()
+            lab_up = pg.evaluate('__pp.visorLabel()')
+            ink_up = visor_ink(up_png, lab_up['corners'])
+            check(f'{tag}: with the visor up there are no words where they would be', not ink_up['words'] and not ink_up['upright'], str(ink_up))
+            pointed = info(pg)['hovered']
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(1)')
+            for _ in range(3):  # she looks at the face that came down: the dot is on the visor again
+                pg.evaluate("(() => { const a = __pp.aimAt(0.38, 1.22, -0.12); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+            lab = pg.evaluate('__pp.visorLabel()')
+            c = lab['corners']
+            check(f'{tag}: a real click on the visor brings it down (and it was pointed at)', pointed == 'visor' and lab['open'] == 1 and info(pg)['hovered'] == 'visor', f"{pointed}, {lab['open']}")
+            check(f'{tag}: the words face her and read left to right and top to bottom (not mirrored, not upside down)',
+                  lab['facing'] and c[0][0] < c[1][0] and c[2][0] < c[3][0] and c[0][1] < c[2][1] and c[1][1] < c[3][1], str(lab))
+            check(f'{tag}: the words are on the screen and big enough to read (320 px wide and 30 px tall or more)',
+                  all(0 <= q[0] <= w and 0 <= q[1] <= h for q in c) and (c[1][0] - c[0][0]) >= 320 and (c[2][1] - c[0][1]) >= 30, str(c))
+            down_png = pg.screenshot()  # the dot is still on the visor, so the cloth is lit
+            ink = visor_ink(down_png, c)
+            check(f'{tag}: the letters are there (read off the picture), upright, with the words where they belong, and clear of the cloth (contrast 3 or more while it is lit)',
+                  ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 3, str(ink))
+            pg.mouse.move(60, h - 60)  # point away: the cloth goes back to its own colour
+            pg.evaluate('__pp.step(1/60)')
+            quiet = visor_ink(pg.screenshot(), pg.evaluate('__pp.visorLabel()')['corners'])
+            check(f'{tag}: and at rest they are readable (contrast 4.5 or more) yet quiet (under 9, not white on black)', quiet['letters'] and quiet['words'] and 4.5 <= quiet['contrast'] < 9, str(quiet))
+            Image.open(io.BytesIO(down_png)).save(os.path.join(SHOTS, f't23-visor-{w}.png'))
+            # The words stay clear of the mirror: the mirror's frame ends above them.
+            check(f'{tag}: the words stand clear of the mirror, under its frame (not over it)', min(c[0][1], c[1][1]) >= lab['frameBottom'], f"words from y {min(c[0][1], c[1][1])}, frame ends at {lab['frameBottom']}")
+            pg.mouse.move(w // 2, h // 2)  # the dot back on the visor
+            pg.evaluate('__pp.step(1/60)')
+            pg.mouse.down()
+            pg.mouse.up()
+            pg.evaluate('__pp.step(1)')
+            back = pg.evaluate('__pp.visorLabel()')
+            check(f'{tag}: a second click puts the visor up and the words face away again', back['open'] == 0 and not back['facing'], str(back))
+            check(f'{tag}: no console errors or warnings', not logs, '; '.join(logs[:3]))
+            ctx.close()
 
     browser.close()
 

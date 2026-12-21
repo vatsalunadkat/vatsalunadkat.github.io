@@ -23,19 +23,20 @@ export const ABOUT = {
 // A month (1 to 12) of a year, as a year with a fraction, for placing a stop on the road.
 const at = (year, month = 1) => year + (month - 1) / 12;
 
-// The facts are the owner-checked draft in the vault (Personal/Projects/portfolio-site/about-draft.md, checked 2026-12-08), word for word.
+// The facts are the ones the owner confirmed on 2026-12-21 (they replace the older checked draft). Mindstix starts in Jun 2021 and Syneos is "Lead Software Engineer".
+// COEP ran from mid 2016 to mid 2021 and Georgia Tech from mid 2023 to mid 2025, so both bars start and end in July; the labels still show only the year he
+// graduated for COEP ("Graduated 2021", never the start) and "2023 - 2025" for Georgia Tech, with no months.
 // `kind`: 'work' stands above the road, 'study' below it. `to: null` is still going (the car is there). `color`: the stop's bar.
-// `approx`: the draft gives no start (COEP: only the year he graduated), so the bar is drawn dashed.
 export const TIMELINE = {
   now: at(2026, 12), // the car: the end of 2026
-  from: 2020, // the road starts here (COEP began before it, so its bar starts at the road's edge)
+  from: 2020, // the road starts here (COEP began in 2016, before it, so its bar starts at the road's edge)
   to: 2028, // the road runs a little past the end of the last course
   stops: [
     { kind: 'study', name: 'Uppsala University', line: "Master's in Information Systems", dates: 'Aug 2025 - 2027', from: at(2025, 8), to: at(2027, 7), color: '#E74C3C' },
-    { kind: 'study', name: 'Georgia Tech', line: "Master's in Computer Science", dates: '2023 - 2025', from: at(2023, 1), to: at(2025, 1), color: '#F59E0B' },
-    { kind: 'study', name: 'COEP, Pune', line: "Bachelor's in Computer Engineering", dates: 'Graduated 2021', from: at(2017, 1), to: at(2021, 1), approx: true, color: '#0064EA' },
+    { kind: 'study', name: 'Georgia Tech', line: "Master's in Computer Science", dates: '2023 - 2025', from: at(2023, 7), to: at(2025, 7), color: '#F59E0B' },
+    { kind: 'study', name: 'COEP, Pune', line: "Bachelor's in Computer Engineering", dates: 'Graduated 2021', from: at(2016, 7), to: at(2021, 7), color: '#0064EA' },
     { kind: 'work', name: 'Svea Solar', line: 'Full Stack Engineer', dates: 'May 2026 - now', from: at(2026, 5), to: null, color: '#ffc93d' },
-    { kind: 'work', name: 'Syneos Health', line: 'Lead Engineer', dates: 'Sep 2024 - Aug 2025', from: at(2024, 9), to: at(2025, 9), color: '#EB3300' },
+    { kind: 'work', name: 'Syneos Health', line: 'Lead Software Engineer', dates: 'Sep 2024 - Aug 2025', from: at(2024, 9), to: at(2025, 9), color: '#EB3300' },
     { kind: 'work', name: 'Ridecell', line: 'Associate Backend Engineer', dates: 'Sep 2022 - Aug 2024', from: at(2022, 9), to: at(2024, 9), chip: 'Won the 2023 hackathon', color: '#69E138' },
     { kind: 'work', name: 'Mindstix Software Labs', line: 'Member of Technical Staff', dates: 'Jun 2021 - Aug 2022', from: at(2021, 6), to: at(2022, 9), color: '#4393E7' },
     { kind: 'work', name: 'iSynergy TechSys', line: 'Software Trainee', dates: 'Nov 2020 - Jun 2021', from: at(2020, 11), to: at(2021, 7), color: '#e91e63' },
