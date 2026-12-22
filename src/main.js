@@ -536,6 +536,7 @@ async function run(renderer) {
       return out;
     },
     style: STYLE,
+    faint: (v) => post?.faint(v),
     // The forest off or on, for looking at the car without its shade.
     forest(on) {
       forest.show(on);

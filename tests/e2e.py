@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T24, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T25, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -3017,6 +3017,33 @@ def run(p):
         check('T24 the driver wears no dark lenses, and still wears his clear glasses', not him['dark'] and him['clear'], str(him))
         check('T24 she wears the dark lenses and no clear glasses', her['dark'] and not her['clear'], str(her))
         check('T24 her two lenses read as one pair: the gap over her nose is 10 to 20 mm, under 40 percent of a lens', 10 <= her.get('gap', 0) <= 20 and her['gap'] <= 0.4 * her['width'], f"gap {her.get('gap', 0):.1f} mm, lens {her.get('width', 0):.1f} mm")
+        ctx.close()
+
+    if wants('T25'):
+        # The toon look's outline is faint on needles and floor plants, where a full line round each blade would blacken them, and full on
+        # everything else: the car keeps its line in front of them. One still frame is taken twice, as it is and with the faint lines at
+        # full strength: along the car's red parts the two must be the same, and among the plants they must not.
+        ctx, pg, logs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+        pg.evaluate("document.getElementById('card').hidden = true; document.getElementById('dot').style.visibility = 'hidden'; __pp.freeze(true); __pp.look(62, -4); __pp.step(3)")
+        beside = lost = thinned = 0
+        for spot in range(6):
+            pg.evaluate('__pp.skip(1.3)')
+            shots = []
+            for strength in (1, 0.2):
+                pg.evaluate(f'__pp.faint({strength}); __pp.step(0)')
+                pg.wait_for_timeout(100)
+                shots.append(Image.open(io.BytesIO(pg.screenshot())).convert('RGB').crop((0, 0, 1440, 560)))
+            full, usual = (im.tobytes() for im in shots)
+            w, h = shots[0].size
+            red = {i // 3 for i in range(0, len(full), 3) if full[i] > 150 and full[i + 1] < 70 and full[i + 2] < 70}
+            edge = {j for i in red for j in (i - 2, i - 1, i + 1, i + 2, i - w, i + w, i - 2 * w, i + 2 * w) if 0 <= j < w * h and max(full[j * 3:j * 3 + 3]) < 70}
+            changed = {i // 3 for i in range(0, len(full), 3) if max(abs(full[i + k] - usual[i + k]) for k in range(3)) > 24}
+            beside, lost, thinned = beside + len(edge), lost + len(edge & changed), thinned + len(changed - edge)
+            if spot == 0:
+                shots[1].save(os.path.join(SHOTS, 't25-toon.png'))
+        check('T25 toon look: the car keeps its outline in front of needles and plants (under 0.5% of it is thinned)', beside > 500 and lost < beside * 0.005, f'{lost} of {beside} pixels of its line')
+        check('T25 toon look: the outline is thinned on the needles and plants themselves', thinned > 20000, f'{thinned} pixels')
+        check('T25 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()

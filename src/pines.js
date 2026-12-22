@@ -318,7 +318,8 @@ function room(list, i) {
   return (list[i] = m);
 }
 
-export function buildForest(scene) {
+// `start` is how many instances each kind of mesh starts with room for.
+export function buildForest(scene, start = { near: 140, far: 360, plant: PLANT_ROOM, fine: FINE_ROOM }) {
   // In the plain looks a pad is one layer (foliage.js), so it must cast its shade whichever way it faces.
   const mat = swapping(lam('#ffffff', { vertexColors: true, ...(SMOOTH ? {} : { shadowSide: THREE.DoubleSide }) }), SWAP.tree);
   const depthMat = swapping(new THREE.MeshDepthMaterial(), SWAP.tree, '', true);
@@ -351,7 +352,7 @@ export function buildForest(scene) {
     const plant = plantGeos.includes(g);
     const near = run(g, g.userData.lean, g.index.count - g.userData.lean);
     return [lean.get(g), Array.from({ length: QUARTERS }, (_, quarter) => {
-      const m = new THREE.InstancedMesh(near, plant ? plantMat : mat, FINE_ROOM);
+      const m = new THREE.InstancedMesh(near, plant ? plantMat : mat, start.fine);
       m.receiveShadow = true;
       // How far from the car it has to be filled: a part shows out to near[1], it may stand as far off its plant's foot
       // as the shape is wide (at the most the planting stretches it), and the car moves before the next filling.
@@ -373,7 +374,7 @@ export function buildForest(scene) {
     for (const band of ['near', 'far']) {
       geos[band].forEach((list, ki) =>
         list.forEach((geo, variant) => {
-          const m = new THREE.InstancedMesh(lean.get(geo) ?? geo, mat, band === 'near' ? 140 : 360);
+          const m = new THREE.InstancedMesh(lean.get(geo) ?? geo, mat, start[band]);
           m.castShadow = band === 'near';
           m.receiveShadow = band === 'near';
           m.userData = { band, kind: kinds[ki], variant };
@@ -386,7 +387,7 @@ export function buildForest(scene) {
     }
     // One InstancedMesh a kind of plant. They take no part in the shadows they could cast: they are low.
     const plants = plantGeos.map((geo, ki) => {
-      const m = new THREE.InstancedMesh(lean.get(geo) ?? geo, plantMat, PLANT_ROOM);
+      const m = new THREE.InstancedMesh(lean.get(geo) ?? geo, plantMat, start.plant);
       m.receiveShadow = true;
       m.userData = { band: 'floor', kind: PLANTS[ki] };
       m.count = 0;

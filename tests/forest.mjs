@@ -9,7 +9,6 @@
 // The numbers are what the eye sees, in metres, written here in full. The old forest (a few flat discs a tree)
 // fails the foliage checks; the thresholds sit between it and the new one, with room each way.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import * as THREE from 'three';
 
@@ -348,6 +347,37 @@ function shared() {
     assert.ok(Math.min(left, right) / Math.max(left, right) > 0.97, `${left} plants left of the road, ${right} right of it`);
   });
 
+  test('a forest that starts with room for two of everything grows into the same forest, and the occlusion still leaves all of it out', () => {
+    const planting = (start) => {
+      const scene = new THREE.Scene();
+      const forest = buildForest(scene, start);
+      const car = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 4.4));
+      car.position.set(0.3, 0.6, 0);
+      scene.add(car);
+      const drawn = () => { const out = []; scene.traverse((o) => { if (o.userData.band && o.visible) out.push(o); }); return out; };
+      let seen = null;
+      const ao = { setSceneClipBox: () => {}, render: () => { seen = drawn().length; } };
+      shadeOnlyTheCar(ao, scene, car);
+      forest.scroll(200.7);
+      forest.scroll(1234);
+      ao.render();
+      scene.updateMatrixWorld(true);
+      const all = [];
+      scene.traverse((o) => {
+        if (!o.userData.band) return;
+        const { band, kind, variant, quarter } = o.userData;
+        const size = o.geometry.drawRange.start + o.geometry.index.count;
+        for (let i = 0; i < o.count; i++) all.push([band, kind, variant, quarter, size, o.castShadow, o.receiveShadow, !!o.customDepthMaterial, o.visible, r2(o.matrixWorld.elements[14]), ...o.instanceMatrix.array.slice(i * 16, i * 16 + 16), ...o.instanceColor.array.slice(i * 3, i * 3 + 3)].join());
+      });
+      return { all: all.sort(), seen, drawn: drawn().length };
+    };
+    const small = planting({ near: 2, far: 2, plant: 2, fine: 2 }), usual = planting();
+    assert.equal(small.all.length, usual.all.length, 'instances were lost while the meshes grew');
+    assert.ok(small.all.every((s, i) => s === usual.all[i]), 'an instance changed while its mesh grew');
+    assert.ok(small.drawn > 0, 'the forest is not put back after the occlusion');
+    assert.equal(small.seen, 0, `${small.seen} meshes made again are drawn for the occlusion`);
+  });
+
   // ---- The planted forest.
   const f = planted();
   const bounds = f.forest.bounds();
@@ -616,7 +646,7 @@ if (SMOOTH) {
     }
   });
   // An outline round every needle and blade, a few pixels wide each, would blacken them.
-  test('toon look: needles and floor plants mark their pixels for the outline pass, which thins its line there', () => {
+  test('toon look: needles and floor plants mark their pixels for the outline pass (tests/e2e.py, T25, looks at its lines)', () => {
     const g = planted();
     const compiled = (mat) => {
       const shader = { vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <dithering_fragment>', uniforms: {} };
@@ -627,7 +657,6 @@ if (SMOOTH) {
     const floor = g.chunks[0].children.find((m) => m.userData.band === 'floor').material;
     assert.match(compiled(tree), /gl_FragColor\.a = 1\.0 - vFine;/, 'trees do not mark their needles');
     assert.match(compiled(floor), /gl_FragColor\.a = 0\.0;/, 'floor plants are not marked');
-    assert.match(readFileSync(new URL('../src/post.js', import.meta.url), 'utf8'), /edge \*= mix\(0\.\d+, 1\.0, mark\)/, 'the outline pass does not read the mark');
   });
 } else {
   // ---- The pines.
