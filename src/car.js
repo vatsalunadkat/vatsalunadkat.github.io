@@ -255,6 +255,7 @@ export function buildCar(env, gloss) {
     const hit = ray.intersectObject(screen)[0];
     return hit ? hit.point.clone().add(new THREE.Vector3(0, 0.008, -0.01)) : null;
   };
+  const blades = []; // each blade's two ends, where petals come to rest (src/scenes/dress.js)
   for (const pivot of [-0.02, 0.52]) {
     const from = onGlass(pivot, 0.965);
     const to = onGlass(pivot - 0.5, 1.012);
@@ -263,6 +264,7 @@ export function buildCar(env, gloss) {
     const a = from.clone().lerp(to, 0.28).add(new THREE.Vector3(0, 0.016, 0.004));
     const b = to.clone().add(new THREE.Vector3(-0.04, 0.018, 0.004));
     placeLimb(limb(black, 0.006, 0.006, body, 4), a, b);
+    blades.push([a, b]);
   }
 
   // ---- A dark frame round the rear window and four bars up the inside of it, splayed, as in the owner's pictures:
@@ -297,5 +299,5 @@ export function buildCar(env, gloss) {
 
   const ROOF_Y = 1.3; // the visors and the rear-view mirror hang from here
   const RF = -0.14; // u of the roof's front edge
-  return { root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors };
+  return { lamps: { head: solid.lamp, tail: solid.tail, lining: inside.material }, root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors, blades };
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, lam, DENSE as SMOOTH, MIDDLE, FLAT, TOON } from './util.js'; // SMOOTH here: the forest of the smooth look
+import { rng, lam, DENSE as SMOOTH, MIDDLE, FLAT, TOON, allOrNothing, fault } from './util.js'; // SMOOTH here: the forest of the smooth look
 import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader, drawnTriangles, tune } from './foliage.js';
 import { PLANTS, plant } from './undergrowth.js';
 import { ROAD_X, ROAD_W, GRAVEL } from './world.js';
@@ -336,17 +336,35 @@ function room(list, i) {
   return (list[i] = m);
 }
 
+// What the forest is made of. Another scene may plant other trees and another floor in the same way (src/cherry.js);
+// what it does not say is as the pines have it.
+export const PINES = {
+  id: 'pine',
+  tree: pine,
+  plants: PLANTS,
+  plant: (i, seed) => plant(PLANTS[i], seed),
+  spacing: (d) => (d < 30 ? 5.2 : d < 100 ? 7 : 10),
+  openings: 0.14,
+  twins: 0.14,
+  thickets: 3,
+};
+
 // `start` is how many instances each kind of mesh starts with room for. `from`, from another forest's state(), stands the
 // chunks where that one's stand, so that one forest can take the other's place.
-export function buildForest(scene, start, from) {
+export function buildForest(scene, start, from, species = PINES) {
+  return allOrNothing(scene, () => plantForest(scene, start, from, species));
+}
+
+function plantForest(scene, start, from, species) {
   shape();
   start ??= { near: 140, far: 360, plant: PLANT_ROOM, fine: FINE_ROOM };
   // In the plain looks a pad is one layer (foliage.js), so it must cast its shade whichever way it faces.
   const mat = swapping(lam('#ffffff', { vertexColors: true, ...(SMOOTH ? {} : { shadowSide: THREE.DoubleSide }) }), SWAP.tree);
+  species.dress?.(mat);
   const depthMat = swapping(new THREE.MeshDepthMaterial(), SWAP.tree, '', true);
   const kinds = ['tall', 'mid', 'young'];
   // Several shapes of each kind, so neighbours do not look cloned.
-  const shapes = (band) => kinds.map((k, i) => Array.from({ length: SHAPES[band] }, (_, v) => pine(k, (band === 'near' ? 101 : 301) + v * 110 + i, band === 'far')));
+  const shapes = (band) => kinds.map((k, i) => Array.from({ length: SHAPES[band] }, (_, v) => species.tree(k, (band === 'near' ? 101 : 301) + v * 110 + i, band === 'far')));
   const geos = { near: shapes('near'), far: shapes('far') };
   // How far a shape reaches from its own foot along the ground.
   const girthOf = (g) => {
@@ -362,7 +380,7 @@ export function buildForest(scene, start, from) {
   const fade = `
   transformed *= 1.0 - smoothstep(${PLANT_FADE[0].toFixed(1)}, ${PLANT_FADE[1].toFixed(1)}, length((modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz));`;
   const plantMat = swapping(lam('#ffffff', { vertexColors: true, side: THREE.DoubleSide }), SWAP.plant, fade, false, '0.0');
-  const plantGeos = PLANTS.map((k, i) => plant(k, 501 + i));
+  const plantGeos = species.plants.map((_, i) => species.plant(i, 501 + i));
   const reach = plantGeos.map(girthOf);
   const shade = new THREE.Color(); // the tint of one plant
 
@@ -387,6 +405,7 @@ export function buildForest(scene, start, from) {
   const reachMost = Math.max(...close().map((m) => m.userData.reach));
 
   const chunks = [];
+  let kept = 1; // the share of the floor plants that are planted
   for (let i = 0; i < COUNT; i++) {
     const group = new THREE.Group();
     group.position.z = from ? from[i].z : BEHIND - i * CHUNK;
@@ -410,7 +429,7 @@ export function buildForest(scene, start, from) {
     const plants = plantGeos.map((geo, ki) => {
       const m = new THREE.InstancedMesh(lean.get(geo) ?? geo, plantMat, start.plant);
       m.receiveShadow = true;
-      m.userData = { band: 'floor', kind: PLANTS[ki] };
+      m.userData = { band: 'floor', kind: species.plants[ki] };
       m.count = 0;
       group.add(m);
       return m;
@@ -427,7 +446,7 @@ export function buildForest(scene, start, from) {
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();
     for (const m of chunk.meshes) m.count = 0;
-    const put = (side, d, z, kind) => {
+    const put = (side, d, z, kind, facing) => {
       const band = d < NEAR_BAND ? 'near' : 'far';
       const variant = Math.floor(rand() * SHAPES[band]);
       const which = chunk.meshes.findIndex((mm) => mm.userData.band === band && mm.userData.kind === kinds[kind] && mm.userData.variant === variant);
@@ -441,7 +460,7 @@ export function buildForest(scene, start, from) {
       const clear = Math.max(d, kind === 2 ? girth[2][variant % SHAPES.near] * Math.max(sx, sz) + 0.3 : TRUNK_CLEAR);
       const m = room(chunk.meshes, which);
       dummy.position.set(ROAD_X + side * (edge + clear), 0, -z);
-      dummy.rotation.set(tx, turn, tz);
+      dummy.rotation.set(tx, facing ?? species.face?.(side, clear, turn / (Math.PI * 2)) ?? turn, tz);
       dummy.scale.set(sx, s, sz);
       dummy.updateMatrix();
       m.setMatrixAt(m.count, dummy.matrix);
@@ -453,24 +472,30 @@ export function buildForest(scene, start, from) {
       // A grid, jittered so far that no row or column can be seen in it, that thins out with distance from the road.
       let d = 2.5;
       while (d < FAR_EDGE) {
-        const spacing = d < 30 ? 5.2 : d < 100 ? 7 : 10;
+        const spacing = species.spacing(d);
         for (let z = rand() * spacing; z < CHUNK; z += spacing * (0.6 + rand() * 0.8)) {
           const thick = density(chunk.index * CHUNK + z, side);
           const here = d + (rand() - 0.5) * spacing * 1.7;
           const gap = rand(), r = rand(), twin = rand();
           // Openings near the road, where they can be seen.
-          if (gap < (here < 40 ? 0.14 - thick * 0.3 : 0.1)) continue;
+          if (gap < (here < 40 ? species.openings - thick * 0.3 : 0.1)) continue;
           if (here < 0) continue;
           put(side, here, z, kindOf(r));
           // Here and there a second tree close by the first: pines come up in knots.
-          if (twin < 0.14 + thick * 0.12 && here < 100) put(side, here + rand() * 2.4 - 0.6, (z + 1 + rand() * 1.8) % CHUNK, kindOf(rand()));
+          if (twin < species.twins + thick * 0.12 && here < 100) put(side, here + rand() * 2.4 - 0.6, (z + 1 + rand() * 1.8) % CHUNK, kindOf(rand()));
         }
         d += spacing * (0.8 + rand() * 0.4);
       }
       // Young pines in thickets along the forest's edge.
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < species.thickets; k++) {
         const cz = rand() * CHUNK, cd = 3 + rand() * 10;
         for (let j = 0, n = Math.floor(rand() * 5); j < n; j++) put(side, cd + (rand() - 0.5) * 4, THREE.MathUtils.clamp(cz + (rand() - 0.5) * 6, 0, CHUNK), 2);
+      }
+      const row = species.avenue;
+      if (row) {
+        for (let z = rand() * row.every; z < CHUNK; z += row.every * (0.7 + rand() * 0.6)) {
+          put(side, row.from + rand() * (row.to - row.from), z, 0);
+        }
       }
     }
     for (const m of chunk.meshes) {
@@ -479,6 +504,13 @@ export function buildForest(scene, start, from) {
       m.computeBoundingSphere();
     }
     undergrow(chunk);
+  }
+
+  function thin(share) {
+    if (share === kept) return;
+    kept = share;
+    for (const chunk of chunks) undergrow(chunk);
+    refill();
   }
 
   // Plant one chunk's undergrowth. It has a random stream of its own, so that the trees stand where they
@@ -500,7 +532,8 @@ export function buildForest(scene, start, from) {
       m.setMatrixAt(m.count, dummy.matrix);
       const light = 0.84 + rand() * 0.36, warm = rand() - 0.5;
       m.setColorAt(m.count, shade.setRGB(light * (1 + warm * 0.2), light, light * (1 - warm * 0.3)));
-      m.count++;
+      // Under snow only a share of them stand out (thin): which ones goes by where each stands, so the rest stand as ever.
+      if (((z * 7.31 + d * 3.17) % 1) < kept) m.count++;
     };
     const spread = () => (rand() + rand() + rand() - 1.5) * 2; // about -2 to 2, most near 0
     for (const side of [-1, 1]) {
@@ -624,5 +657,15 @@ export function buildForest(scene, start, from) {
     for (const m of materials) m.dispose();
   }
 
-  return { scroll, bounds, show, needles, state, trunks, dispose };
+  // For the tests: where every chunk stands and its trunks in it, by the chunk's number.
+  const stand = () => chunks.map((c) => ({ index: c.index, z: c.group.position.z, trunks: c.meshes.flatMap((m) => Array.from({ length: m.count }, (_, i) => {
+    const e = m.instanceMatrix.array;
+    return `${m.userData.band} ${m.userData.kind} ${Math.round(e[i * 16 + 12] * 100)} ${Math.round(e[i * 16 + 14] * 100)}`;
+  })).sort() }));
+
+  // For the tests: the share of the undergrowth that stands out, and the names of its shaders, which say what it wears.
+  const coat = () => ({ share: kept, tree: mat.customProgramCacheKey(), plant: plantMat.customProgramCacheKey() });
+
+  fault('forest');
+  return { scroll, bounds, show, needles, state, trunks, stand, coat, thin, dispose, species: species.id, materials: { tree: mat, plant: plantMat } };
 }

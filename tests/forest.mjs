@@ -24,6 +24,7 @@ const { rng } = await import('../src/util.js');
 const { shadeOnlyTheCar } = await import('../src/post.js');
 const { plant } = await import('../src/undergrowth.js');
 const { SWAP, WIDEN, widening, drawnTriangles } = await import('../src/foliage.js');
+const { cherry } = await import('../src/cherry.js');
 
 let checks = 0;
 const test = (name, fn) => { fn(); checks++; console.log(`ok   ${name}`); };
@@ -696,6 +697,31 @@ if (SMOOTH) {
   });
 
   shared();
+
+  // A cherry's trunk is crooked, and was built of lengths that gaped where one took over from the next. So below where
+  // it forks, no side of a triangle of its wood is that triangle's alone, save round its foot.
+  test('no cherry trunk has a gap in it: its lower and upper parts meet', () => {
+    for (const [kind, under] of [['tall', 1.35], ['mid', 1.0], ['young', 0.9]]) {
+      for (const [seed, far] of [[101, false], [211, false], [333, false], [301, true], [411, true]]) {
+        const g = cherry(kind, seed, far);
+        const p = g.attributes.position;
+        const sides = new Map();
+        const key = (i) => `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
+        for (let i = 0; i < g.userData.wood; i += 3) {
+          const t = [0, 1, 2].map((k) => g.index.getX(i + k));
+          for (let k = 0; k < 3; k++) {
+            const [a, b] = [t[k], t[(k + 1) % 3]];
+            if (![a, b].every((v) => p.getY(v) > 0.05 && p.getY(v) < under)) continue;
+            const name = [key(a), key(b)].sort().join(' ');
+            sides.set(name, (sides.get(name) ?? 0) + 1);
+          }
+        }
+        const open = [...sides.values()].filter((n) => n === 1).length;
+        assert.ok(sides.size > 0, `${kind} ${seed}: no wood found`);
+        assert.equal(open, 0, `${kind} ${seed}${far ? ' (far)' : ''}: ${open} open sides in the trunk under ${under} m`);
+      }
+    }
+  });
 
   // The smooth and toon looks have their own runs.
   for (const look of ['smooth', 'toon']) test(`the ${look} look builds as well (a second run of this file)`, () => {

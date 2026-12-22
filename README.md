@@ -1,11 +1,12 @@
 # Ride along with Vatsal
 
-A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless straight road through a Swedish pine forest.
+A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless straight road through a Swedish pine forest, by summer day, on a snowy winter night, or at sunrise under Japanese cherry blossom.
 
 Play it: <https://vatsalunadkat.github.io/>
 
 - Move the mouse to look around. Esc gives the pointer back.
 - Click the window crank, a sun visor, the glove box or the CAM switch on the console (it changes the camera, like C), or one of the three arcade buttons on the console hung on the roof above the rear-view mirror, its face upright and tipped toward the back (look up at it: LinkedIn in blue, GitHub in white and YouTube in red, each lit from within and with its logo; they open the page in a new tab; the list, with each colour, is `src/links.js` and the logos are drawn in `src/logos.js`).
+- A visit starts in one of the three scenes at random. The knob marked SCENE on the dash (or N) changes to the next one while you drive; `?scene=day`, `?scene=winter` or `?scene=sakura` in the address picks one.
 - C switches to the camera behind the car. F shows the frame rate.
 - On a phone or a tablet: drag to look around and tap the yellow rings. The button in the corner goes behind the car, and the phone's Back shuts what is open.
 
@@ -42,6 +43,10 @@ T26 of `tests/e2e.py` runs the phone layouts with real touch events.
 
 A machine that stays under 45 frames a second for about 8 s, and takes over 17 ms to draw one, steps down on its own: no ambient occlusion, then one mirror redrawn a frame, fewer pixels, the middle forest, and last one pixel to a point.
 It never steps back up in the same visit, and with `?style=` only the pixels step down (`src/fallback.js`; T27 of `tests/e2e.py`).
+
+Each scene is one file in `src/scenes/`, listed in `src/scenes/index.js`; its id and page colours are in `src/themes.js`.
+`src/world.js` builds the sky, road and ground from it, `src/scenes/dress.js` puts its snow, petals and lamps on the standing car and forest, and `src/falling.js` drops what falls.
+Day and winter share the pines; a scene may name its own trees (`src/cherry.js`), planted by the same code in `src/pines.js`. T28 of `tests/e2e.py` covers the scenes; every other group asks for `?scene=day`.
 
 ## Hosting
 

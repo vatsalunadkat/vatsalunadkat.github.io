@@ -112,7 +112,7 @@ export const PAD = 2; // drawn further off
 // The near parts of one shape, gathered corner by corner.
 export const fineParts = () => ({ pos: [], col: [], nor: [], morph: [], side: [], index: [] });
 
-function corner(f, p, colour, normal, root, side = null) {
+export function corner(f, p, colour, normal, root, side = null) {
   f.pos.push(p.x, p.y, p.z);
   f.col.push(colour.r, colour.g, colour.b);
   f.nor.push(normal.x, normal.y, normal.z);
@@ -219,6 +219,7 @@ export function assemble(solid, pads, fine = fineParts()) {
   }
   const whole = parts.length === 1 ? parts[0] : mergeGeometries(parts);
   whole.userData.lean = lean;
+  whole.userData.wood = solid.length ? parts[0].index.count : 0; // how many of them, from the first, are the solid parts
   return whole;
 }
 

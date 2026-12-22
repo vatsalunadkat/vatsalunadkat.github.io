@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 // The shader patches go first, before any material can compile.
 import { patchShadowFade, patchRadialFog, buildWorld, SPEED } from './world.js';
-import { buildForest } from './pines.js';
+import { buildForest, PINES } from './pines.js';
 import { drawnTriangles } from './foliage.js';
 import { buildCar } from './car.js';
 import { buildDrive } from './drive.js';
@@ -12,13 +12,18 @@ import { buildCv } from './cv.js';
 import { buildScreens } from './screens.js';
 import { buildShelf } from './shelf.js';
 import { LINKS } from './links.js';
-import { bakeStatic, STYLE, FORCED, setForest } from './util.js';
+import { bakeStatic, STYLE, FORCED, setForest, faults } from './util.js';
 import { createJudge, nextStep } from './fallback.js';
 import { buildPost } from './post.js';
 import { buildLoader, paint } from './loader.js';
 import { QUALITY, COARSE } from './quality.js';
 import { buildTouch } from './touch.js';
+import { SCENES, NAMES, after } from './scenes/index.js';
+import { buildDresser } from './scenes/dress.js';
+import { uniforms as lampUniforms } from './lamps.js';
+import { pickScene } from './themes.js';
 
+const VEIL_IN = 420; // ms: the veil's own fade (src/index.html), and a little
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
 const $ = (id) => document.getElementById(id);
@@ -53,57 +58,6 @@ main().catch((err) => {
   loading.fail('The scene could not be built. Reload the page to try again.');
 });
 
-// A small sky-and-ground scene for the glass and chrome to reflect.
-function envMap(r) {
-  const s = new THREE.Scene();
-  const g = new THREE.SphereGeometry(10, 32, 16);
-  const pos = g.attributes.position;
-  const col = [];
-  const top = new THREE.Color('#8fc0ec');
-  const mid = new THREE.Color('#e2eef6');
-  const ground = new THREE.Color('#5a5c52');
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i) / 10;
-    if (y > 0) c.copy(mid).lerp(top, Math.min(1, y * 1.6));
-    else c.copy(mid).lerp(ground, Math.min(1, -y * 5));
-    col.push(c.r, c.g, c.b);
-  }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  const pm = new THREE.PMREMGenerator(r);
-  const tex = pm.fromScene(s, 0.02).texture;
-  pm.dispose();
-  return tex;
-}
-
-// What glossy paint reflects: the same sky with a few bright strips, so highlights are crisp.
-function glossMap(r) {
-  const s = new THREE.Scene();
-  const flat = (r_, g, b) => new THREE.MeshBasicMaterial({ color: new THREE.Color(r_, g, b), side: THREE.DoubleSide });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), flat(0.25, 0.36, 0.55));
-  s.add(dome);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(9.5, 32), flat(0.05, 0.05, 0.045));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -1.2;
-  s.add(floor);
-  const strip = (w, h, x, y, z, v) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), flat(v, v, v));
-    m.position.set(x, y, z);
-    m.lookAt(0, 0, 0);
-    s.add(m);
-  };
-  strip(10, 1.6, 0, 7, -2, 5);
-  strip(14, 0.5, -8, 1.4, 0, 4);
-  strip(14, 0.5, 8, 1.4, 0, 3);
-  strip(3, 3, -4, 4, -7, 6);
-  strip(8, 0.7, 0, 2.2, 8, 3);
-  const pm = new THREE.PMREMGenerator(r);
-  const tex = pm.fromScene(s, 0).texture;
-  pm.dispose();
-  return tex;
-}
-
 async function run(renderer) {
   const DPR_CAP = Math.min(window.devicePixelRatio || 1, QUALITY.pixelRatio);
   let pixelRatio = DPR_CAP;
@@ -124,21 +78,26 @@ async function run(renderer) {
   const scene = new THREE.Scene();
   // render() brings the matrices up to date once a frame; three would otherwise do it again for every mirror and pass.
   scene.matrixWorldAutoUpdate = false;
+  // Which scene: picked before the script ran (the head of the page), so that nothing flashed the wrong colour.
+  let sceneName = globalThis.__ppScene ?? pickScene(NAMES);
   await loading.step('Painting the sky', 0);
-  const env = envMap(renderer);
+  const dresser = buildDresser({ renderer, scene });
+  const { env, gloss } = dresser.reflectIn(SCENES[sceneName]);
   await loading.step('Laying the road', 0.04);
-  const world = buildWorld(scene);
+  let world = buildWorld(scene, SCENES[sceneName].world);
   await loading.step('Planting the forest', 0.15);
-  let forest = buildForest(scene);
+  const treesOf = (name) => SCENES[name].trees ?? PINES; // what a scene's forest is planted with
+  let forest = buildForest(scene, undefined, undefined, treesOf(sceneName));
   await loading.step('Building the car', 0.17);
-  const car = buildCar(env, glossMap(renderer));
+  const car = buildCar(env, gloss);
   scene.add(car.root);
   await loading.step('Fitting the interior', 0.42);
   const interior = buildInterior(car, env);
+  dresser.wear(car, interior);
   await loading.step('Seating the people', 0.55);
   const driver = buildDriver(car.body, interior);
   const passenger = buildPassenger(car.body);
-  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, driver, books: passenger, ready: loading.ready });
+  const look = buildLook({ canvas, body: car.body, scene, interior, car, ui, driver, books: passenger, ready: loading.ready, onScene: () => changeScene() });
   // Where the corner of his glasses is on the screen (px), seen from the camera in use; null when it is behind the camera.
   const glassesAt = new THREE.Vector3();
   function glassesPx() {
@@ -172,14 +131,17 @@ async function run(renderer) {
   look.attach(screens, shelf, cv);
   const touch = buildTouch({ canvas, look, pages: { about: screens, projects: shelf, cv }, rings: document.getElementById('spots'), ready: loading.ready });
   const baked = bakeStatic(car.body);
+  let wear = dresser.dress(SCENES[sceneName], world, forest);
+  interior.knob.set(NAMES.indexOf(sceneName), true);
   const post = buildPost(renderer, scene, STYLE, look.eyes, car.root);
   const drive = buildDrive(SPEED);
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  scene.traverse((o) => {
+  const sharpen = () => scene.traverse((o) => {
     const m = o.material;
     for (const tex of m ? [m.map, m.bumpMap] : []) if (tex && tex.anisotropy > 1) tex.anisotropy = maxAniso;
   });
+  sharpen();
 
   function resize() {
     renderer.setSize(innerWidth, innerHeight);
@@ -209,6 +171,7 @@ async function run(renderer) {
     driver.update(t, dt, sw);
     look.update(dt);
     passenger.update(t, dt, look.state.yaw, look.state.pitch, look.state.win);
+    interior.knob.update(dt);
   }
 
   // ---- Drawing: the mirrors for the active camera, then the view.
@@ -256,6 +219,7 @@ async function run(renderer) {
     shadowTris = 0;
     renderer.shadowMap.needsUpdate = true;
     scene.updateMatrixWorld();
+    wear.frame(t, metres, -car.root.rotation.y);
     const cam = debugCam || look.camera();
     cam.updateWorldMatrix(true, false);
     eye.setFromMatrixPosition(cam.matrixWorld);
@@ -308,7 +272,6 @@ async function run(renderer) {
   }
 
   // ---- A machine still too slow: one step down at a time (src/fallback.js). Everything here can be changed while driving.
-  const sun = world.sun;
   let mirrorTurns = false;
   let ao = !!post && STYLE === 'smooth';
   let trees = QUALITY.forest;
@@ -317,13 +280,15 @@ async function run(renderer) {
   let planted = null; // the newest shader when a replanted forest had been compiled, for the tests
   const newestProgram = () => Math.max(...renderer.info.programs.map((p) => p.id));
   const drawnNow = () => ({ ao, mirrorTurns, pixelRatio, forest: trees, shadowMap });
+  const unplantable = {}; // a forest that could not be built counts as had, so that it is not tried over and over
+  const toStep = () => nextStep({ ...drawnNow(), ...unplantable }, FORCED);
   function setPixelRatio(to) {
     pixelRatio = to;
     renderer.setPixelRatio(pixelRatio);
     resize();
   }
   function fallBack() {
-    const step = rebuilding ? null : nextStep(drawnNow(), FORCED);
+    const step = rebuilding || changing ? null : toStep();
     if (!step) return null;
     const { set } = step;
     if ('ao' in set) {
@@ -334,30 +299,97 @@ async function run(renderer) {
     if ('pixelRatio' in set) setPixelRatio(set.pixelRatio);
     if ('shadowMap' in set) {
       shadowMap = set.shadowMap;
-      sun.shadow.mapSize.set(shadowMap, shadowMap);
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null; // made again at the new size by the next frame
+      sizeShadows();
     }
     if ('forest' in set) replant(set.forest);
     return step.name;
   }
-  // The other forest is built beside the one on screen, in one go: one long frame (34 ms of building on an Apple M6, 126 ms
-  // with its processor slowed four times). Its shaders are compiled while the drive goes on, and then it takes the old one's
-  // place: the same trunks where they stood.
-  async function replant(kind) {
-    rebuilding = true;
-    trees = kind;
-    setForest(kind);
-    const holder = new THREE.Group();
-    const at = metres;
-    const next = buildForest(holder, undefined, forest.state());
+  function sizeShadows() {
+    const { shadow } = world.sun;
+    const size = Math.min(shadowMap, world.shadowMost); // a scene may ask for softer, cheaper shadows
+    shadow.mapSize.set(size, size);
+    shadow.map?.dispose();
+    shadow.map = null; // made again at the new size by the next frame
+  }
+  // ---- Another scene (the knob on the dash, or N): the next one round. A veil of its own haze is drawn over the window,
+  // and behind it the world is thrown away and built anew and the car and the forest change clothes; the drive, her view
+  // and the place on the road go on. A second press while it changes does nothing.
+  const veil = $('veil');
+  let changing = false;
+  let hidden = false; // the veil is over everything: nothing is drawn until the new shaders are ready
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const builds = []; // for the tests: each scene put up, and how thick the veil was over it then
+  // Takes down what is up and puts scene `to` in its place, in one go, so that no frame finds half a scene. Also the way
+  // back to the old scene when the new one cannot be built.
+  function putUp(to) {
+    wear.off();
+    world.dispose();
+    sceneName = to;
+    interior.knob.set(NAMES.indexOf(to));
+    globalThis.__ppPaint?.(to);
+    const def = SCENES[to];
+    builds.push({ scene: to, veil: Number(getComputedStyle(veil).opacity) });
+    dresser.reflectIn(def);
+    world = buildWorld(scene, def.world);
+    world.scroll(metres, 0);
+    sizeShadows();
+    // A scene with other trees has the forest planted anew, its chunks standing where the old one's did.
+    if (forest.species !== treesOf(to).id) {
+      const next = buildForest(scene, undefined, forest.state(), treesOf(to));
+      forest.dispose();
+      forest = next;
+    }
+    wear = dresser.dress(def, world, forest);
+    sharpen();
+  }
+  // False if the scene was not changed: asked for while one is changing, or it failed and the old one is up again.
+  async function changeScene(to = after(sceneName)) {
+    if (changing || !watching || !SCENES[to] || to === sceneName) return false;
+    changing = true;
+    const was = sceneName;
+    let changed = false;
+    interior.knob.set(NAMES.indexOf(to));
+    globalThis.__ppPaint?.(to, true); // the veil takes the new scene's colours
+    veil.classList.add('on');
+    try {
+      await pause(VEIL_IN);
+      while (rebuilding) await pause(50);
+      hidden = true;
+      try {
+        putUp(to);
+        changed = true;
+      } catch (error) {
+        console.error(error);
+        putUp(was);
+      }
+      await compiled(scene);
+    } catch (error) {
+      console.error(error);
+      location.reload(); // neither scene can be put up
+    } finally {
+      hidden = false;
+      await pause(60); // a frame of the scene is up before the veil lifts
+      veil.classList.remove('on');
+      changing = false; // only now: a press before the veil has started to lift would lift it under the next scene
+      judge.reset();
+    }
+    return changed;
+  }
+  // The shaders of what is in `holder`, compiled off the main thread before it is first drawn: for a buffer, as the
+  // mirrors and the screen effects draw, and for the screen.
+  async function compiled(holder) {
     const casting = [];
     holder.traverse((o) => { if (o.customDepthMaterial) casting.push([o, o.material]); });
     const { fog } = scene;
-    const compiled = [];
+    const waits = [];
     try {
-      renderer.setRenderTarget(interior.mirrors.rear.rt); // compiled for a buffer, as the scene is drawn into one
-      compiled.push(renderer.compileAsync(holder, look.camera(), scene));
+      renderer.setRenderTarget(interior.mirrors.rear.rt);
+      waits.push(renderer.compileAsync(holder, look.camera(), scene));
+      if (!post && holder === scene) {
+        renderer.setRenderTarget(null);
+        waits.push(renderer.compileAsync(holder, look.camera(), scene));
+        renderer.setRenderTarget(interior.mirrors.rear.rt);
+      }
       // The shadow pass draws with a mesh's customDepthMaterial, which compile() does not look at: so the meshes wear it
       // while it is compiled, as that pass will draw them (the other side of the leaf, no fog).
       for (const [o, material] of casting) {
@@ -365,7 +397,7 @@ async function run(renderer) {
         o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
       }
       scene.fog = null;
-      compiled.push(renderer.compileAsync(holder, look.camera(), scene));
+      waits.push(renderer.compileAsync(holder, look.camera(), scene));
     } catch {
       // the first frame compiles what is left
     } finally {
@@ -374,14 +406,38 @@ async function run(renderer) {
       for (const [o, material] of casting) o.material = material;
       renderer.setRenderTarget(null);
     }
-    await Promise.allSettled(compiled);
-    planted = newestProgram();
-    next.scroll(metres - at);
-    forest.dispose();
-    forest = next;
-    for (const o of [...holder.children]) scene.add(o);
-    rebuilding = false;
-    judge.reset();
+    await Promise.allSettled(waits);
+  }
+  // The other forest is built beside the one on screen, in one go: one long frame (34 ms of building on an Apple M6, 126 ms
+  // with its processor slowed four times). Its shaders are compiled while the drive goes on, and then it takes the old one's
+  // place: the same trunks where they stood.
+  async function replant(kind) {
+    rebuilding = true;
+    const was = trees;
+    let next;
+    try {
+      trees = kind;
+      setForest(kind);
+      const holder = new THREE.Group();
+      const at = metres;
+      next = buildForest(holder, undefined, forest.state(), treesOf(sceneName));
+      wear.replanted(next);
+      await compiled(holder);
+      planted = newestProgram();
+      next.scroll(metres - at);
+      forest.dispose();
+      forest = next;
+      for (const o of [...holder.children]) scene.add(o);
+    } catch (error) {
+      console.error(error); // the old forest stays
+      trees = was;
+      setForest(was);
+      if (next && next !== forest) next.dispose();
+      unplantable.forest = kind;
+    } finally {
+      rebuilding = false;
+      judge.reset();
+    }
   }
   // The judge asks for a frame to be timed: read a pixel back, which waits for the graphics card to finish, then let the
   // rest of this frame's work run, and take the time from the frame's start.
@@ -396,7 +452,7 @@ async function run(renderer) {
     if (judge.cost(now, now - frameStart)) fallBack();
   };
   function watch(now) {
-    if (!watching || rebuilding || !judge.tick(now) || !nextStep(drawnNow(), FORCED)) return;
+    if (!watching || rebuilding || changing || !judge.tick(now) || !toStep()) return;
     frameStart = now;
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     timer.port2.postMessage(0);
@@ -409,7 +465,7 @@ async function run(renderer) {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     if (!frozen) simulate(dt);
-    render();
+    if (!hidden) render();
     measure(now);
     watch(now);
     pending = requestAnimationFrame(frame);
@@ -443,6 +499,26 @@ async function run(renderer) {
   const r2 = (v) => Math.round(v * 100) / 100;
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   window.__pp = {
+    scene: () => sceneName,
+    scenes: () => NAMES.slice(),
+    changeScene,
+    changing: () => changing,
+    lamps: lampUniforms,
+    falling: () => ({ count: wear.falling?.count() ?? 0, meshes: (wear.falling?.meshes ?? []).length }),
+    knob: () => interior.knob.angle(),
+    // Where the knob is (body space) and where its label is on the screen (CSS px: left, top, right, bottom).
+    knobAt: () => interior.sceneHit.position.toArray(),
+    labelBox: () => {
+      const cam = look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const { min, max } = interior.sceneLabel;
+      const pts = [min.x, max.x].flatMap((x) => [min.y, max.y].map((y) => car.body.localToWorld(new THREE.Vector3(x, y, (min.z + max.z) / 2)).project(cam)));
+      const xs = pts.map((q) => ((q.x + 1) / 2) * innerWidth), ys = pts.map((q) => ((1 - q.y) / 2) * innerHeight);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
+    },
+    probeFalling: (o) => { wear.falling?.probe(o); render(); },
+    dress: () => ({ dials: interior.lamps.dial.emissiveIntensity, head: car.lamps.head.emissive.getHexString(), tail: car.lamps.tail.emissive.getHexString(), fog: scene.fog.color.getHexString(), page: getComputedStyle(document.body).backgroundColor, theme: document.querySelector('meta[name=theme-color]')?.content ?? null, falling: wear.falling?.count() ?? 0, litter: car.body.getObjectByName('litter')?.count ?? 0, trees: forest.species, frost: ['windscreen', 'glassR', 'roofGlass'].filter((n) => scene.getObjectByName(`frost-${n}`)).length, veil: $('veil').classList.contains('on') }),
     look: (y, p) => look.look(y, p),
     mode: (m) => look.setMode(m),
     windowTo: (v) => look.windowTo(v),
@@ -486,9 +562,35 @@ async function run(renderer) {
     // The words stitched under the passenger's sun visor, seen by the camera in use: their four corners on the screen (CSS px: top left, top right, bottom left,
     // bottom right of the text as it reads), whether the eye is on the side they face, how far down the visor is, and, in the visor's own space (m), the box the
     // words fill and the box of the visor's cloth.
+    // The words on the glove box lid (at a desk), by the camera in use: their four corners on the screen (CSS px: top left, top right, bottom left, bottom right),
+    // whether the eye is on the side they face, how far open the lid is, and, on the shut lid's face (m: x across, y up it, z out of it), the box they fill, the
+    // lid's own and the foot of its handle.
+    escWords: () => {
+      const e = interior.esc;
+      if (!e) return null;
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const m = e.label;
+      const { width: w, height: h } = m.geometry.parameters;
+      const local = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sy]) => new THREE.Vector3(sx * w / 2, sy * h / 2, 0));
+      const corners = local.map((p) => {
+        const q = m.localToWorld(p.clone()).project(cam);
+        return [Math.round((q.x + 1) / 2 * innerWidth), Math.round((1 - q.y) / 2 * innerHeight)];
+      });
+      const at = m.getWorldPosition(new THREE.Vector3());
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(m.matrixWorld);
+      const shut = local.map((p) => e.face(p.clone().applyQuaternion(m.quaternion).add(m.position).add(interior.glove.position))); // as it lies with the lid shut
+      const span = (f) => [0, 1, 2].map((i) => r4(f(...shut.map((p) => p[i]))));
+      return {
+        corners, facing: normal.dot(cam.getWorldPosition(new THREE.Vector3()).sub(at)) > 0, open: r2(look.gloveOpen()),
+        words: { min: span(Math.min), max: span(Math.max) }, lid: e.lid, handle: e.handle,
+      };
+    },
     visorLabel: () => {
       const cam = debugCam || look.camera();
       const m = interior.visorLabel;
+      if (!m) return null;
       car.body.updateWorldMatrix(true, true);
       cam.updateMatrixWorld(true);
       const { width: w, height: h } = m.geometry.parameters;
@@ -607,8 +709,23 @@ async function run(renderer) {
     level: () => ({ ...drawnNow(), busy: rebuilding }),
     judge: createJudge,
     nextStep,
-    work: () => ({ samples: post?.samples() ?? null, buffers: post?.buffers() ?? null, newest: newestProgram(), planted, ...renderer.info.memory }),
+    work: () => ({ samples: post?.samples() ?? null, buffers: post?.buffers() ?? null, newest: newestProgram(), planted, programs: renderer.info.programs.length, ...renderer.info.memory }),
     trunks: () => forest.trunks(),
+    stand: () => forest.stand(),
+    coat: () => forest.coat(),
+    // The materials in the car that take light and have no cabin lamps, or no dusting (the night scenes).
+    unlit: () => {
+      const found = new Set();
+      car.root.traverse((o) => {
+        for (const m of [o.material ?? []].flat()) {
+          const takesLight = !(m.isMeshBasicMaterial || m.isShaderMaterial || m.isLineBasicMaterial || m.isPointsMaterial || m.isSpriteMaterial || m.isShadowMaterial);
+          if (takesLight && !/lamps-(cabin|world)-dust/.test(m.customProgramCacheKey())) found.add(m);
+        }
+      });
+      return [...found].map((m) => `${m.type} ${m.color?.getHexString()}`);
+    },
+    builds: () => builds,
+    fail: (where, times = 1) => { faults[where] = times; },
     // The second compile of a replanting throws, as a lost context might; and whether the scene is dressed as it should be.
     failCompile: () => {
       const real = renderer.compileAsync;

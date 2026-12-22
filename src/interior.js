@@ -2,7 +2,7 @@ import { COARSE } from './quality.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { std, mesh, deg, rng, canvasTexture } from './util.js';
+import { std, mesh, deg, rng, canvasTexture, STYLE } from './util.js';
 import { surfaces, boxUVs, PLAIN, METAL_PLAIN, TILE } from './surfaces.js';
 import { Mirror } from './mirror.js';
 import { LINKS } from './links.js';
@@ -302,6 +302,53 @@ function dialSheet() {
       g.fillStyle = white;
       g.fillRect(-6, -118, 12, 36);
     });
+    cell(2, 2, () => { // the scene knob's label: the word, then the marks of the winter's flake, the summer's sun and the spring's blossom
+      const ink = '#17181b';
+      g.fillStyle = '#bfbcb2';
+      g.fillRect(-128, -122, 256, 52);
+      text('SCENE', -74, -95, 28, ink);
+      g.strokeStyle = ink;
+      g.lineWidth = 5;
+      g.lineCap = 'round';
+      for (let i = 0; i < 6; i++) { // the flake
+        const a = (i * Math.PI) / 3 + Math.PI / 2;
+        g.beginPath();
+        g.moveTo(2, -96);
+        g.lineTo(2 + Math.cos(a) * 20, -96 + Math.sin(a) * 20);
+        g.stroke();
+      }
+      g.fillStyle = ink; // the sun
+      g.beginPath();
+      g.arc(52, -96, 9, 0, Math.PI * 2);
+      g.fill();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        g.beginPath();
+        g.moveTo(52 + Math.cos(a) * 14, -96 + Math.sin(a) * 14);
+        g.lineTo(52 + Math.cos(a) * 21, -96 + Math.sin(a) * 21);
+        g.stroke();
+      }
+      for (let i = 0; i < 5; i++) { // the blossom: five round petals apart from each other, each notched at its tip
+        g.save();
+        g.translate(101, -96);
+        g.rotate((i * Math.PI * 2) / 5);
+        g.fillStyle = ink;
+        g.beginPath();
+        g.ellipse(0, -15, 8, 11, 0, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#bfbcb2';
+        g.beginPath();
+        g.moveTo(-4, -26);
+        g.lineTo(0, -19);
+        g.lineTo(4, -26);
+        g.fill();
+        g.restore();
+      }
+      g.fillStyle = ink;
+      g.beginPath(); // and its heart
+      g.arc(101, -96, 3.5, 0, Math.PI * 2);
+      g.fill();
+    });
     cell(0, 2, () => { // beside the hazard rocker: I over O
       g.fillStyle = '#26272c';
       g.fillRect(-128, -128, 256, 256);
@@ -419,12 +466,13 @@ export function buildInterior(car, env) {
     add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, GY, GZ + 0.006], rot: [90, 0, 0] });
   }
   const needles = {};
+  const needleMat = std('#ff5a1e', 0.5, 0, { emissive: '#5a1804' });
   for (const [name, x, r, col] of [['speed', -0.465, 0.062, 0], ['revs', -0.3, 0.062, 1]]) {
     gauge(x, r, col, 0);
     const n = new THREE.Group();
     n.position.set(x, GY, -0.229);
     n.userData.live = true;
-    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), std('#ff5a1e', 0.5, 0, { emissive: '#5a1804' }), 0, r * 0.38, 0, n).castShadow = false;
+    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), needleMat, 0, r * 0.38, 0, n).castShadow = false;
     mesh(new THREE.BoxGeometry(0.0075, r * 0.26, 0.002), std('#101012', 0.6), 0, -r * 0.1, 0, n).castShadow = false; // the short black tail
     body.add(n);
     needles[name] = n;
@@ -790,57 +838,60 @@ export function buildInterior(car, env) {
   makeup.mesh.position.set(0, 0.0015, 0.076);
   visors.passenger.add(makeup.mesh);
   mesh(new THREE.BoxGeometry(0.165, 0.002, 0.11), std('#cfcfcf', 0.4), 0, -0.0002, 0.076, visors.passenger);
-  // The words for visitors who do not know how to give the pointer back (the game captures it), stitched into the underside of her visor: the face she sees while
-  // it is up. A plane just under the cloth, turned to face down with the top of the letters toward the free edge, so from her seat they read upright and not
+  // On a phone or a tablet, how to use the car, stitched into the underside of her visor: the face she sees while it is up. (At a desk the visor is plain: the
+  // words about the pointer are on the glove box, below.) A plane just under the cloth, turned to face down with the top of the letters toward the free edge, so from her seat they read upright and not
   // mirrored. They sit toward the hinge, which from her seat is the lower part of the shut visor: there the whole line is on screen in the view the drive opens
   // with (in the middle of the visor the top edge of the window cuts it). The thread is the visor's own weave (the same map at the same size), so it takes the
   // cloth's grain and light; the letters' coverage is the alpha, cut across by slanted satin stitches. She sees that face at a slant, so the letters are drawn
   // `tall` times their natural height and look right from the seat.
-  // A phone has no cursor and no Esc: there the words say how to use the car instead.
-  const LABEL = { text: COARSE ? 'Drag to look around, tap the rings' : 'To get your cursor back, press Esc', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#ada695', glow: '#969083' };
-  const thread = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, w, h);
-    g.textAlign = 'center';
-    g.textBaseline = 'alphabetic';
-    g.font = '600 100px Arial, Helvetica, sans-serif';
-    const size = 100 * (w * 0.95) / g.measureText(LABEL.text).width;
-    g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
-    g.save();
-    g.translate(w / 2, h / 2);
-    g.scale(1, LABEL.tall);
-    g.fillStyle = '#fff';
-    g.fillText(LABEL.text, 0, size * 0.27); // between the middle of the capitals and of the small letters, leaving room for the descenders
-    g.restore();
-    // The stitches: thin, part-clear slants across the letters (on the black ground they change nothing).
-    g.strokeStyle = 'rgba(0,0,0,0.22)';
-    g.lineWidth = size * 0.045;
-    for (let x = -h; x < w; x += size * 0.13) {
-      g.beginPath();
-      g.moveTo(x, h);
-      g.lineTo(x + h, 0);
-      g.stroke();
-    }
-  }, { aniso: 16 });
-  thread.colorSpace = THREE.NoColorSpace; // read as plain numbers (alpha), not as a colour
-  thread.wrapS = thread.wrapT = THREE.ClampToEdgeWrapping;
-  // The cloth's map over the same stretch of visor, its light and dark patches softened, so that no word comes out paler than the next.
-  const weave = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
-    const cloth = maps.cloth.image;
-    g.drawImage(cloth, 0, 0, cloth.width * LABEL.w / VISOR.w, cloth.height * LABEL.h / VISOR.d, 0, 0, w, h); // as large as on the slab
-    g.fillStyle = 'rgba(137,137,137,0.6)'; // the map's plain spot (PLAIN)
-    g.fillRect(0, 0, w, h);
-  }, { aniso: 16 });
-  const dyed = (hex) => new THREE.Color(hex).multiplyScalar(1 / PLAIN); // the weave's plain spot keeps the thread's own colour
-  const labelMat = new THREE.MeshStandardMaterial({
-    color: dyed(LABEL.color), map: weave, emissive: dyed(LABEL.glow), emissiveMap: weave, roughness: 0.96, metalness: 0,
-    alphaMap: thread, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  });
-  const visorLabel = mesh(new THREE.PlaneGeometry(LABEL.w, LABEL.h), labelMat, 0, -0.0113, 0.042, visors.passenger);
-  visorLabel.rotation.x = Math.PI / 2;
-  visorLabel.castShadow = false;
-  labelMat.userData.hoverGlow = dyed('#dcd4c0'); // pointed at: more light of its own, warm, so the words keep their step from the lit cloth (src/look.js)
-  visorMats.label = labelMat;
+  let visorLabel = null;
+  if (COARSE) {
+    const LABEL = { text: 'Drag to look around, tap the rings', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#b8b19f', glow: '#a09a8c' };
+    const thread = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, w, h);
+      g.textAlign = 'center';
+      g.textBaseline = 'alphabetic';
+      g.font = '600 100px Arial, Helvetica, sans-serif';
+      const size = 100 * (w * 0.95) / g.measureText(LABEL.text).width;
+      g.font = `600 ${size}px Arial, Helvetica, sans-serif`;
+      g.save();
+      g.translate(w / 2, h / 2);
+      g.scale(1, LABEL.tall);
+      g.fillStyle = '#fff';
+      g.fillText(LABEL.text, 0, size * 0.27); // between the middle of the capitals and of the small letters, leaving room for the descenders
+      g.restore();
+      // The stitches: thin, part-clear slants across the letters (on the black ground they change nothing).
+      g.strokeStyle = 'rgba(0,0,0,0.22)';
+      g.lineWidth = size * 0.045;
+      for (let x = -h; x < w; x += size * 0.13) {
+        g.beginPath();
+        g.moveTo(x, h);
+        g.lineTo(x + h, 0);
+        g.stroke();
+      }
+    }, { aniso: 16 });
+    thread.colorSpace = THREE.NoColorSpace; // read as plain numbers (alpha), not as a colour
+    thread.wrapS = thread.wrapT = THREE.ClampToEdgeWrapping;
+    // The cloth's map over the same stretch of visor, its light and dark patches softened, so that no word comes out paler than the next.
+    const weave = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
+      const cloth = maps.cloth.image;
+      g.drawImage(cloth, 0, 0, cloth.width * LABEL.w / VISOR.w, cloth.height * LABEL.h / VISOR.d, 0, 0, w, h); // as large as on the slab
+      g.fillStyle = 'rgba(137,137,137,0.6)'; // the map's plain spot (PLAIN)
+      g.fillRect(0, 0, w, h);
+    }, { aniso: 16 });
+    const dyed = (hex) => new THREE.Color(hex).multiplyScalar(1 / PLAIN); // the weave's plain spot keeps the thread's own colour
+    const labelMat = new THREE.MeshStandardMaterial({
+      color: dyed(LABEL.color), map: weave, emissive: dyed(LABEL.glow), emissiveMap: weave, roughness: 0.96, metalness: 0,
+      alphaMap: thread, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    visorLabel = mesh(new THREE.PlaneGeometry(LABEL.w, LABEL.h), labelMat, 0, -0.0113, 0.042, visors.passenger);
+    visorLabel.rotation.x = Math.PI / 2;
+    visorLabel.userData.text = LABEL.text;
+    visorLabel.castShadow = false;
+    labelMat.userData.hoverGlow = dyed('#dcd4c0'); // pointed at: more light of its own, warm, so the words keep their step from the lit cloth (src/look.js)
+    visorMats.label = labelMat;
+  }
   const visorHit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.17), new THREE.MeshBasicMaterial());
   visorHit.position.set(0, -0.008, 0.076);
   visorHit.layers.set(HIT_LAYER);
@@ -885,9 +936,48 @@ export function buildInterior(car, env) {
     cabin.rod(onFace(x, PY, 0.013), onFace(x, PY + 0.008, 0.041), 0.0045, C.metal, { metal: true, sides: 8 });
     cabin.add(ball(0.0063), C.metal, { at: onFace(x, PY + 0.008, 0.041).toArray(), metal: true });
   }
-  onDash(cabin, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
+  const knobKit = kit(rand); // the knob is a piece of its own, which turns
+  onDash(knobKit, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
   cabin.add(new THREE.TorusGeometry(0.0205, 0.0025, 5, 18), C.steel, { at: onFace(PX + 0.1, PY, 0.008).toArray(), quat: FQ, metal: true });
-  onDash(cabin, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
+  onDash(knobKit, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
+  // The knob chooses the scene: its pointer stands at the flake, the sun or the blossom on the label over it. It turns about its own
+  // axis, so it hangs on a pivot at its middle and keeps its own paint, to light up when it is pointed at.
+  const knobMats = { paint: mats.paint.clone() };
+  const knobAt = onFace(PX + 0.1, PY, 0);
+  const pivot = new THREE.Group();
+  pivot.userData.live = true;
+  pivot.position.copy(knobAt);
+  body.add(pivot);
+  const turned = new THREE.Group();
+  turned.position.copy(knobAt).negate();
+  pivot.add(turned);
+  knobKit.build(turned, { paint: knobMats.paint, line: mats.line });
+  const sceneHit = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), new THREE.MeshBasicMaterial());
+  sceneHit.position.copy(onFace(PX + 0.1, PY, 0.022));
+  sceneHit.layers.set(HIT_LAYER);
+  sceneHit.userData.part = 'scene';
+  body.add(sceneHit);
+  const sceneLabel = decal(new THREE.PlaneGeometry(0.084, 0.021), 2, 2, 0).applyQuaternion(FQ).translate(...onFace(PX + 0.096, PY + 0.054, 0.0025).toArray());
+  dials.push(sceneLabel);
+  sceneLabel.computeBoundingBox();
+  const KNOB_AT = [14, 32, 360]; // degrees round from the pointer as built to each scene's mark on the label, in the order of src/themes.js
+  let knobTo = 0, knobNow = 0;
+  const knob = {
+    angle: () => knobNow,
+    // It only ever turns onward, as a selector does.
+    set(i, at) {
+      knobTo = KNOB_AT[i];
+      if (at) knobNow = knobTo;
+      else while (knobTo < knobNow) knobTo += 360;
+      pivot.quaternion.setFromAxisAngle(faceOut, deg(knobNow));
+    },
+    update(dt) {
+      if (knobNow === knobTo) return;
+      const d = knobTo - knobNow;
+      knobNow += Math.sign(d) * Math.min(Math.abs(d), dt * 260);
+      pivot.quaternion.setFromAxisAngle(faceOut, deg(knobNow));
+    },
+  };
   for (const x of [PX - 0.1315, PX + 0.1315]) onDash(cabin, cyl(0.003, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
 
   // The glove box: a raised frame round a black pocket, and the lid, a piece of its own (live) hinged at the pocket's floor.
@@ -924,6 +1014,72 @@ export function buildInterior(car, env) {
   lidMesh.position.copy(hingeAt).negate(); // the pieces are drawn where they sit shut: this puts the hinge at the group's origin
   glove.add(lidMesh);
   lidKit.build(lidMesh, { paint: gloveMats.paint, metal: gloveMats.metal, line: mats.line });
+  // For a visitor who does not know how to give the pointer back (the game captures it): printed on the face of the lid under its handle, with Esc drawn as a
+  // key. It swings with the lid. A phone has no cursor and no Esc, and its ring is here.
+  let esc = null;
+  if (!COARSE) {
+    const E = { w: 0.33, h: 0.044, px: 2048, y: BY - 0.009, tall: 1.12 };
+    const art = canvasTexture(E.px, Math.round((E.px * E.h) / E.w), (g, w, h) => {
+      const font = (s, weight = 600) => `${weight} ${s}px Arial, Helvetica, sans-serif`;
+      const [before, after] = ['Press', 'to free your cursor'];
+      // Measured at 100 px: the line is the two runs of words, the key, and a generous space each side of it.
+      const wide = (t, s) => { g.font = font(s); return g.measureText(t).width; };
+      const parts = [wide(before, 100), 50, wide('Esc', 80) + 90, 50, wide(after, 100)];
+      const S = (100 * w * 0.97) / parts.reduce((a, b) => a + b, 0);
+      const [wb, gap, kw] = parts.map((v) => (v * S) / 100);
+      g.translate(w / 2, h / 2);
+      g.scale(1, E.tall);
+      const left = (-w * 0.97) / 2;
+      const base = 0.36 * S; // the capitals stand centred
+      g.textBaseline = 'alphabetic';
+      g.fillStyle = '#eee8da';
+      g.font = font(S);
+      g.textAlign = 'left';
+      g.fillText(before, left, base);
+      g.fillText(after, left + wb + gap + kw + gap, base);
+      // The key: a dark foot that gives it thickness, its border, a lighter top face, and Esc.
+      const kx = left + wb + gap, kh = 1.34 * S, ky = -kh / 2 - 0.06 * S;
+      const cap = (x, y, cw, ch, r, colour) => { g.fillStyle = colour; g.beginPath(); g.roundRect(x, y, cw, ch, r); g.fill(); };
+      cap(kx, ky + 0.14 * S, kw, kh, 0.24 * S, '#777164');
+      cap(kx, ky, kw, kh, 0.24 * S, '#a39c8c');
+      cap(kx + 0.09 * S, ky + 0.05 * S, kw - 0.18 * S, kh - 0.17 * S, 0.17 * S, '#d3cdbd');
+      g.fillStyle = '#101113';
+      g.font = font(0.8 * S, 700);
+      g.textAlign = 'center';
+      g.fillText('Esc', kx + kw / 2, ky + kh / 2 + 0.24 * S);
+      // The lid's grain shows through the print: small flecks taken out of it.
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalCompositeOperation = 'destination-out';
+      const fleck = rng(907);
+      for (let i = 0; i < 2600; i++) {
+        g.fillStyle = `rgba(0,0,0,${0.2 + fleck() * 0.45})`;
+        g.fillRect(fleck() * w, fleck() * h, 2 + fleck() * 4, 2 + fleck() * 3);
+      }
+    }, { aniso: 16 });
+    art.wrapS = art.wrapT = THREE.ClampToEdgeWrapping;
+    // A light paint, lighter than white would be: the lid sits in the shade under the dash, and it takes only the light that falls there.
+    // Pointed at, the lid brightens, and the print with it by more, so it stays as far ahead.
+    const mat = new THREE.MeshStandardMaterial({ map: art, emissiveMap: art, color: new THREE.Color(2.4, 2.4, 2.4), roughness: 0.92, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const label = mesh(new THREE.PlaneGeometry(E.w, E.h), mat, 0, 0, 0, glove);
+    label.position.copy(onFace(BX, E.y, DEEP + 0.0008)).sub(hingeAt);
+    label.quaternion.copy(FQ);
+    label.castShadow = false;
+    mat.userData.hoverGlow = new THREE.Color('#bab29e');
+    // The painted look would smear the words into the lid: there the print leaves a mark in the picture's alpha, and the
+    // strokes pass over what is marked (src/post.js).
+    if (STYLE === 'paint') {
+      Object.assign(mat, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
+    }
+    gloveMats.label = mat;
+    // For the tests: the lid's face, its front and the foot of its handle, in the face's own terms (x across, y up the face, z out of it).
+    const at = (y) => (y - 0.65) / Math.cos(FA);
+    esc = {
+      text: 'Press Esc to free your cursor', label,
+      lid: { min: [BX - (LID_W - 0.006) / 2, at(sill + 0.002)], max: [BX + (LID_W - 0.006) / 2, at(sill + 0.002 + lidH)], front: DEEP },
+      handle: at(lintel - 0.016) - 0.0055,
+      face: (p) => { const q = p.clone().sub(onFace(0, 0.65)); return [p.x, q.dot(faceUp), q.dot(faceOut)]; }, // of a point of the shut car's body
+    };
+  }
   // The hit volume stays where it is and reaches from the face out past the open lid's tip (a lid that carried it away would
   // leave the dot above a thin slab, so that a second click at the same spot missed).
   const gloveHit = new THREE.Mesh(new THREE.BoxGeometry(LID_W + 0.04, lidH + 0.03, 0.115), new THREE.MeshBasicMaterial());
@@ -1053,7 +1209,8 @@ export function buildInterior(car, env) {
   body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
 
   return {
-    words: LABEL.text,
+    lamps: { dial: dialMat, needle: needleMat }, knob, knobMats, sceneHit, sceneLabel: sceneLabel.boundingBox.clone(),
+    words: esc ? esc.text : visorLabel.userData.text, esc, // as built, on the glove box or the visor
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, visorLabel, visorSlab, mirrors: { makeup, rear },
     glove, gloveHit, gloveMats, cvHit, cvMats, pod, arcade,
