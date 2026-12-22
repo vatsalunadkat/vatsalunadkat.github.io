@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { std, box, solveIK, damp, wobble, deg, rng, canvasTexture } from './util.js';
 import { V, HER, HIM_CASUAL as HIM, buildFigure, shoulderOf, footStand } from './figure.js';
 import { harnessAnchors, HIT_LAYER } from './interior.js';
-import { projectsCover } from './covers.js';
+import { projectsCover, COVER_W, HINGE } from './covers.js';
 import { overArt, artSize } from './grip.js';
 
 const FLOOR = 0.27;
@@ -245,7 +245,7 @@ export function buildDriver(body, interior) {
 
 // ---- The passenger: relaxed, a pile of books on her lap; her head follows the player's look. ----
 
-// The lettering on a cover: gold on the cover's own colour, a framed plaque at the far end of the cover (her hands lie on the
+// The lettering on a cover: gold on the cover's plain sky, at the far end of the cover (her hands lie on the
 // near part, and her fingertips stop short of it), set so that it reads upright from her seat. It lies a hair above the cover and takes no depth, so it cannot
 // fight the cover for the pixel.
 // The art over the whole top cover (people.js lays it, covers.js draws its texture; grip.js says how big it is): opaque, a hair above the cover and under the plaque, so it
@@ -263,20 +263,15 @@ function coverArt(w, d, top, colour, dark) {
   return art;
 }
 
-function coverTitle(text, top, z) {
+function coverTitle(text, x, top, z) {
   const W = 0.12, H = 0.05;
   const tex = canvasTexture(768, 320, (g, w, h) => {
     g.clearRect(0, 0, w, h);
-    g.strokeStyle = '#e3c473';
-    g.lineWidth = 7;
-    g.strokeRect(14, 14, w - 28, h - 28);
-    g.lineWidth = 3;
-    g.strokeRect(30, 30, w - 60, h - 60);
     g.fillStyle = '#f0d58a';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = 'bold 150px Georgia, "Times New Roman", serif';
-    g.fillText(text, w / 2, h / 2 + 8);
+    g.font = 'bold 170px Georgia, "Times New Roman", serif';
+    g.fillText(text, w / 2, h / 2 + 8, w - 24);
   });
   const plaque = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
@@ -285,7 +280,7 @@ function coverTitle(text, top, z) {
   plaque.name = `cover-title:${text}`;
   plaque.receiveShadow = true; // the cover under it does: a shadow across the book must darken the gold as well
   plaque.rotation.x = -Math.PI / 2; // lying on the cover, its top edge toward the windscreen
-  plaque.position.set(0, top + 0.0006, z);
+  plaque.position.set(x, top + 0.0006, z); // in the middle of the cover right of the hinge
   return plaque;
 }
 
@@ -318,7 +313,7 @@ export function buildPassenger(body) {
     box(w - 0.01, h - 0.004, d - 0.01, std('#efe6d0', 0.9), 0.006, 0, 0, leaf); // the pages, a little in from the cover
     if (title) {
       leaf.add((art = coverArt(w, d, h / 2, colour, '#54183a'))); // after the cover and the pages: the cover stays the leaf's first child
-      leaf.add((plaque = coverTitle(title, h / 2, -0.09)));
+      leaf.add((plaque = coverTitle(title, (HINGE / COVER_W) * artSize(w, d)[0] / 2, h / 2, -0.09)));
     }
     coverTop += h;
   }

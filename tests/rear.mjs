@@ -9,9 +9,9 @@
 // the frame three).
 import './look.mjs'; // first: it sets the look that src/util.js reads when it loads
 import assert from 'node:assert/strict';
-import { Buffer } from 'node:buffer';
 import * as THREE from 'three';
 import { PARTS, UNIT } from '../src/car-model.js';
+import { unpack } from '../src/pack.js';
 import { BAR_R, FRAME_R, edgeLoop, faceOf, rearFrame } from '../src/rear.js';
 
 let checks = 0;
@@ -19,8 +19,7 @@ const test = (name, fn) => { fn(); checks++; console.log(`ok   ${name}`); };
 
 // The points of one of the model's parts, in metres: nine numbers a triangle.
 function positions(name) {
-  const bytes = Buffer.from(PARTS[name][0], 'base64');
-  return Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2), (v) => v * UNIT);
+  return Float32Array.from(unpack(PARTS[name]).positions, (v) => v * UNIT);
 }
 
 const pane = positions('rearWindow');

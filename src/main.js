@@ -135,6 +135,8 @@ async function run(renderer) {
   interior.knob.set(NAMES.indexOf(sceneName), true);
   const post = buildPost(renderer, scene, STYLE, look.eyes, car.root);
   const drive = buildDrive(SPEED);
+  // The mirrors draw into the same kind of buffer as the view: the graphics card builds every shader again for each kind.
+  if (post) for (const m of [...Object.values(interior.mirrors), ...Object.values(car.doorMirrors)]) m.rt.texture.type = THREE.HalfFloatType;
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const sharpen = () => scene.traverse((o) => {
@@ -375,6 +377,7 @@ async function run(renderer) {
     }
     return changed;
   }
+  const plainShadow = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshDepthMaterial({ side: THREE.BackSide, map: new THREE.Texture() }));
   // The shaders of what is in `holder`, compiled off the main thread before it is first drawn: for a buffer, as the
   // mirrors and the screen effects draw, and for the screen.
   async function compiled(holder) {
@@ -396,8 +399,10 @@ async function run(renderer) {
         o.material = o.customDepthMaterial;
         o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
       }
+      // Those meshes, and one for all the others, which share three's own depth material: that pass draws nothing else, and without the fog every other material would be compiled a second time for nothing.
       scene.fog = null;
-      waits.push(renderer.compileAsync(holder, look.camera(), scene));
+      const worn = { traverse: (visit) => [...casting.map(([o]) => o), plainShadow].forEach(visit), traverseVisible() {} };
+      waits.push(renderer.compileAsync(worn, look.camera(), scene));
     } catch {
       // the first frame compiles what is left
     } finally {
@@ -407,6 +412,35 @@ async function run(renderer) {
       renderer.setRenderTarget(null);
     }
     await Promise.allSettled(waits);
+  }
+  // The same for what the screen effects draw with (src/post.js).
+  function compiledSteps() {
+    if (!post) return null;
+    const sheet = new THREE.PlaneGeometry().deleteAttribute('normal'); // as three's own full-screen sheet: a shader is made for the attributes it gets
+    const group = (meshes) => new THREE.Group().add(...meshes);
+    const waits = [];
+    const prepare = (meshes, target, lit) => {
+      if (!meshes.length) return;
+      renderer.setRenderTarget(target);
+      waits.push(renderer.compileAsync(group(meshes), look.camera(), lit));
+    };
+    prepare(post.steps().map((m) => new THREE.Mesh(sheet, m)), interior.mirrors.rear.rt);
+    prepare([new THREE.Mesh(sheet, post.last())], null);
+    const worn = post.normals();
+    if (worn) {
+      // One mesh of each kind the occlusion's own drawing of the scene has: single, in many copies, and in copies with a colour each.
+      const plane = new THREE.PlaneGeometry();
+      const kinds = new Map([['single', new THREE.Mesh(plane, worn)]]);
+      scene.traverse((o) => {
+        if (!o.isInstancedMesh || o.userData.band) return;
+        const copy = new THREE.InstancedMesh(plane, worn, 1);
+        if (o.instanceColor) copy.setColorAt(0, new THREE.Color());
+        kinds.set(o.instanceColor ? 'coloured' : 'copies', copy);
+      });
+      prepare([...kinds.values()], interior.mirrors.rear.rt, scene);
+    }
+    renderer.setRenderTarget(null);
+    return Promise.all(waits);
   }
   // The other forest is built beside the one on screen, in one go: one long frame (34 ms of building on an Apple M6, 126 ms
   // with its processor slowed four times). Its shaders are compiled while the drive goes on, and then it takes the old one's
@@ -475,7 +509,7 @@ async function run(renderer) {
   // button turns on. The compile runs off the main thread, and the bar moves on before the frame that finishes it.
   await loading.step('Getting ready', 0.6);
   try {
-    await renderer.compileAsync(scene, look.camera());
+    await Promise.all([compiled(scene), compiledSteps()]);
   } catch {
     // the first frame compiles what is left
   }

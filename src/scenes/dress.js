@@ -9,10 +9,9 @@ import { buildFalling } from '../falling.js';
 // ---- What glossy things reflect: a small sky-and-ground scene, and the same with a few bright strips for the paint.
 function reflections(renderer, reflect) {
   const flat = (colour) => new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide });
+  const pm = new THREE.PMREMGenerator(renderer); // one for both: its shaders go with it
   const make = (s, blur) => {
-    const pm = new THREE.PMREMGenerator(renderer);
     const target = pm.fromScene(s, blur);
-    pm.dispose();
     s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
     return target;
   };
@@ -55,6 +54,7 @@ function reflections(renderer, reflect) {
   }
   const env = make(sky, 0.02);
   const paint = make(gloss, 0);
+  pm.dispose();
   return { env: env.texture, gloss: paint.texture, dispose: () => { env.dispose(); paint.dispose(); } };
 }
 

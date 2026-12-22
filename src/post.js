@@ -128,6 +128,7 @@ export function shadeOnlyTheCar(ao, scene, car) {
   const box = new THREE.Box3();
   const shift = new THREE.Vector3();
   const shade = ao.render.bind(ao);
+  ao.setSceneClipBox(rest); // from the start: its shader is another one with a box, and is compiled before the first frame
   ao.render = (...args) => {
     ao.setSceneClipBox(box.copy(rest).translate(shift.set(car.position.x - home, 0, 0)));
     const trees = []; // asked for at every frame: a full mesh is made again (pines.js)
@@ -148,6 +149,7 @@ export function buildPost(renderer, scene, style, camera, car) {
   composer.addPass(scenePass);
   let ao = null;
   let outline = null;
+  let paint = null;
   if (style === 'smooth') {
     ao = new GTAOPass(scene, camera, 1, 1);
     // A small radius: inside the cabin a large one shades whole panels instead of their creases.
@@ -162,9 +164,14 @@ export function buildPost(renderer, scene, style, camera, car) {
     outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 }, faint: { value: FAINT } });
     composer.addPass(outline);
   } else if (style === 'paint') {
-    composer.addPass(new FilterPass(PAINT, {}));
+    paint = new FilterPass(PAINT, {});
+    composer.addPass(paint);
   }
   const output = new OutputPass();
+  // The pass writes its shader at its first draw, for the renderer's colours. It is drawn once on nothing here, so that the shader can be compiled before that.
+  const { outputColorSpace, toneMapping, toneMappingExposure } = renderer;
+  output.renderToScreen = true;
+  output.render({ outputColorSpace, toneMapping, toneMappingExposure, setRenderTarget() {}, render() {} }, null, target);
   composer.addPass(output);
   let lone = false; // only the buffer the scene is drawn into is in use
 
@@ -184,6 +191,11 @@ export function buildPost(renderer, scene, style, camera, car) {
       lone = true;
       composer.renderTarget1.setSize(1, 1);
     },
+    // What the effects draw with, to be compiled before the first frame (src/main.js): the full-screen steps into a buffer, the
+    // last one onto the screen, and the material the car wears for the occlusion.
+    steps: () => [...(ao ? [ao.gtaoMaterial, ao.pdMaterial, ao.copyMaterial, ao.blendMaterial] : []), ...[outline, paint].flatMap((f) => (f ? [f.material] : []))],
+    last: () => output.material,
+    normals: () => ao?.normalMaterial ?? null,
     samples: () => [composer.renderTarget2.samples, composer.renderTarget1.samples],
     buffers: () => [composer.renderTarget2, composer.renderTarget1].map((t) => [t.width, t.height]),
     render(camera) {

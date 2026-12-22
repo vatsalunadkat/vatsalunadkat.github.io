@@ -11,32 +11,49 @@ const METAL_TONE = 212;
 export const PLAIN = linear(TONE);
 export const METAL_PLAIN = linear(METAL_TONE);
 
-// Smooth noise that tiles: random values on a grid of `cells` across, blended between.
-function noise(rand, cells) {
+// Smooth noise that tiles, for a picture of w x h pixels: random values on a grid of `cells` across, blended between. What a pixel takes from its column is
+// worked out once, and what it takes from its row once a row: a picture asks for a million pixels, row by row.
+function noise(rand, cells, w, h) {
   const v = Float32Array.from({ length: cells * cells }, () => rand() - 0.5);
   const ease = (t) => t * t * (3 - 2 * t);
-  return (x, y) => { // x and y in 0..1
-    const gx = x * cells;
-    const gy = y * cells;
-    const x0 = Math.floor(gx) % cells;
-    const y0 = Math.floor(gy) % cells;
-    const x1 = (x0 + 1) % cells;
-    const y1 = (y0 + 1) % cells;
-    const fx = ease(gx % 1);
-    const fy = ease(gy % 1);
-    const top = v[y0 * cells + x0] * (1 - fx) + v[y0 * cells + x1] * fx;
-    const bottom = v[y1 * cells + x0] * (1 - fx) + v[y1 * cells + x1] * fx;
-    return top * (1 - fy) + bottom * fy;
+  const cell = (at, size) => {
+    const g = (at / size) * cells;
+    const from = Math.floor(g) % cells;
+    return [from, (from + 1) % cells, ease(g % 1)];
+  };
+  const columns = Array.from({ length: w }, (_, x) => cell(x, w));
+  const left = Int32Array.from(columns, (c) => c[0]);
+  const right = Int32Array.from(columns, (c) => c[1]);
+  const across = Float64Array.from(columns, (c) => c[2]);
+  let row = -1;
+  let above = 0;
+  let below = 0;
+  let down = 0;
+  return (x, y) => { // a pixel's column and row
+    if (y !== row) {
+      const [y0, y1, fy] = cell(y, h);
+      above = y0 * cells;
+      below = y1 * cells;
+      down = fy;
+      row = y;
+    }
+    const x0 = left[x];
+    const x1 = right[x];
+    const fx = across[x];
+    const top = v[above + x0] * (1 - fx) + v[above + x1] * fx;
+    const bottom = v[below + x0] * (1 - fx) + v[below + x1] * fx;
+    return top * (1 - down) + bottom * down;
   };
 }
 
 // A grey per pixel.
 function paintPixels(g, w, h, value) {
   const img = g.createImageData(w, h);
+  const { data } = img;
   for (let y = 0, i = 0; y < h; y++) {
     for (let x = 0; x < w; x++, i += 4) {
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = value(x, y);
-      img.data[i + 3] = 255;
+      data[i] = data[i + 1] = data[i + 2] = value(x, y);
+      data[i + 3] = 255;
     }
   }
   g.putImageData(img, 0, 0);
@@ -109,10 +126,9 @@ function blots(g, w, h, rand, { count, radius, tone, alpha }) {
 // The dash, the doors and the panels: brushed-on charcoal, worn.
 function painted(rand) {
   return canvasTexture(1024, 1024, (g, w, h) => {
-    const [broad, mid, small] = [noise(rand, 7), noise(rand, 26), noise(rand, 110)];
+    const [broad, mid, small] = [noise(rand, 7, w, h), noise(rand, 26, w, h), noise(rand, 110, w, h)];
     paintPixels(g, w, h, (x, y) => {
-      const [u, v] = [x / w, y / h];
-      return TONE + broad(u, v) * 46 + mid(u, v) * 32 + small(u, v) * 40 + (rand() - 0.5) * 50;
+      return TONE + broad(x, y) * 46 + mid(x, y) * 32 + small(x, y) * 40 + (rand() - 0.5) * 50;
     });
     blots(g, w, h, rand, { count: 90, radius: [14, 70], tone: [165, 205], alpha: [0.08, 0.22] });
     blots(g, w, h, rand, { count: 70, radius: [14, 80], tone: [60, 95], alpha: [0.12, 0.3] });
@@ -127,10 +143,9 @@ function painted(rand) {
 // The seats: a pored hide, soft creases, little wear.
 function woven(rand) {
   return canvasTexture(512, 512, (g, w, h) => {
-    const [broad, mid, pore] = [noise(rand, 6), noise(rand, 28), noise(rand, 170)];
+    const [broad, mid, pore] = [noise(rand, 6, w, h), noise(rand, 28, w, h), noise(rand, 170, w, h)];
     paintPixels(g, w, h, (x, y) => {
-      const [u, v] = [x / w, y / h];
-      return TONE + broad(u, v) * 48 + mid(u, v) * 30 + pore(u, v) * 44 + (rand() - 0.5) * 30;
+      return TONE + broad(x, y) * 48 + mid(x, y) * 30 + pore(x, y) * 44 + (rand() - 0.5) * 30;
     });
     blots(g, w, h, rand, { count: 40, radius: [10, 50], tone: [175, 200], alpha: [0.1, 0.22] });
     scratches(g, w, h, rand, { count: 70, length: [20, 150], tone: [40, 85], alpha: [0.25, 0.55], width: [1.5, 4] });
@@ -142,9 +157,9 @@ function woven(rand) {
 // Bare metal: brushed one way, grimy in places, scratched.
 function brushed(rand) {
   return canvasTexture(512, 512, (g, w, h) => {
-    const [broad, mid] = [noise(rand, 6), noise(rand, 22)];
+    const [broad, mid] = [noise(rand, 6, w, h), noise(rand, 22, w, h)];
     const rows = Float32Array.from({ length: h }, () => (rand() - 0.5) * 30);
-    paintPixels(g, w, h, (x, y) => METAL_TONE + rows[y] + broad(x / w, y / h) * 50 + mid(x / w, y / h) * 30 + (rand() - 0.5) * 20);
+    paintPixels(g, w, h, (x, y) => METAL_TONE + rows[y] + broad(x, y) * 50 + mid(x, y) * 30 + (rand() - 0.5) * 20);
     blots(g, w, h, rand, { count: 80, radius: [10, 50], tone: [60, 110], alpha: [0.2, 0.45] });
     scratches(g, w, h, rand, { count: 190, length: [5, 80], tone: [245, 255], alpha: [0.35, 0.9] });
     scratches(g, w, h, rand, { count: 120, length: [5, 60], tone: [70, 130], alpha: [0.3, 0.75] });
@@ -156,12 +171,12 @@ function brushed(rand) {
 // either side and a darker selvedge.
 function webbing(rand) {
   return canvasTexture(128, 512, (g, w, h) => {
-    const worn = noise(rand, 12);
+    const worn = noise(rand, 12, w, h);
     paintPixels(g, w, h, (x, y) => {
       const rib = y % 10 < 5 ? 22 : -22;
       const twill = (x + y) % 6 < 3 ? 8 : -8;
       const edge = x < 7 || x > w - 8 ? -48 : 0;
-      return TONE + rib + twill + edge + worn(x / w, y / h) * 40 + (rand() - 0.5) * 26;
+      return TONE + rib + twill + edge + worn(x, y) * 40 + (rand() - 0.5) * 26;
     });
     for (const x of [15, w - 15]) {
       for (let y = 0; y < h; y += 16) {

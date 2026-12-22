@@ -1,156 +1,106 @@
-// The illustrated cover of the top book ("Projects"), drawn once on a canvas in the sticker style of the pages that open from the car:
-// flat fills, 2 px ink outlines (here scaled up), no gradients. The title is not drawn here: the gold plaque of people.js lies over the
-// far end of it, so the strip this leaves plain (the top 280 px) is where that plaque reads. Nothing in the art is gold, so the plaque stays
-// the only gold on the cover.
-import { canvasTexture } from './util.js';
+// The illustrated cover of the top book ("Projects"), drawn once on a canvas: a drive into the evening sun, in flat shapes like a printed poster. The title
+// is not drawn here: people.js lays the gold lettering over the plain sky at the far end (down to SKY). Her hands lie on the two sides from about 400 px
+// down, so what the picture is about, the sun, the road and the red car, stands in the middle, and only pines stand where her fingers are. Nothing here is
+// gold or skin-coloured beside her hands: the lettering stays the only gold, and her fingers stand out.
+import * as THREE from 'three';
+import { canvasTexture, rng } from './util.js';
 
-const INK = '#2a2238';
-const PINK = '#f7d6e4'; // the plate and the rules under it
-const ROSE = '#c4668f'; // the spine bands and the stamped frame: they run under the gold plaque, where a skin-coloured line would read as her finger
-const COVER_W = 600; // px; the height follows the board it is laid on, so a circle stays a circle
+export const COVER_W = 600; // px; the height follows the board it is laid on, so a circle stays a circle
+export const HINGE = 46; // px: the strip along the spine where the board bends
+const MID = 322; // px across: the middle of what she leaves in sight, right of the board's own middle by half the hinge
+const SKY = 300; // px down: the sky is plain to here, for the title
+const HORIZON = 560;
+const NIGHT = '#2c1430';
+const FAR = '#7a2b4e';
+const NEAR = '#451a3c';
 
-function fillOutline(g, fill, lw = 8) {
+function shape(g, fill, points) {
   g.fillStyle = fill;
-  g.fill();
-  g.lineWidth = lw;
-  g.strokeStyle = INK;
-  g.lineJoin = 'round';
-  g.stroke();
-}
-
-// Eight pastel wedges round a white hub: the ERICK keyboard's dial.
-function dial(g, cx, cy, r) {
-  const fills = ['#ffefb8', '#d3ebff', '#ffdce3', '#d6f2dd'];
-  for (let i = 0; i < 8; i++) {
-    const a0 = -Math.PI / 2 - Math.PI / 8 + (i * Math.PI) / 4;
-    g.beginPath();
-    g.moveTo(cx, cy);
-    g.arc(cx, cy, r, a0, a0 + Math.PI / 4);
-    g.closePath();
-    fillOutline(g, fills[i % 4], 6);
-  }
   g.beginPath();
-  g.arc(cx, cy, r * 0.28, 0, Math.PI * 2);
-  fillOutline(g, '#ffffff', 6);
-}
-
-// A red rally car from the side (the Rally Pioneers game), its middle at cx, its wheels' ground at cy.
-function car(g, cx, cy, s) {
-  g.save();
-  g.translate(cx, cy);
-  g.scale(s, s);
-  g.beginPath();
-  g.roundRect(-110, -62, 220, 42, 14);
-  fillOutline(g, '#e84a5f', 7);
-  g.beginPath();
-  g.moveTo(-64, -62); g.lineTo(-34, -102); g.lineTo(42, -102); g.lineTo(76, -62); g.closePath();
-  fillOutline(g, '#e84a5f', 7);
-  g.beginPath();
-  g.moveTo(-50, -66); g.lineTo(-30, -94); g.lineTo(0, -94); g.lineTo(0, -66); g.closePath();
-  fillOutline(g, '#d3ebff', 5);
-  g.beginPath();
-  g.moveTo(10, -66); g.lineTo(10, -94); g.lineTo(38, -94); g.lineTo(60, -66); g.closePath();
-  fillOutline(g, '#d3ebff', 5);
-  g.beginPath();
-  g.roundRect(-116, -84, 46, 10, 4);
-  fillOutline(g, INK, 4);
-  for (const x of [-66, 62]) {
-    g.beginPath();
-    g.arc(x, -18, 24, 0, Math.PI * 2);
-    fillOutline(g, INK, 5);
-    g.beginPath();
-    g.arc(x, -18, 8, 0, Math.PI * 2);
-    fillOutline(g, '#ffffff', 4);
-  }
-  g.restore();
-}
-
-// A small graph of notes, white and pastel dots tied by ink lines: the archives vault (no gold: the plaque stays the only gold on the cover).
-function graph(g, cx, cy) {
-  const dots = [[0, 0, 15, '#ffffff'], [-46, -22, 10, '#d3ebff'], [40, -34, 11, '#ffdce3'], [-30, 40, 9, '#d6f2dd'], [48, 30, 10, '#ffefb8'], [4, 62, 8, '#d3ebff'], [-62, 14, 7, '#ffdce3'], [70, -2, 7, '#d6f2dd']];
-  const ties = [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 6], [2, 7], [4, 7], [3, 6]];
-  g.lineWidth = 6;
-  g.strokeStyle = INK;
-  g.lineCap = 'round';
-  for (const [i, j] of ties) {
-    g.beginPath();
-    g.moveTo(cx + dots[i][0], cy + dots[i][1]);
-    g.lineTo(cx + dots[j][0], cy + dots[j][1]);
-    g.stroke();
-  }
-  for (const [x, y, r, f] of dots) {
-    g.beginPath();
-    g.arc(cx + x, cy + y, r, 0, Math.PI * 2);
-    fillOutline(g, f, 5);
-  }
-}
-
-// A fridge with its two doors and a freezer drawer, standing on cy: Frigg.
-function fridge(g, cx, cy) {
-  g.beginPath();
-  g.roundRect(cx - 40, cy - 124, 80, 124, 16);
-  fillOutline(g, '#d3ebff', 6);
-  g.lineWidth = 5;
-  g.strokeStyle = INK;
-  g.beginPath();
-  g.moveTo(cx - 40, cy - 40); g.lineTo(cx + 40, cy - 40);
-  g.moveTo(cx, cy - 120); g.lineTo(cx, cy - 44);
-  g.stroke();
-  for (const x of [cx - 11, cx + 11]) {
-    g.beginPath();
-    g.roundRect(x - 3, cy - 98, 6, 28, 3);
-    fillOutline(g, '#ffffff', 3);
-  }
-  g.beginPath();
-  g.roundRect(cx - 14, cy - 26, 28, 7, 3.5);
-  fillOutline(g, '#ffffff', 3);
-}
-
-function star(g, x, y, s) {
-  g.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4, r = i % 2 ? s * 0.38 : s;
-    g.lineTo(x + r * Math.sin(a), y - r * Math.cos(a));
-  }
+  for (const [x, y] of points) g.lineTo(x, y);
   g.closePath();
-  fillOutline(g, '#ffffff', 5);
+  g.fill();
+}
+
+function disc(g, fill, x, y, r) {
+  g.fillStyle = fill;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+}
+
+// A pine as a stack of three skirts, its foot at (x, y), `t` px tall.
+function pine(g, fill, x, y, t) {
+  for (const [top, foot, half] of [[0, 0.46, 0.17], [0.24, 0.72, 0.24], [0.48, 1, 0.31]]) {
+    shape(g, fill, [[x, y - t + top * t], [x + half * t, y - t + foot * t], [x - half * t, y - t + foot * t]]);
+  }
+}
+
+// The red coupe from behind, its wheels' ground at y, `s` times 100 px across.
+function coupe(g, x, y, s) {
+  g.save();
+  g.translate(x, y);
+  g.scale(s, s);
+  const block = (fill, left, top, w, h, r) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    g.roundRect(left, top, w, h, r);
+    g.fill();
+  };
+  g.fillStyle = 'rgba(20,8,24,0.55)'; // its shadow on the road
+  g.beginPath();
+  g.ellipse(0, 0, 60, 8, 0, 0, Math.PI * 2);
+  g.fill();
+  for (const side of [-1, 1]) block('#170c1a', side * 36 - 10, -22, 20, 24, 4);
+  shape(g, '#c22f45', [[-34, -44], [-25, -70], [25, -70], [34, -44]]);
+  shape(g, '#ffd2a8', [[-27, -46], [-20, -65], [20, -65], [27, -46]]); // the evening in the rear window
+  block('#e84a5f', -50, -48, 100, 34, 9);
+  block('#ff7a7f', -46, -48, 92, 5, 2.5); // light along the tail
+  block('#2b1024', -44, -36, 88, 12, 5);
+  for (const side of [-1, 1]) block('#ffb09c', side * 32 - 9, -34, 18, 8, 3);
+  block('#fff1dc', -11, -34, 22, 8, 1.5);
+  block('#8f2036', -46, -19, 92, 6, 3);
+  g.restore();
 }
 
 // `aspect` is the board's width over its depth (m), so one canvas pixel covers the same length across and along.
 export function projectsCover(colour, dark, aspect) {
-  return canvasTexture(COVER_W, Math.round(COVER_W / aspect), (g, w, h) => {
+  const rand = rng(19);
+  const cover = canvasTexture(COVER_W, Math.round(COVER_W / aspect), (g, w, h) => {
+    // The sky: the book's own colour behind the title, warmer in bands down to the sun.
     g.fillStyle = colour;
     g.fillRect(0, 0, w, h);
-    // the spine side: a darker board with two bands
-    g.fillStyle = dark;
-    g.fillRect(0, 0, 64, h);
-    g.fillStyle = INK;
-    g.fillRect(62, 0, 6, h);
-    for (const y of [70, h - 96]) {
-      g.fillStyle = ROSE;
-      g.fillRect(0, y, 62, 26);
-      g.fillStyle = INK;
-      g.fillRect(0, y - 3, 62, 4);
-      g.fillRect(0, y + 25, 62, 4);
+    for (const [y, band] of [[SKY + 20, '#94344f'], [SKY + 84, '#b9434f'], [SKY + 146, '#dc5f4e'], [SKY + 202, '#f08a5c']]) {
+      g.fillStyle = band;
+      g.fillRect(0, y, w, h - y);
     }
-    // a thin stamped frame
-    g.strokeStyle = ROSE;
-    g.lineWidth = 6;
-    g.beginPath();
-    g.roundRect(96, 28, w - 96 - 34, h - 56, 26);
-    g.stroke();
-    // the plate with the four projects: the ERICK dial, the archives graph, Frigg's fridge and the rally car
-    g.beginPath();
-    g.roundRect(112, 320, w - 112 - 50, 410, 34);
-    fillOutline(g, PINK, 9);
-    dial(g, 214, 410, 52);
-    graph(g, 446, 406);
-    fridge(g, 178, 668);
-    car(g, 346, 668, 0.82);
-    star(g, 500, 600, 18);
-    star(g, 330, 520, 16);
-    // lines under it, on the near part of the cover, where her hands lie (they also cover most of the plate)
-    g.fillStyle = PINK;
-    for (const y of [800, 850, 900]) g.fillRect(150, y, w - 150 - 92, 10);
+    for (let i = 0; i < 26; i++) disc(g, 'rgba(255,226,214,0.75)', HINGE + 20 + rand() * (w - HINGE - 40), (i % 2 ? 34 : 262) + rand() * 40, 1.3 + rand() * 1.5);
+    disc(g, '#f7a56d', MID, 462, 132);
+    disc(g, '#ffe9c9', MID, 462, 104);
+    // The hills, the farther ones paler, and the ground.
+    shape(g, FAR, [[0, 500], [90, 452], [190, 520], [262, 500], [MID, 540], [400, 496], [470, 520], [545, 448], [w, 486], [w, h], [0, h]]);
+    shape(g, NEAR, [[0, 560], [120, 530], [250, HORIZON], [400, HORIZON], [510, 528], [w, 552], [w, h], [0, h]]);
+    // The road, from under her thumbs up to the sun.
+    shape(g, '#5d3a5c', [[MID - 9, HORIZON - 2], [MID + 9, HORIZON - 2], [MID + 250, h], [MID - 250, h]]);
+    for (const side of [-1, 1]) shape(g, '#f3d9d2', [[MID + side * 7, HORIZON], [MID + side * 8.5, HORIZON], [MID + side * 236, h], [MID + side * 222, h]]);
+    for (let near = 0.02; near < 1; near = near * 1.5 + 0.02) {
+      const [y0, y1] = [near, near * 1.22 + 0.006].map((k) => HORIZON + k * (h - HORIZON));
+      shape(g, '#f3d9d2', [[MID - 0.4 - near * 6, y0], [MID + 0.4 + near * 6, y0], [MID + 0.5 + near * 7.4, y1], [MID - 0.5 - near * 7.4, y1]]);
+    }
+    // The pines on both sides, the near ones taller and darker.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 9; i++) pine(g, '#5a2145', MID + side * (52 + i * 31 + rand() * 12), 572 + i * 4, 62 + i * 9 + rand() * 26);
+      for (let i = 0; i < 7; i++) pine(g, NIGHT, MID + side * (128 + i * 34 + rand() * 14), 640 + i * 52, 150 + i * 30 + rand() * 40);
+    }
+    coupe(g, MID + 2, 712, 1.6);
+    // The hinge along the spine: a darker strip and the crease beside it.
+    g.fillStyle = dark;
+    g.fillRect(0, 0, HINGE - 6, h);
+    g.fillStyle = 'rgba(20,8,24,0.45)';
+    g.fillRect(HINGE - 6, 0, 6, h);
+    g.fillStyle = 'rgba(255,226,214,0.16)';
+    g.fillRect(HINGE, 0, 3, h);
   });
+  cover.wrapS = cover.wrapT = THREE.ClampToEdgeWrapping; // or the road at the near edge shows as a fringe along the far one
+  return cover;
 }
