@@ -1719,7 +1719,7 @@ def moor_looks(pg):
             pools.append(brightness(im, (590, 370, 680, 430)))
             verge.append(brightness(im, (980, 420, 1200, 520)))
             paint.append(brightness(im, (600, 600, 840, 645)))
-        # What the rain adds to the air under the lamps, and behind the wheels against the open road beside.
+        # What the rain adds to the air under the lamps, and what the spray alone adds behind the wheels and on the open road beside.
         added = []
         for _ in range(4):
             pg.evaluate('__pp.skip(0.21); __pp.step(0); __pp.probeFalling({ show: false })')
@@ -1728,7 +1728,10 @@ def moor_looks(pg):
             pg.evaluate('__pp.probeFalling({})')
             pg.wait_for_timeout(120)
             wet = shot(pg)
-            added.append([sum(ImageChops.difference(dry.convert('L').crop(b), wet.convert('L').crop(b)).getdata()) for b in ((600, 100, 900, 300), (500, 760, 940, 890), (30, 760, 470, 890))])
+            pg.evaluate('__pp.probeFalling({ spray: true })')
+            pg.wait_for_timeout(120)
+            spray = shot(pg)
+            added.append([sum(ImageChops.difference(dry.convert('L').crop(b), im.convert('L').crop(b)).getdata()) for im, b in ((wet, (600, 100, 900, 300)), (spray, (500, 760, 940, 890)), (spray, (30, 760, 470, 890)))])
         out.setdefault('verge', []).append(max(verge))
         out.setdefault('paint', []).append(max(paint))
         out.setdefault('rain', []).append([sum(v) for v in zip(*added)])
@@ -1851,7 +1854,7 @@ def scene_checks(browser):
     check('T28 the wipers clear the drops off the windscreen', sorted(a for a, _ in m['beads'])[7] < sorted(b for _, b in m['beads'])[7] * 0.5, f"{m['beads']}")
     check('T28 the street lamps light the heather beside the road and the car\'s paint', m['verge'][0] > m['verge'][1] * 1.5 and m['paint'][0] > m['paint'][1] * 1.5, f"heather {m['verge']}, paint {m['paint']}")
     check('T28 the rain is lit under a lamp', m['rain'][0][0] > m['rain'][1][0] * 1.8, f"{m['rain'][0][0]} lit, {m['rain'][1][0]} with the lamps out")
-    check('T28 spray stands behind the wheels', all(r[1] > r[2] * 1.3 for r in m['rain']), str(m['rain']))
+    check('T28 spray stands behind the wheels', all(r[1] > 40000 and r[1] > r[2] * 1.2 for r in m['rain']), str(m['rain']))
     check('T28 the wet road mirrors the tail lights', min(m['tail']) > 1500, f"{m['tail']} pixels")
     check('T28 the street lamps light the road', m['road'][0] > m['road'][1] + 12 and m['road'][0] > m['road'][1] * 1.4, f"{m['road'][0]:.0f} lit, {m['road'][1]:.0f} with the lamps out")
     check('T28 their light sweeps through the cabin as each goes by', max(m['sweep']) - min(m['sweep']) > 4 and m['still'] < 1, f"lap {min(m['sweep']):.1f} to {max(m['sweep']):.1f}; {m['still']:.1f} with the lamps out")

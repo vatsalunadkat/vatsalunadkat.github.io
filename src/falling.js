@@ -204,10 +204,10 @@ export function buildFalling(parent, set) {
   return {
     count: () => layers.reduce((n, l) => n + l.mesh.geometry.instanceCount, 0),
     meshes: layers.map((l) => l.mesh),
-    // For the tests: the flakes hidden, painted loud and big so that one anywhere is seen, or let through the roof.
-    probe({ show = true, colour, grow = 1, roof = 1.66 }) {
+    // For the tests: the flakes hidden, all but the wheels' spray hidden, painted loud and big so that one anywhere is seen, or let through the roof.
+    probe({ show = true, spray = false, colour, grow = 1, roof = 1.66 }) {
       layers.forEach((l, i) => {
-        l.mesh.visible = show;
+        l.mesh.visible = show && (!spray || !!list[i].wake);
         l.own.tint.value.set(colour ?? set.tint);
         l.own.petals.value = !!set.petals && !colour; // painted loud, a petal is marked as a flake is, where it flies
         l.own.sizeBy.value = list[i].size * grow;
