@@ -103,7 +103,28 @@ void main() {
   gl_FragColor = vec4(best, 1.0);
 }`;
 
-export function buildPost(renderer, scene, style, camera) {
+// The occlusion is for the creases of the cabin and the contact under the car, so it is worked out only in a box round
+// the car: a shade 12 cm wide is nothing on the forest, and drawing the forest a second time for it was the dearest
+// thing in the frame. The forest is left out of the occlusion's own drawing of the scene, and with nothing outside the
+// box shaded, no shade can show through a tree that stands in front. The two go together.
+export function shadeOnlyTheCar(ao, scene, car) {
+  const trees = [];
+  scene.traverse((o) => { if (o.userData.band) trees.push(o); });
+  const rest = new THREE.Box3().setFromObject(car).expandByScalar(0.4); // the margin covers his steering
+  const home = car.position.x;
+  const box = new THREE.Box3();
+  const shift = new THREE.Vector3();
+  const shade = ao.render.bind(ao);
+  ao.render = (...args) => {
+    ao.setSceneClipBox(box.copy(rest).translate(shift.set(car.position.x - home, 0, 0)));
+    const shown = trees.map((o) => o.visible);
+    for (const o of trees) o.visible = false;
+    shade(...args);
+    trees.forEach((o, i) => { o.visible = shown[i]; });
+  };
+}
+
+export function buildPost(renderer, scene, style, camera, car) {
   if (style === 'low') return null;
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   if (style === 'toon') target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -117,6 +138,7 @@ export function buildPost(renderer, scene, style, camera) {
     // A small radius: inside the cabin a large one shades whole panels instead of their creases.
     ao.updateGtaoMaterial({ radius: 0.12, distanceExponent: 1.5, thickness: 0.5, scale: 1, samples: 16 });
     ao.blendIntensity = 0.5;
+    shadeOnlyTheCar(ao, scene, car);
     composer.addPass(ao);
   } else if (style === 'toon') {
     outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 } });

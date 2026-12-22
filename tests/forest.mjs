@@ -2,7 +2,8 @@
 //
 // The forest, built here from the real code (src/pines.js, src/undergrowth.js) and read back: each pine's foliage
 // is measured off its own triangles (what an eye on the road sees of it: the area its crown covers from the side,
-// how much of its crown's box that fills, how low the crown starts, whether it hangs to one side), and the planted
+// how much of its crown's box that fills, how low the crown starts, whether it hangs to one side, how ragged its
+// outline is), and the planted
 // forest is read off its instanced meshes (where the plants stand, how many, which are drawn, whether the same
 // chunk always grows the same).
 // The numbers are what the eye sees, in metres, written here in full. The old forest (a few flat discs a tree)
@@ -15,14 +16,37 @@ const SMOOTH = process.argv.includes('smooth');
 globalThis.location = { search: SMOOTH ? '?style=smooth' : '?style=low' }; // src/util.js reads the page's address when it loads
 const quiet = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'length' ? 0 : quiet()), apply: () => quiet(), set: () => true });
 globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => quiet() }) };
-const { pine, stub, buildForest, PLANT_RANGE, PLANT_FADE } = await import('../src/pines.js');
-const { ROAD_X, ROAD_W, GRAVEL } = await import('../src/world.js');
+const { pine, stub, buildForest, PLANT_RANGE, PLANT_FADE, TRUNK_CLEAR } = await import('../src/pines.js');
+const { buildWorld, ROAD_X, ROAD_W, GRAVEL, EDGE_IN, EDGE_OUT, EDGE_TILE } = await import('../src/world.js');
 const { rng } = await import('../src/util.js');
+const { shadeOnlyTheCar } = await import('../src/post.js');
+const { plant } = await import('../src/undergrowth.js');
+const { SWAP } = await import('../src/foliage.js');
 
 let checks = 0;
 const test = (name, fn) => { fn(); checks++; console.log(`ok   ${name}`); };
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
+
+// A shape has two forms: its pads, drawn at a distance (the first `lean` indices), and the near parts after them.
+const farIndices = (g) => g.userData.lean ?? g.index?.count ?? g.attributes.position.count;
+// The green triangles drawn when the car is right beside it (every one but the pads that have shrunk to nothing):
+// how many, and the widest and longest of them. A triangle's width is its area over half its longest edge.
+function closeUp(g) {
+  const p = g.attributes.position, c = g.attributes.color, morph = g.attributes.morph, index = g.index;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
+  let count = 0, widest = 0, longest = 0;
+  for (let t = 0; t < (index ? index.count : p.count) / 3; t++) {
+    const [i, j, k] = [0, 1, 2].map((n) => (index ? index.getX(t * 3 + n) : t * 3 + n));
+    if (!(c.getY(i) > c.getX(i)) || morph?.getW(i) === 2) continue;
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, j); d.fromBufferAttribute(p, k);
+    const long = Math.max(a.distanceTo(b), b.distanceTo(d), d.distanceTo(a));
+    widest = Math.max(widest, b.clone().sub(a).cross(d.clone().sub(a)).length() / long);
+    longest = Math.max(longest, long);
+    count++;
+  }
+  return { count, widest, longest };
+}
 
 // ---- One pine: its foliage is the triangles that are green (the bark is brown).
 const HEIGHT = { tall: 21, mid: 14, young: 4.2 };
@@ -32,7 +56,7 @@ function measure(kind, far) {
   const c = g.attributes.color;
   const index = g.index;
   const corner = (t, j) => (index ? index.getX(t * 3 + j) : t * 3 + j);
-  const tris = (index ? index.count : p.count) / 3;
+  const tris = farIndices(g) / 3;
   const leaf = [];
   for (let t = 0; t < tris; t++) {
     const i = corner(t, 0);
@@ -76,6 +100,41 @@ function measure(kind, far) {
   return { tris, area, cover, base: low / HEIGHT[kind], balance: Math.min(...quadrant) / Math.max(...quadrant) };
 }
 
+// ---- A pine's outline from the side, along x and along z: its foliage on a 10 cm grid, the cells it fills and the
+// cell edges where it ends (against the sky, or round a hole in the crown).
+function outline(g) {
+  const p = g.attributes.position, c = g.attributes.color, index = g.index;
+  const corner = (t, j) => (index ? index.getX(t * 3 + j) : t * 3 + j);
+  const CELL = 0.1, W = 160, H = 260;
+  return ['x', 'z'].map((along) => {
+    const grid = new Uint8Array(W * H);
+    for (let t = 0; t < farIndices(g) / 3; t++) {
+      if (!(c.getY(corner(t, 0)) > c.getX(corner(t, 0)))) continue;
+      const [a, b, d] = [0, 1, 2].map((j) => { const i = corner(t, j); return [(along === 'x' ? p.getZ(i) : p.getX(i)) + 8, p.getY(i)]; });
+      const side = (p1, p2, q) => (p2[0] - p1[0]) * (q[1] - p1[1]) - (p2[1] - p1[1]) * (q[0] - p1[0]);
+      for (let gy = Math.max(0, Math.floor(Math.min(a[1], b[1], d[1]) / CELL)); gy < Math.min(H, Math.ceil(Math.max(a[1], b[1], d[1]) / CELL)); gy++)
+        for (let gx = Math.max(0, Math.floor(Math.min(a[0], b[0], d[0]) / CELL)); gx < Math.min(W, Math.ceil(Math.max(a[0], b[0], d[0]) / CELL)); gx++) {
+          const q = [(gx + 0.5) * CELL, (gy + 0.5) * CELL], s1 = side(a, b, q), s2 = side(b, d, q), s3 = side(d, a, q);
+          if ((s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0)) grid[gy * W + gx] = 1;
+        }
+    }
+    let area = 0, edge = 0;
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (grid[y * W + x]) {
+      area++;
+      edge += 4 - grid[y * W + x - 1] - grid[y * W + x + 1] - grid[(y - 1) * W + x] - grid[(y + 1) * W + x];
+    }
+    return { grid, area, edge };
+  });
+}
+// How long the outline is against that of a square of the same area: 1 for a square, about 2 to 2.7 for a stack of discs.
+const raggedness = ([a, b]) => (a.edge + b.edge) / (4 * (Math.sqrt(a.area) + Math.sqrt(b.area)));
+// The share of two outlines' common ground that only one of them covers.
+function difference(A, B) {
+  let one = 0, any = 0;
+  for (const i of [0, 1]) for (let k = 0; k < A[i].grid.length; k++) { one += A[i].grid[k] ^ B[i].grid[k]; any += A[i].grid[k] | B[i].grid[k]; }
+  return one / any;
+}
+
 // ---- What the page keeps in each chunk: trees in their bands, plants on the floor.
 const ROOM = (ROAD_W / 2 + GRAVEL); // from the road's centre to the moss
 function planted() {
@@ -113,8 +172,44 @@ if (SMOOTH) {
       assert.ok(m.area > 0, `${far ? 'far' : 'near'} ${kind} has no foliage`);
     }
   });
+  const f = planted();
+  // The shapes the forest really plants, by band and kind: one mesh of each in the first chunk.
+  const shapesOf = (band, kind) => f.chunks[0].children.filter((m) => m.userData.band === band && m.userData.kind === kind).map((m) => outline(m.geometry));
+  // Outline thresholds: the old stacks of smooth discs measure at most 2.74 near and 2.38 far.
+  for (const [band, kind, ragged] of [['near', 'tall', 3], ['near', 'mid', 3], ['near', 'young', 3], ['far', 'tall', 2.8], ['far', 'mid', 2.8], ['far', 'young', 2.2]]) {
+    const shapes = shapesOf(band, kind);
+    test(`smooth look: ${band} ${kind} crowns are broken masses, not discs (outline ${shapes.map((o) => r2(raggedness(o))).join(' and ')}, at least ${ragged})`, () => {
+      assert.ok(shapes.length >= 2, `only ${shapes.length} shape`);
+      for (const o of shapes) assert.ok(raggedness(o) >= ragged, `${band} ${kind}: the outline is ${r2(raggedness(o))}, wanted ${ragged}`);
+    });
+  }
+  // Close to the car the foliage is needles: a face 5 cm across or more would read as a leaf.
+  for (const kind of ['tall', 'mid', 'young']) {
+    const got = [101, 211].map((seed) => closeUp(pine(kind, seed, false)));
+    test(`smooth look: close by, a near ${kind} pine is needles (${got.map((o) => o.count).join(' and ')} faces, none wider than ${r2(Math.max(...got.map((o) => o.widest)) * 100)} cm, at most 5)`, () => {
+      for (const o of got) {
+        assert.ok(o.widest <= 0.05, `near ${kind}: a face ${r2(o.widest * 100)} cm wide is drawn close by`);
+        assert.ok(o.count >= 1500, `near ${kind}: only ${o.count} needle faces close by`);
+      }
+    });
+    const tris = pine(kind, 101, false).index.count / 3;
+    test(`smooth look: a near ${kind} pine with its needles is ${tris} triangles (at most 16000)`, () => {
+      assert.ok(tris <= 16000, `near ${kind}: ${tris} triangles`);
+    });
+  }
+  test('smooth look: close by, bilberry is small leaves and blades of grass, none wider than 8 cm', () => {
+    const o = closeUp(plant('heath', 501));
+    assert.ok(o.widest <= 0.08, `a face ${r2(o.widest * 100)} cm wide is drawn close by`);
+    assert.ok(o.count >= 800, `only ${o.count} faces close by`);
+  });
+  // Two shapes of the old forest differed by at most 0.28 near the road: they read as copies.
+  for (const kind of ['tall', 'mid', 'young']) {
+    const [a, b] = shapesOf('near', kind);
+    test(`smooth look: the two near ${kind} shapes are not copies (${r2(difference(a, b))} of their outlines differs, at least 0.35)`, () => {
+      assert.ok(difference(a, b) >= 0.35, `near ${kind}: only ${r2(difference(a, b))} differs`);
+    });
+  }
   test('smooth look: the forest plants undergrowth', () => {
-    const f = planted();
     assert.ok(f.forest.bounds().plants > 1000, `${f.forest.bounds().plants} plants`);
   });
 } else {
@@ -142,6 +237,19 @@ if (SMOOTH) {
       assert.ok(m.tris <= budget, `${what}: ${m.tris} triangles, over the budget of ${budget}`);
     });
   }
+
+  // The plain looks have few triangles: only the young pines, at window height, take needles, and coarser ones.
+  test('close by, a young pine is narrow needles, none wider than 13 cm', () => {
+    for (const seed of [101, 211]) {
+      const o = closeUp(pine('young', seed, false));
+      assert.ok(o.widest <= 0.13, `a face ${r2(o.widest * 100)} cm wide is drawn close by`);
+      assert.ok(o.count >= 300, `only ${o.count} needle faces close by`);
+    }
+  });
+  test('the plain look\'s bilberry is small leaves, none wider than 16 cm', () => {
+    const o = closeUp(plant('heath', 501));
+    assert.ok(o.widest <= 0.16, `a face ${r2(o.widest * 100)} cm wide is drawn close by`);
+  });
 
   test('a dead branch ends in a point: its open tip shows no hole to the sky', () => {
     for (const seed of [1, 2, 3]) {
@@ -258,6 +366,100 @@ if (SMOOTH) {
       assert.ok(A[i][2] === B[i][2], `chunk ${i}: the trees differ`);
     }
     assert.ok(a.forest.bounds().jumps.length > 0, 'nothing jumped');
+  });
+
+  test('every tree has a green of its own, so no two neighbours match', () => {
+    for (const chunk of f.chunks) for (const m of f.meshes(chunk, false)) {
+      assert.ok(m.count === 0 || m.instanceColor, `${m.userData.band} ${m.userData.kind} trees are not tinted`);
+      const seen = new Set();
+      const c = new THREE.Color();
+      for (let i = 0; i < m.count; i++) { m.getColorAt(i, c); seen.add(c.toArray().map((v) => v.toFixed(3)).join()); }
+      assert.ok(seen.size >= m.count * 0.9, `${m.count} ${m.userData.band} ${m.userData.kind} trees share ${seen.size} greens`);
+    }
+  });
+
+  test(`no tree stands on the road or gravel: every trunk is ${TRUNK_CLEAR} m or more off, and a young pine's low boughs stop short of the gravel`, () => {
+    for (const t of trees) {
+      const off = Math.abs(t.x - ROAD_X) - ROOM;
+      assert.ok(off >= TRUNK_CLEAR - 1e-6, `a ${t.band} tree stands ${r2(off)} m from the gravel`);
+      if (t.kind === 'young' && t.band === 'near') assert.ok(off - t.reach >= 0, `a young pine reaches ${r2(t.reach - off)} m over the gravel`);
+    }
+  });
+
+  test('the floor\'s patches and ragged verge stream past with the ground, and the verge stops short of the asphalt', () => {
+    assert.ok(EDGE_IN > ROAD_W / 2 && EDGE_OUT > ROOM, `the verge lies from ${r2(EDGE_IN)} to ${r2(EDGE_OUT)} m from the road's centre`);
+    const world = buildWorld(new THREE.Scene());
+    world.scroll(5, 0.1);
+    const [, , , , , moss, patch, edge] = world.textureOffsets();
+    for (const [name, offset, tile] of [['moss', moss, 9], ['patches', patch, 47], ['verge', edge, EDGE_TILE]])
+      assert.ok(Math.abs(offset - 5 / tile) < 1e-9, `after 5 m the ${name} has moved ${r2(offset * tile)} m`);
+  });
+
+  test('the occlusion leaves the forest out of its drawing only while it shades a box round the car that no tree stands in', () => {
+    const g = planted();
+    const car = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 4.4));
+    car.position.set(0.3, 0.6, 0);
+    g.scene.add(car);
+    const forest = [];
+    g.scene.traverse((o) => { if (o.userData.band) forest.push(o); });
+    const hidden = forest.filter((o) => !o.visible); // plants too far off to be drawn stay hidden afterwards
+    let box = null, seen = null;
+    const ao = { setSceneClipBox: (b) => { box = b.clone(); }, render: () => { seen = forest.filter((o) => o.visible).length; } };
+    shadeOnlyTheCar(ao, g.scene, car);
+    car.position.x = 1.1;
+    ao.render();
+    assert.equal(seen, 0, `${seen} meshes of the forest are drawn for the occlusion`);
+    assert.ok(forest.every((o) => o.visible === !hidden.includes(o)), 'the forest is not put back as it was');
+    assert.ok(box, 'the forest is left out, but the shade is not limited to a box: it would show through the trees');
+    assert.ok(box.containsBox(new THREE.Box3().setFromObject(car)), 'the box does not follow the car');
+    // The trees' own space is their chunk's; across the road it is the world's.
+    for (const t of g.chunks.flatMap((c) => instances(g.meshes(c, false))))
+      assert.ok(t.x < box.min.x || t.x > box.max.x, `a tree at ${r2(t.x)} m stands inside the box`);
+  });
+
+  test('the pads and the near parts change places a little at a time, and the pads are there before the near parts go', () => {
+    for (const { pad, near } of [SWAP.tree, SWAP.plant]) assert.ok(pad[0] < pad[1] && near[0] < near[1] && pad[0] < near[0] && pad[1] < near[1] && pad[1] - pad[0] >= 4 && near[1] - near[0] >= 4, `pads grow over ${pad}, near parts shrink over ${near}`);
+    const g = planted();
+    const young = g.chunks[0].children.find((m) => m.userData.band === 'near' && m.userData.kind === 'young');
+    const shader = { vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '', uniforms: {} };
+    young.material.onBeforeCompile(shader);
+    for (const v of [...SWAP.tree.pad, ...SWAP.tree.near]) assert.ok(shader.vertexShader.includes(v.toFixed(1)), `the shader does not use ${v} m`);
+  });
+
+  test('the chunks draw no near parts, and everything near enough to show them has them drawn, wherever the scroll has got to', () => {
+    const g = planted();
+    const fine = g.scene.children.filter((o) => o.userData.band === 'fine');
+    assert.ok(fine.length > 0, 'no near parts are drawn');
+    for (const chunk of g.chunks) for (const m of chunk.children) if (m.geometry.index.count > m.geometry.userData.lean) assert.equal(m.geometry.drawRange.count, m.geometry.userData.lean, 'a chunk draws near parts');
+    for (const m of fine) assert.equal(m.geometry.drawRange.start, m.geometry.userData.lean, 'a mesh of near parts draws pads too');
+    const at = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    for (const step of [0, 0.4, 2.9, 3.1, 1.7, 45, 200, 0.37, 0.37, 0.37, 0.37, 0.37, 0.37, 0.37, 0.37, 0.37, 1234]) {
+      g.forest.scroll(step);
+      g.scene.updateMatrixWorld(true);
+      // Where each near part's plant is drawn now.
+      const drawn = new Set();
+      for (const m of fine) {
+        assert.ok(m.count < m.instanceMatrix.count, 'a mesh of near parts is full: what does not fit is not drawn');
+        for (let i = 0; i < m.count; i++) { m.getMatrixAt(i, matrix); at.setFromMatrixPosition(matrix.premultiply(m.matrixWorld)); drawn.add(`${m.geometry.attributes.position.id ?? m.geometry.attributes.position.count}:${at.x.toFixed(2)},${at.z.toFixed(2)}`); }
+      }
+      for (const chunk of g.chunks) for (const m of chunk.children) {
+        const lean = m.geometry.userData.lean;
+        if (!lean || m.geometry.drawRange.count !== lean) continue;
+        // The furthest off its foot any near part stands, and how far out they show.
+        const p = m.geometry.attributes.position;
+        let girth = 0;
+        for (let i = 0; i < p.count; i++) girth = Math.max(girth, Math.hypot(p.getX(i), p.getZ(i)));
+        const show = (m.userData.band === 'floor' ? SWAP.plant : SWAP.tree).near[1];
+        for (let i = 0; i < m.count; i++) {
+          m.getMatrixAt(i, matrix);
+          const e = matrix.elements;
+          const stretch = Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[8], e[9], e[10]));
+          at.setFromMatrixPosition(matrix.premultiply(m.matrixWorld));
+          if (Math.hypot(at.x, at.z) < show + girth * stretch) assert.ok(drawn.has(`${m.geometry.attributes.position.id ?? p.count}:${at.x.toFixed(2)},${at.z.toFixed(2)}`), `after ${step} m a ${m.userData.kind} ${Math.round(Math.hypot(at.x, at.z))} m off has no near parts`);
+        }
+      }
+    }
   });
 
   // The smooth look has its own run: the look is read when src/util.js loads.

@@ -161,7 +161,7 @@ async function run(renderer) {
   const cv = buildCv({ root: document.getElementById('cv'), onClose: (o) => look.closePage(o) });
   look.attach(screens, shelf, cv);
   const baked = bakeStatic(car.body);
-  const post = buildPost(renderer, scene, STYLE, look.eyes);
+  const post = buildPost(renderer, scene, STYLE, look.eyes, car.root);
   const drive = buildDrive(SPEED);
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();

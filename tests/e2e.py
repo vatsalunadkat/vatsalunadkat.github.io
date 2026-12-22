@@ -1332,7 +1332,16 @@ def run(p):
         # and the pointer is the only red above the console's rocker.
         pg.evaluate("__pp.people(false); __pp.mode('fp'); __pp.cam(-0.005, 0.95, 0.15, -0.005, 0.7, -0.25, 24); document.getElementById('card').hidden = true; __pp.step(1/60)")
         pg.wait_for_timeout(200)
-        row = pg.screenshot()
+        # A tree's shade over the dash dims the chrome and the red below the counts' levels, and where the shade falls depends on the
+        # forest, not on the dash: the picture is taken at up to eight spots down the road, until one has the dash in the sun.
+        for spot in range(8):
+            if spot:
+                pg.evaluate('__pp.skip(1.3); __pp.step(1/60)')
+            pg.wait_for_timeout(200)
+            row = pg.screenshot()
+            toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
+            if toggles == 4 and red >= 200:
+                break
         pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
         # The round vent that stood at the end of her side of the dash is gone (the owner: "you can skip the circular air vent").
         # A vent can be seen in two places now: through the open lid, where the old one would show in the black pocket (the long
@@ -1350,7 +1359,6 @@ def run(p):
         pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.cam(); __pp.people(true)")
         check('T14 no round vent shows in the open glove box (the pocket is plain dark: no pixel above 80 of 255)', pocket < 80, f'brightest {pocket}')
         check('T14 no round vent stands on the open face beside the lid (it is plain dark: no pixel above 80 of 255)', beside < 80, f'brightest {beside}')
-        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
         check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
         check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
         check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
