@@ -3569,7 +3569,8 @@ def run(p):
             usual, full = (im.tobytes() for im in shots)
             w, h = shots[0].size
             red = {i // 3 for i in range(0, len(full), 3) if full[i] > 150 and full[i + 1] < 70 and full[i + 2] < 70}
-            edge = {j for i in red for j in (i - 2, i - 1, i + 1, i + 2, i - w, i + w, i - 2 * w, i + 2 * w) if 0 <= j < w * h and max(full[j * 3:j * 3 + 3]) < 70}
+            edge = {y * w + x for i in red for dx, dy in ((-2, 0), (-1, 0), (1, 0), (2, 0), (0, -1), (0, 1), (0, -2), (0, 2))
+                    for x, y in ((i % w + dx, i // w + dy),) if 0 <= x < w and 0 <= y < h and max(full[(y * w + x) * 3:(y * w + x) * 3 + 3]) < 70}  # never round the picture's side to the next row
             changed = {i // 3 for i in range(0, len(full), 3) if max(abs(full[i + k] - usual[i + k]) for k in range(3)) > 24}
             beside, lost, thinned = beside + len(edge), lost + len(edge & changed), thinned + len(changed - edge)
             if spot == 0:
