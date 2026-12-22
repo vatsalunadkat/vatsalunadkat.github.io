@@ -49,6 +49,14 @@ d = pdf(1)
 for k, uri in enumerate(['mailto:a@b.co', 'https://example.org/x', 'tel:+10000000', 'file:///etc/hosts']):
     d[0].insert_link({'kind': pymupdf.LINK_URI, 'from': pymupdf.Rect(72, 120 + 20 * k, 212, 136 + 20 * k), 'uri': uri})
 d.save(out + '/links.pdf')
+d = pymupdf.open(); g = d.new_page(width=612, height=792)
+bold, slant = 'hebo', 'heit'
+for x, y, text, size, font in [(72, 80, 'A Name', 20, 'helv'), (72, 120, 'Work', 12, 'helv'), (72, 150, 'An Engineer', 10, bold), (450, 150, '2020', 10, slant), (520, 150, '2024', 10, slant),
+        (72, 164, 'A Firm', 10, slant), (72, 190, 'A plain line that', 10, 'helv'), (72, 202, 'goes on below', 10, 'helv')]:
+    g.insert_text((x, y), text, fontsize=size, fontname=font)
+g.insert_htmlbox(pymupdf.Rect(72, 220, 300, 240), '<span style="font-size:10px">\u2022 A bullet</span>')
+g.insert_htmlbox(pymupdf.Rect(450, 220, 560, 240), '<span style="font-size:10px">in 2023</span>')
+d.save(out + '/blocks.pdf')
 d = pdf(2); d[1].set_rotation(90); d.save(out + '/rotated.pdf')
 d = pdf(2); d[1].set_cropbox(pymupdf.Rect(0, 0, 500, 700)); d.save(out + '/cropped.pdf')
 `, work);
@@ -116,5 +124,14 @@ ok(Math.abs(mail.x - 72 / 612) < 5e-4 && Math.abs(mail.y - 120 / 792) < 5e-4 && 
 ok(Math.abs(web.y - 140 / 792) < 5e-4, `and the next one is 20 pt lower: ${web.y}`);
 ok(/left out a link .*tel:/.test(r.stderr), `a link of another kind of address is left out and said on stderr: ${r.stderr.trim().slice(0, 200)}`); // (a file: link is read as a launch link, and is never kept)
 ok(data.placeholder === false && data.pages[0].text.includes('Page 1'), 'a real PDF is not marked as the placeholder, and its text is there');
+
+// The blocks a phone sets the CV from: the kinds by size and weight, a date beside its title, a line that goes on, and every word of the page in them once,
+// also where the page has something the reader has no place for (two things at the right of a line, a date beside a bullet).
+const cut = join(work, 'blocks', 'src');
+r = tool(join(work, 'blocks.pdf'), cut);
+ok(r.status === 0, `a PDF is cut into blocks: ${r.stderr}`);
+const cutText = readFileSync(join(cut, 'cv.data.js'), 'utf8');
+const [page] = JSON.parse(cutText.slice(cutText.indexOf('export const CV = ') + 'export const CV = '.length, cutText.lastIndexOf(';'))).pages;
+ok(JSON.stringify(page.blocks) === JSON.stringify([['h1', 'A Name'], ['h2', 'Work'], ['title', 'An Engineer', '2020 2024'], ['sub', 'A Firm'], ['p', 'A plain line that goes on below'], ['li', 'A bullet in 2023']]), `the blocks: ${JSON.stringify(page.blocks)}`);
 
 console.log(`${checks} checks passed`);

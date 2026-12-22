@@ -3,6 +3,7 @@ import { clamp, deg, easeInOut } from './util.js';
 import { HIT_LAYER } from './interior.js';
 import { MIRROR_LAYER } from './mirror.js';
 import { LINKS } from './links.js';
+import { COARSE } from './quality.js';
 
 const YAW_MAX = deg(90);
 const PITCH_MIN = deg(-50);
@@ -25,13 +26,22 @@ const SWING_IN = 0.7;
 const SWING_BACK = 0.6;
 const SWING_CALM = 1.0;
 const NONE = { yaw: 0, pitch: 0, fov: 0 };
+// A phone held upright: a lens 70 degrees high is under 36 wide there, a view through a slot. It is widened until it is 50
+// across, but no more than 88 high.
+const ACROSS = deg(50);
+const TALL_MOST = 88;
+// Held upright, she starts looking a little lower: the book of projects in her lap is in the first view, with the road still above it.
+const START = -4;
+const START_UPRIGHT = -19;
+const SLOP = 24; // px: a tap this near the middle of a ring is a tap on it
+const NEAR = [14, 28]; // px: how far round a tap that hit nothing is searched for something
 // The most of a movement that one frame may cover: after a slow frame it takes longer instead of jumping ahead.
 const SWING_STEP = 0.05;
 
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
 // driver: { hits, face, faceYou }, the person who looks at you when you click him; the About page opens from him (attach(screens)).
-// books: { hits, lift, spot }, the pile in her lap; the shelf of projects opens from it (attach(screens, shelf)).
+// books: { hits, lift, spot, mark }, the pile in her lap; the shelf of projects opens from it (attach(screens, shelf)).
 // The paper folder on the dash (interior.cvHit) opens the CV reader (attach(screens, shelf, cv)).
 export function buildLook({ canvas, body, scene, interior, car, ui, driver, books, ready = () => true }) {
   // ---- The eyes: a neck pivot in the body, pitch on a child joint, the eye ahead of it.
@@ -64,14 +74,16 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   chase.lookAt(lookAt);
 
   const s = {
-    mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
+    mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(COARSE && eyes.aspect < 1 ? START_UPRIGHT : START), moved: false,
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false, waiting: null, noStartUntil: 0,
+    touch: COARSE, // the last press was a finger's: no hover, no pointer capture
     screen: null, swing: 1, settle: 1, off: NONE, returning: false, before: null, swingFrom: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
   const pages = {}; // the pages that open from the car, by name: 'about', 'projects' and 'cv'
   const FOV = eyes.fov;
+  const baseFov = () => (COARSE && eyes.aspect < 1 ? clamp(2 * Math.atan(Math.tan(ACROSS / 2) / eyes.aspect) * 180 / Math.PI, FOV, TALL_MOST) : FOV);
   const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view still moves to his face, more slowly (SWING_CALM)
   const FOV_PAGE = 48; // the close shot while his page is open
   const FOV_BOOKS = 58; // and while the books are up
@@ -122,6 +134,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // Starting to look: always from inside a click handler, as the artifact frame requires.
   function start() {
     s.refocus = false;
+    if (s.touch) { // a finger has no pointer to capture: it looks by dragging
+      s.pending = false;
+      s.looking = 'drag';
+      refresh();
+      return;
+    }
     if (performance.now() < s.lockBlockedUntil) return;
     s.pending = true;
     let p;
@@ -148,11 +166,22 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
 
   function turn(dx, dy) {
     if (s.screen || s.returning) return; // his page is open, or the view is still coming back from it
+    s.moved = true;
     s.yaw = clamp(s.yaw + dx * RAD_PER_PX, -YAW_MAX, YAW_MAX);
     s.pitch = clamp(s.pitch - dy * RAD_PER_PX, PITCH_MIN, PITCH_MAX);
   }
 
-  // ---- Mouse.
+  // Which pointer is in use: a finger (or a pen), or a mouse.
+  const seenPointer = (e) => {
+    const touch = e.pointerType !== 'mouse';
+    if (touch === s.touch) return;
+    s.touch = touch;
+    refresh();
+  };
+  document.addEventListener('pointerdown', seenPointer, true);
+  canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') seenPointer(e); });
+
+  // ---- Mouse. (A finger is handled in src/touch.js, which cancels its pointerdown so that no mouse events are made from it.)
   const pointer = new THREE.Vector2();
   let drag = null;
   canvas.addEventListener('mousemove', (e) => {
@@ -180,6 +209,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     drag = null;
   });
   canvas.addEventListener('click', () => {
+    if (s.touch) return;
     openPending();
     if (ready() && s.mode === 'fp' && s.looking === 'idle' && performance.now() >= s.noStartUntil) start();
   });
@@ -265,10 +295,46 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // The yaw and pitch that put his face where the page leaves room for it: left of the side sheet, above a bottom sheet, or (the wide Timeline panel across the
   // top) low and a little left of the middle, so his glasses are below the panel.
   function frameFace(tab) {
+    if (COARSE) return fitFace(); // by the machine, as the sheet's shape is, and not by the last pointer
     // Over a bottom sheet (a phone) his head is what has to be in the middle, high up. driver.face lies a little to its right and above his glasses, so it is
     // aimed that much off the middle, by the same angle in a window of any shape.
     const [tx, ty] = screens.narrow() ? [0.33 / eyes.aspect, 0.7] : tab === 'timeline' ? [-0.256, -0.56] : [-0.63, 0.088];
     return frameOn(driver.face, FOV_PAGE, tx, ty);
+  }
+  // On a phone or a tablet the room for his face is worked out, so that the whole of it shows: above a bottom sheet, or beside
+  // a side sheet (screens.room()). The box round his head is drawn through the shot, and the lens and the aim are corrected
+  // until the box is in the middle of the room and no bigger than it. Never a longer lens than the shot at a desk.
+  const lens = new THREE.PerspectiveCamera();
+  lens.rotation.order = 'YXZ';
+  function fitFace() {
+    const room = screens.room();
+    const head = driver.headBox(true);
+    body.updateWorldMatrix(true, false);
+    const corners = [];
+    for (const x of [head.min.x, head.max.x]) for (const y of [head.min.y, head.max.y]) for (const z of [head.min.z, head.max.z]) corners.push(body.worldToLocal(new THREE.Vector3(x, y, z)));
+    const centre = body.worldToLocal(head.getCenter(new THREE.Vector3()));
+    let fov = FOV_PAGE;
+    let tx = (room.left + room.right) / innerWidth - 1;
+    let ty = 1 - (room.top + room.bottom) / innerHeight;
+    let shot = null;
+    for (let n = 0; n < 8; n++) {
+      shot = frameOn(centre, fov, tx, ty);
+      lens.fov = fov;
+      lens.aspect = eyes.aspect;
+      lens.updateProjectionMatrix();
+      lens.position.copy(eyes.position).applyAxisAngle(AXIS_X, shot.pitch).applyAxisAngle(AXIS_Y, -shot.yaw).add(neck.position);
+      lens.rotation.set(shot.pitch, -shot.yaw, 0);
+      lens.updateMatrixWorld();
+      const seen = corners.map((c) => c.clone().project(lens));
+      const xs = seen.map((c) => c.x);
+      const ys = seen.map((c) => c.y);
+      const [left, right, low, high] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const over = Math.max(((right - left) / 2) * innerWidth / (room.right - room.left), ((high - low) / 2) * innerHeight / (room.bottom - room.top));
+      tx += (room.left + room.right) / innerWidth - 1 - (left + right) / 2;
+      ty += 1 - (room.top + room.bottom) / innerHeight - (low + high) / 2;
+      fov = clamp(2 * Math.atan(Math.tan(deg(fov) / 2) * over) * 180 / Math.PI, FOV_PAGE, TALL_MOST);
+    }
+    return shot;
   }
   // Start a movement from where the view is now (also in the middle of another one) to `frame`.
   function moveTo(frame) {
@@ -299,7 +365,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     s.screen = name;
     s.refocus = false;
     // `before` is what closing gives back; asked again while still on the way back, that is where she was looking the first time.
-    if (!s.returning) s.before = { yaw: s.yaw, pitch: s.pitch, fov: FOV };
+    if (!s.returning) s.before = { yaw: s.yaw, pitch: s.pitch, fov: baseFov() };
     s.returning = false;
     moveTo(frameOf());
     if (name === 'about') driver.faceYou(true);
@@ -328,7 +394,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     if (viaClick && s.looking === 'idle') start();
   }
 
-  function act() {
+  function act(part = s.hovered) {
+    s.hovered = part;
     if (s.hovered === 'crank') s.winTarget = s.winTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
@@ -343,6 +410,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       if (noGesture()) wait(link);
       else openLink(link);
     }
+    if (s.touch && s.hovered) { s.hovered = null; refresh(); } // a finger leaves nothing pointed at
   }
 
   function openLink(link) {
@@ -388,7 +456,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
 
   function hover() {
     let hit = null;
-    if (s.mode === 'fp' && !s.screen && (s.looking === 'locked' || s.looking === 'drag')) {
+    if (s.mode === 'fp' && !s.screen && !s.touch && (s.looking === 'locked' || s.looking === 'drag')) {
       // The ray and what it hits must be from the same moment: the car sways, and matrices
       // are otherwise only brought up to date when a frame is drawn.
       eyes.updateWorldMatrix(true, false);
@@ -403,6 +471,59 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       s.hovered = hit;
       refresh();
     }
+  }
+
+  // ---- What a finger can reach (src/touch.js).
+  const at = new THREE.Vector2();
+  const spot = new THREE.Vector3();
+  function ready3d() {
+    eyes.updateWorldMatrix(true, false);
+    for (const t of targets) t.updateWorldMatrix(true, false);
+  }
+  // The part under the point (x, y) of the window, or null. ready3d() must have run.
+  function under(x, y) {
+    ray.setFromCamera(at.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), eyes);
+    return ray.intersectObjects(targets, false)[0]?.object.userData.part ?? null;
+  }
+  // Where each part's ring stands: the middle of what is pointed at. His is on his chest, so that no ring covers his face.
+  const linkCap = (id) => () => interior.arcade.caps[id].getWorldPosition(spot);
+  const middle = (mesh) => () => mesh.getWorldPosition(spot);
+  const marks = {
+    driver: middle(driver.hits[1]),
+    books: () => books.mark(spot), // on the cover, just under its title
+    cv: middle(interior.cvHit),
+    glovebox: middle(interior.gloveHit),
+    crank: middle(interior.crankHit),
+    visor: middle(interior.visorHit),
+    switch: middle(interior.switchHit),
+    ...Object.fromEntries(LINKS.map((l) => [`link-${l.id}`, linkCap(l.id)])),
+  };
+  // The parts in sight that a tap can reach now, each with the place of its ring on the screen.
+  function spots() {
+    if (s.mode !== 'fp' || s.screen) return [];
+    ready3d();
+    body.updateWorldMatrix(true, true);
+    const found = [];
+    for (const [part, where] of Object.entries(marks)) {
+      const p = where().project(eyes);
+      if (p.z > 1 || Math.abs(p.x) > 0.96 || Math.abs(p.y) > 0.96) continue;
+      const x = (p.x * 0.5 + 0.5) * innerWidth;
+      const y = (-p.y * 0.5 + 0.5) * innerHeight;
+      if (under(x, y) === part) found.push({ part, x, y });
+    }
+    return found;
+  }
+  // What a tap at (x, y) means: the ring it is on or beside, else what is under it, else what is nearest round it.
+  function partAt(x, y) {
+    const near = spots().map((m) => ({ part: m.part, d: Math.hypot(m.x - x, m.y - y) })).filter((m) => m.d <= SLOP).sort((a, b) => a.d - b.d)[0];
+    if (near) return near.part;
+    const exact = under(x, y);
+    if (exact) return exact;
+    for (const r of NEAR) {
+      const hits = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => under(x + r * Math.cos((k * Math.PI) / 4), y + r * Math.sin((k * Math.PI) / 4))).filter(Boolean);
+      if (hits.length) return hits.sort((a, b) => hits.filter((h) => h === b).length - hits.filter((h) => h === a).length)[0];
+    }
+    return null;
   }
 
   // The close shot: from where she was looking to his face (and back), with the lens drawing in.
@@ -456,12 +577,18 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
+    if (s.screen || s.returning) s.before.fov = baseFov(); // a phone that was turned: closing gives back the lens for the new shape
+    else {
+      eyes.fov = baseFov();
+      eyes.updateProjectionMatrix();
+      if (COARSE && !s.moved) s.pitch = deg(eyes.aspect < 1 ? START_UPRIGHT : START); // turned before she has looked about
+    }
     if (s.screen) retarget(frameOf(pages[s.screen].isOpen() ? pages[s.screen].tab?.() : undefined)); // a window that changes shape (a page still swinging in opens on About, whatever tab it was closed on) while his page is open (side sheet or bottom sheet): frame him again
   }
 
   refresh();
   return {
-    eyes, chase, state: s, update, resize, refresh, setMode, openPage, closePage, reframe,
+    eyes, chase, state: s, update, resize, refresh, setMode, openPage, closePage, reframe, turn, start, spots, partAt,
     attach(sc, sh, cv) { screens = sc; pages.about = sc; pages.projects = sh; pages.cv = cv; },
     camera: () => (s.mode === 'fp' ? eyes : chase),
     visorOpen: () => easeInOut(s.visorT),

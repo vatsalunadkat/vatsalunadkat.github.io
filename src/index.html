@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ride along with Vatsal</title>
 <meta name="google-site-verification" content="QLqJBPYTTvfXTWvDWCunnMF2LcqrrnydvgGHQZoiNI8">
 <link rel="icon" type="image/png" href="favicon.png">
@@ -18,12 +18,15 @@
   --bg:light-dark(#fbf7f2,#15122a);--panel:light-dark(#ffffff,#211c39);--fg:light-dark(#2a2238,#f3eeff);
   --mut:light-dark(#675e75,#b7aecb);--edge:light-dark(#2a2238,#8d84b0);--line:light-dark(#e3dcd3,#3a3358);
   --key:#ffc93d;--ink:#2a2238;--chk:light-dark(#2a48a0,#a9c1ff);
-  --rounded:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif}
+  --rounded:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif;
+  /* What a phone's notch, corners and home bar take of each edge; nothing on a screen without them. */
+  --sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f2}
 body{font:600 16px/1.4 var(--rounded);color:var(--fg)}
-#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+button,a{touch-action:manipulation}
 .card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 32px));
   background:var(--panel);border:2px solid var(--edge);border-radius:22px;box-shadow:0 4px 0 var(--line);
   padding:16px;display:grid;gap:12px;text-align:center}
@@ -37,7 +40,7 @@ button:focus-visible{outline:3px solid var(--chk);outline-offset:2px}
 /*SCREENS*/
 .key{background:var(--key);color:var(--ink);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink)}
 button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--line);box-shadow:none;cursor:default}
-#fps{position:fixed;left:16px;top:16px;padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:600}
+#fps{position:fixed;left:max(16px,var(--sal));top:max(16px,var(--sat));padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);font-size:14px;font-weight:600}
 #fps[hidden]{display:none}
 #tip{position:fixed;left:clamp(96px,var(--tx,50%),calc(100% - 96px));top:min(var(--ty,calc(50% + 28px)),calc(100% - 48px));transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:var(--panel);border:2px solid var(--edge);
   font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none}
@@ -48,7 +51,12 @@ button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--li
 .key:hover:not(:disabled){background:color-mix(in srgb,var(--key) 85%,#fff)}
 .plain:hover:not(:disabled){background:color-mix(in srgb,var(--panel) 90%,var(--fg))}
 .plain:active:not(:disabled){transform:translateY(2px)}
-#cam{position:fixed;right:16px;bottom:16px}
+#cam{position:fixed;right:max(16px,var(--sar));bottom:max(16px,var(--sab))}
+/* A ring on each thing a finger can tap (src/touch.js): a finger has no hover to find them with. */
+#spots{position:fixed;inset:0;overflow:hidden;pointer-events:none}
+#spots i{position:absolute;left:0;top:0;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:3px solid var(--key);box-shadow:0 0 0 2px rgba(42,34,56,.75),inset 0 0 0 2px rgba(42,34,56,.75)}
+#spots i[hidden]{display:none}
+@media (pointer:coarse){#card-hint{text-wrap:balance}}
 #cam:focus-visible{box-shadow:0 0 0 7px var(--panel)} /* the ring needs its own ground over the scene */
 #dot{position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;transform:scale(.3333);
   background:#fff;box-shadow:0 0 0 4.5px rgba(42,34,56,.75);pointer-events:none;
@@ -68,6 +76,7 @@ body:has(#go[aria-busy]) #c{pointer-events:none} /* a click on the scene does no
 <body>
 <canvas id="c" tabindex="-1" aria-label="The road ahead, seen from the passenger seat"></canvas>
 <div id="dot" hidden></div>
+<div id="spots" aria-hidden="true"></div>
 <div id="screens" hidden>
   <div class="scrim"></div>
   <svg id="beam" aria-hidden="true" focusable="false"><polygon points=""/></svg>

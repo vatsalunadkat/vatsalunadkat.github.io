@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QUALITY } from './quality.js';
 
 // A planar mirror with its own small render target.
 // three's Reflector renders the whole view and samples it in screen space, so a small
@@ -24,7 +25,7 @@ export class Mirror {
   constructor(width, height, texW, texH, tint = '#eef3f5') {
     this.w = width;
     this.h = height;
-    this.rt = new THREE.WebGLRenderTarget(texW, texH, { samples: 4 });
+    this.rt = new THREE.WebGLRenderTarget(Math.round(texW * QUALITY.mirrorScale), Math.round(texH * QUALITY.mirrorScale), { samples: 4 });
     const tex = this.rt.texture;
     // The camera sees the mirror from behind, so the image is flipped left to right.
     tex.repeat.x = -1;

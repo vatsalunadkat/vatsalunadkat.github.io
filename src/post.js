@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { QUALITY } from './quality.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
@@ -136,7 +137,7 @@ export function shadeOnlyTheCar(ao, scene, car) {
 }
 
 export function buildPost(renderer, scene, style, camera, car) {
-  if (style === 'low') return null;
+  if (style === 'low' || (style === 'smooth' && !QUALITY.ao)) return null; // drawn straight to the screen
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   if (style === 'toon') target.depthTexture = new THREE.DepthTexture(1, 1);
   const composer = new EffectComposer(renderer, target);

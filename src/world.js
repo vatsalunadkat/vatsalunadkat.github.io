@@ -1,3 +1,4 @@
+import { QUALITY } from './quality.js';
 import * as THREE from 'three';
 import { canvasTexture, rng, lam, seg, FLAT } from './util.js';
 import { wrapped } from './tile.js';
@@ -94,7 +95,7 @@ export function buildWorld(scene) {
   sun.target.position.set(0, 0, -45);
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 150);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.mapSize.set(QUALITY.shadowMap, QUALITY.shadowMap);
   sun.shadow.radius = 2;
   const s = sun.shadow.camera;
   s.left = -55; s.right = 55; s.top = 70; s.bottom = -70; s.near = 10; s.far = 330;

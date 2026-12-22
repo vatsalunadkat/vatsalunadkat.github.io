@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T25, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T26, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -526,6 +526,539 @@ def point_at_driver(pg, yaw):
             if info(pg)['hovered'] == 'driver':
                 return True
     return False
+
+
+# ---- A phone: touch, a small screen at two or three device pixels, and no pointer lock (a phone has none; headless Chrome would grant it).
+PHONES = [(390, 844, 3), (360, 740, 3), (844, 390, 3), (768, 1024, 2), (1024, 768, 2)]
+OPENED = "window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; };"
+
+
+def handheld(browser, w, h, scale=3, url=None, tap_go=True, scheme='light'):
+    ctx = browser.new_context(color_scheme=scheme, viewport={'width': w, 'height': h}, device_scale_factor=scale, has_touch=True, is_mobile=True)
+    ctx.add_init_script(NO_LOCK)
+    ctx.add_init_script(OPENED)
+    pg = ctx.new_page()
+    logs = []
+    pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
+    pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
+    pg.goto('about:blank')
+    pg.goto(url or URL)
+    pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+    pg.wait_for_timeout(300)
+    if tap_go:
+        pg.tap('#go')
+        pg.wait_for_timeout(300)
+    return ctx, pg, logs
+
+
+def swipe(cdp, x0, y0, x1, y1, steps=8, second=False):
+    """One finger from (x0, y0) to (x1, y1), as real touch events. `second`: another finger touches while it is down."""
+    def send(kind, points):
+        cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(points)]})
+    send('touchStart', [(x0, y0)])
+    if second:
+        send('touchStart', [(x0, y0), (x0 + 80, y0 + 80)])
+        send('touchEnd', [(x0, y0)])
+    for n in range(1, steps + 1):
+        send('touchMove', [(x0 + (x1 - x0) * n / steps, y0 + (y1 - y0) * n / steps)])
+    send('touchEnd', [])
+
+
+# Turn until the ring of `part` is as near the middle of the screen as it gets and nothing covers it: where to tap, or null.
+FIND_RING = """(part) => {
+  if (!__pp.spots) return null;
+  let best = null;
+  for (let yaw = -90; yaw <= 90; yaw += 10) for (let pitch = -50; pitch <= 70; pitch += 10) {
+    __pp.look(yaw, pitch); __pp.step(1 / 60);
+    const m = __pp.spots().find((s) => s.part === part);
+    if (!m || document.elementFromPoint(m.x, m.y)?.id !== 'c') continue;
+    const d = Math.hypot(m.x - innerWidth / 2, m.y - innerHeight / 2);
+    if (!best || d < best.d) best = { x: m.x, y: m.y, yaw, pitch, d };
+  }
+  if (best) { __pp.look(best.yaw, best.pitch); __pp.step(1 / 60); }
+  return best;
+}"""
+# What a page on a phone shows: the controls under 44 px, what scrolls sideways, what sticks out of the window.
+FIT = """(() => {
+  const shown = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const inView = (r) => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+  const controls = [...document.querySelectorAll('button, [role=tab]')].filter((e) => shown(e) && inView(e.getBoundingClientRect()) && !e.matches('.book'));
+  const small = controls.filter((e) => { const r = e.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map((e) => (e.id || e.className || e.textContent) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height));
+  const out = controls.filter((e) => { const r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5 || r.top < -0.5 || r.bottom > innerHeight + 0.5; }).map((e) => e.id || e.className);
+  const sideways = [...document.querySelectorAll('#screens *, #shelf .open *, #cv-pane, .pane')].filter((e) => shown(e) && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1).map((e) => e.id || e.className);
+  return { n: controls.length, small, out, sideways, doc: document.documentElement.scrollWidth - innerWidth };
+})()"""
+# His head against the sheet, in px: the head's box, and whether all of it is in the window and clear of the sheet.
+HEAD = """(() => {
+  if (!__pp.headBox) return { box: null, ok: false };
+  const [l, t, r, b] = __pp.headBox();
+  const s = document.getElementById('about').getBoundingClientRect();
+  const inside = l >= -2 && t >= -2 && r <= innerWidth + 2 && b <= innerHeight + 2;
+  const clear = r <= s.left + 2 || l >= s.right - 2 || b <= s.top + 2 || t >= s.bottom - 2;
+  return { box: [l, t, r, b], sheet: [Math.round(s.left), Math.round(s.top)], ok: inside && clear };
+})()"""
+
+
+# The first view: the cover's title and the Projects ring on the screen, the camera button, and the horizon (a share of the height).
+FIRST_VIEW = """(() => {
+  const ring = (__pp.spots ? __pp.spots() : []).find((s) => s.part === 'books') ?? null;
+  const title = __pp.coverTitle ? __pp.coverTitle() : null;
+  const b = document.getElementById('cam').getBoundingClientRect();
+  const clear = (l, t, r, bt) => l >= 0 && t >= 0 && r <= innerWidth && bt <= innerHeight && (r <= b.left || l >= b.right || bt <= b.top || t >= b.bottom);
+  const { pitch } = __pp.info(), { fov } = __pp.view();
+  return { ring, title, ringClear: !!ring && clear(ring.x - 14, ring.y - 14, ring.x + 14, ring.y + 14), titleClear: !!title && clear(...title),
+    horizon: Math.round((0.5 + Math.tan(pitch * Math.PI / 180) / (2 * Math.tan(fov * Math.PI / 360))) * 100) / 100 };
+})()"""
+# The CV as text: how far it stands from the reader's sides and from the file's name, the least contrast of any text against what is painted under it, and where each date or place stands.
+CV_TEXT = """(() => {
+  const box = document.getElementById('cvbox'), t = document.querySelector('.cvtext');
+  if (!t || !t.getClientRects().length) return null;
+  const ctx = document.createElement('canvas').getContext('2d');
+  const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
+  const lum = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const under = (e) => { for (; e; e = e.parentElement) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3] === 255) return c; } return [255, 255, 255, 255]; };
+  let worst = 99, what = '';
+  for (const e of t.querySelectorAll('*')) {
+    if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    const a = lum(rgba(getComputedStyle(e).color)), b = lum(under(e)), r = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    if (r < worst) { worst = r; what = e.textContent.slice(0, 30); }
+  }
+  const words = [...t.querySelectorAll('h2, h3, h4, p, li')].map((e) => e.getBoundingClientRect());
+  const bx = box.getBoundingClientRect(), name = box.querySelector('.cvname').getBoundingClientRect();
+  const rows = [...t.querySelectorAll('.aside')].map((a) => {
+    const head = a.previousElementSibling.getBoundingClientRect(), r = a.getBoundingClientRect();
+    return r.top < head.bottom - 2 && r.left >= head.right - 1 ? 'beside' : r.top >= head.bottom - 2 ? 'under' : 'over';
+  });
+  return { left: Math.round(Math.min(...words.map((r) => r.left)) - bx.left), right: Math.round(bx.right - Math.max(...words.map((r) => r.right))),
+    name: Math.round(t.querySelector('h2').getBoundingClientRect().left - name.left), contrast: Math.round(worst * 100) / 100, what,
+    beside: rows.filter((r) => r === 'beside').length, under: rows.filter((r) => r === 'under').length, over: rows.filter((r) => r === 'over').length };
+})()"""
+FOREST_VIEWS = {'ahead': (0, -4), 'right window': (65, -6), 'roof': (0, 60), 'driver': (-60, -6)}
+
+
+def open_part(pg, part, off=0):
+    """Tap the ring of `part` (`off` px to its side) and wait for what it opens to get there. False if no ring was found."""
+    at = pg.evaluate(FIND_RING, part)
+    if not at:
+        return False
+    pg.touchscreen.tap(at['x'] + off, at['y'])
+    pg.wait_for_timeout(200)
+    return True
+
+
+def settled_page(pg):
+    pg.wait_for_function('__pp.page().shown', timeout=20000)
+    pg.wait_for_timeout(700)
+
+
+def phone_checks(browser):
+    def part(name, fn):
+        try:
+            fn()
+        except Exception as e:  # a build with no touch at all: the check fails, the rest still run
+            check(f'T26 {name}', False, str(e).splitlines()[0][:140])
+
+    def looking():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        cdp = ctx.new_cdp_session(pg)
+        card = pg.evaluate("document.getElementById('card').textContent")
+        check('T26 the card names no mouse, Esc or C key on a phone', not re.search(r'Esc|mouse|pointer|C switches', card), card.strip()[:120])
+        words = pg.evaluate("__pp.words ? __pp.words() : ''")
+        check('T26 the passenger visor says something true on a phone', words and not re.search('Esc|cursor', words), words)
+        a = info(pg)
+        swipe(cdp, 300, 300, 120, 300)
+        pg.wait_for_timeout(300)
+        b = info(pg)
+        check('T26 a finger dragged across turns the head', abs(b['yaw'] - a['yaw']) > 20, f"yaw {a['yaw']} to {b['yaw']}")
+        check('T26 the scene follows the finger (dragged left, she looks right)', b['yaw'] - a['yaw'] > 20, f"yaw {a['yaw']} to {b['yaw']}")
+        swipe(cdp, 200, 300, 200, 480)
+        pg.wait_for_timeout(300)
+        check('T26 dragged down, she looks up', info(pg)['pitch'] - b['pitch'] > 20, f"pitch {b['pitch']} to {info(pg)['pitch']}")
+        at = pg.evaluate(FIND_RING, 'driver')
+        swipe(cdp, at['x'], at['y'], at['x'] + 30, at['y'], steps=3)
+        pg.wait_for_timeout(300)
+        check('T26 a small drag on him turns and opens nothing', pg.evaluate('__pp.page().screen') is None and info(pg)['yaw'] < at['yaw'] - 1, f"{pg.evaluate('__pp.page().screen')}, yaw {at['yaw']} to {info(pg)['yaw']}")
+        at = pg.evaluate(FIND_RING, 'driver')
+        swipe(cdp, at['x'], at['y'], at['x'], at['y'], second=True)
+        pg.wait_for_timeout(300)
+        check('T26 two fingers are never a tap', pg.evaluate('__pp.page().screen') is None)
+        pg.evaluate('__pp.look(0, 40); __pp.step(1/60)')
+        a = info(pg)
+        pg.touchscreen.tap(60, 420)
+        swipe(cdp, 300, 420, 304, 423, steps=2)
+        pg.wait_for_timeout(300)
+        b = info(pg)
+        check('T26 a tap, and a finger that shakes a little, never turn the head', (a['yaw'], a['pitch']) == (b['yaw'], b['pitch']), f"{a['yaw']},{a['pitch']} to {b['yaw']},{b['pitch']}")
+        rings = pg.evaluate("(() => { __pp.look(0, -10); __pp.step(1/60); return [...document.querySelectorAll('#spots i:not([hidden])')].map((i) => i.getBoundingClientRect().width); })()")
+        check('T26 rings show what can be tapped', len(rings) >= 2 and min(rings) >= 20, str(rings))
+        css = pg.evaluate("getComputedStyle(document.getElementById('c')).touchAction")
+        check('T26 the browser takes no drag or pinch on the scene for itself', css == 'none', css)
+        check('T26 no console errors while looking about', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    def reaching():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        screens = {'driver': 'about', 'books': 'projects', 'cv': 'cv'}
+        for spot, screen in screens.items():
+            found = open_part(pg, spot, off=18)
+            got = pg.evaluate('__pp.page().screen')
+            check(f'T26 a tap beside the ring of {spot} opens its page', found and got == screen, f'ring {found}, page {got}')
+            if got:
+                settled_page(pg)
+                hidden = pg.evaluate("document.querySelectorAll('#spots i:not([hidden])').length")
+                check(f'T26 no ring shows over the {screen} page', hidden == 0, str(hidden))
+                if got == 'projects':
+                    before = pg.evaluate('__pp.page().shelf')
+                    swipe(ctx.new_cdp_session(pg), 340, 330, 60, 330)
+                    pg.wait_for_timeout(900)
+                    after, book = pg.evaluate('__pp.page().shelf'), pg.evaluate('__pp.page().book')
+                    check('T26 a swipe moves along the shelf and opens nothing', after != before and book is None, f'{before} to {after}, book {book}')
+                pg.tap({'about': '#ab-close', 'projects': '#sh-close', 'cv': '#cv-close'}[screen])
+                pg.wait_for_function('__pp.page().screen === null', timeout=20000)
+                pg.wait_for_timeout(900)
+        for spot, key in (('glovebox', 'glove'), ('visor', 'visor'), ('crank', 'window')):
+            found = open_part(pg, spot, off=18)
+            pg.evaluate('__pp.step(3)')
+            check(f'T26 a tap beside the ring of the {spot} works it', found and info(pg)[key] > 0.8, f"ring {found}, {key} {info(pg)[key]}")
+        for link in ('linkedin', 'github', 'youtube'):
+            pg.wait_for_timeout(600)
+            found = open_part(pg, f'link-{link}')
+            opened = pg.evaluate('window.__opened.slice()')
+            check(f'T26 a tap on the {link} ring opens it', found and opened and link in opened[-1], f'ring {found}, {opened[-1:]}')
+        found = open_part(pg, 'switch', off=18)
+        check('T26 a tap beside the ring of the switch goes behind the car', found and info(pg)['mode'] == 'chase', f"ring {found}, {info(pg)['mode']}")
+        pg.tap('#cam')
+        pg.wait_for_timeout(500)
+        check('T26 the button brings her back, looking', info(pg)['mode'] == 'fp' and info(pg)['looking'] == 'drag', f"{info(pg)['mode']} {info(pg)['looking']}")
+        check('T26 no console errors while tapping', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    def back():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        url = pg.url
+
+        def go_back(want):
+            pg.go_back()
+            pg.wait_for_timeout(1200)
+            got = pg.evaluate('[__pp.page().screen, __pp.page().book]') if pg.url == url else ['left the site', pg.url]
+            check(f'T26 the phone\'s Back: {want[0]}', got == want[1], str(got))
+
+        open_part(pg, 'driver')
+        settled_page(pg)
+        go_back(['leaves his page', [None, None]])
+        pg.wait_for_timeout(900)
+        open_part(pg, 'books')
+        settled_page(pg)
+        pg.tap('.book[aria-current="true"]')
+        pg.wait_for_timeout(800)
+        book = pg.evaluate('__pp.page().book')
+        go_back(['shuts the open book, and the shelf stays', ['projects', None]])
+        check('T26 a tap on a book opens it', book is not None, str(book))
+        go_back(['leaves the shelf', [None, None]])
+        pg.wait_for_timeout(900)
+        open_part(pg, 'cv')
+        settled_page(pg)
+        pg.tap('#cv-close')
+        pg.wait_for_timeout(1200)
+        state = pg.evaluate('history.state')
+        check('T26 a page shut by its own button leaves nothing for Back to do', state is None and pg.url == url, str(state))
+        check('T26 no console errors with Back', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    def pages(w, h, scale):
+        ctx, pg, logs = handheld(browser, w, h, scale)
+        tag = f'{w}x{h}'
+
+        def fits(what):
+            f = pg.evaluate(FIT)
+            check(f'T26 {tag} {what}: every control is 44 px or more and on the screen, nothing scrolls sideways',
+                  f['n'] > 0 and not f['small'] and not f['out'] and not f['sideways'] and f['doc'] <= 0, str(f))
+
+        def shut(button):
+            pg.tap(button)
+            pg.wait_for_function('__pp.page().screen === null', timeout=20000)
+            pg.wait_for_timeout(900)
+
+        fits('in the car')
+        check(f'T26 {tag} driver: found by its ring', open_part(pg, 'driver'))
+        settled_page(pg)
+        for tab in ('about', 'timeline'):
+            if tab == 'timeline':
+                pg.tap('#tab-timeline')
+                pg.wait_for_timeout(1500)
+            head = pg.evaluate(HEAD)
+            check(f'T26 {tag} {tab}: his whole head shows beside or above the page', head['ok'], str(head))
+            fits(tab)
+        shut('#ab-close')
+        open_part(pg, 'books')
+        settled_page(pg)
+        hint = pg.evaluate("document.querySelector('#shelf .pill.keys').innerText")
+        check(f'T26 {tag} shelf: it asks for a tap and names no key', hint.strip() == 'Tap a book to open it', repr(hint))
+        fits('shelf')
+        pg.tap('.book[aria-current="true"]')
+        pg.wait_for_timeout(800)
+        fits('open book')
+        # Set to the screen's width under 900 px or upright; on anything wider and lower it leaves room for an arrow at each side.
+        gaps = pg.evaluate("(() => { const r = document.querySelector('#shelf .open').getBoundingClientRect(); return [Math.round(r.left), Math.round(innerWidth - r.right)]; })()")
+        most = 8 if w < 900 or w / h <= 1.25 else 130
+        check(f'T26 {tag} open book: it fills the width there is', gaps[0] == gaps[1] and gaps[0] <= most, str(gaps))
+        pg.tap('#sh-close')  # back to the shelf
+        pg.wait_for_timeout(900)
+        shut('#sh-close')
+        open_part(pg, 'cv')
+        settled_page(pg)
+        size = pg.evaluate("""(() => { const t = document.querySelector('.cvtext');
+          if (t && t.getClientRects().length) return parseFloat(getComputedStyle(t).fontSize);
+          const i = document.querySelector('.cvpage img').getBoundingClientRect(); return 10 * i.width / 612; })()""")  # the PDF's 10 pt body on its 612 pt page
+        check(f'T26 {tag} CV: the body text is 12 px or more without zooming', size >= 12, f'{size:.1f} px')
+        fits('CV')
+        check(f'T26 {tag} no console errors', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    def turning():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        open_part(pg, 'driver')
+        settled_page(pg)
+        for w, h in ((844, 390), (390, 844)):
+            pg.set_viewport_size({'width': w, 'height': h})
+            pg.wait_for_timeout(1800)
+            head = pg.evaluate(HEAD)
+            shown = pg.evaluate('__pp.page().screen === "about" && __pp.page().shown')
+            check(f'T26 turned to {w}x{h}, his page stays open and his head in sight', shown and head['ok'], str(head))
+        pg.tap('#ab-close')
+        pg.wait_for_function('__pp.page().screen === null', timeout=20000)
+        check('T26 no console errors when turned', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    def edges():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        ctx.new_cdp_session(pg).send('Emulation.setSafeAreaInsetsOverride', {'insets': {'top': 47, 'bottom': 34}})
+        pg.wait_for_timeout(500)
+        def clear(what, sel):
+            r = pg.evaluate("(s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; })", sel)
+            check(f'T26 {what} clears a 47 px notch and a 34 px home bar', r and all(t >= 47 and b <= 844 - 34 for t, b in r), str(r))
+        clear('the camera button', '#cam')
+        open_part(pg, 'driver')
+        settled_page(pg)
+        clear('his page', '#about')
+        pg.tap('#ab-close')
+        pg.wait_for_timeout(1500)
+        open_part(pg, 'books')
+        settled_page(pg)
+        clear('the shelf\'s controls', '#sh-close, #shelf .pill')
+        pg.tap('#sh-close')
+        pg.wait_for_timeout(1500)
+        open_part(pg, 'cv')
+        settled_page(pg)
+        clear('the CV', '#cvbox')
+        ctx.close()
+
+    def forest():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        n = pg.evaluate('__pp.needles ? __pp.needles() : {}')
+        check('T26 on a phone every kind of pine near the car has needle tufts', n and min(n.get(k, 0) for k in ('tall', 'mid', 'young')) > 500, str(n))
+        pg.evaluate('__pp.freeze(true)')
+        for name, (yaw, pitch) in FOREST_VIEWS.items():
+            # the most of 40 places along the road, about 10 m apart
+            tris = pg.evaluate(f'(() => {{ __pp.look({yaw}, {pitch}); let most = 0; for (let i = 0; i < 40; i++) {{ __pp.step(0.5); most = Math.max(most, __pp.info().viewTriangles); }} return most; }})()')
+            check(f'T26 the phone forest stays near 3 million triangles, {name}', tris <= 3.1e6, f'{tris / 1e6:.2f} million')
+        check('T26 no console errors with the phone forest', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+    def first_view(w, h, scale):
+        ctx, pg, logs = handheld(browser, w, h, scale)
+        v = pg.evaluate(FIRST_VIEW)
+        check(f'T26 {w}x{h} first view: the Projects ring shows, clear of the button', v['ringClear'], str(v['ring']))
+        check(f'T26 {w}x{h} first view: the title on the cover shows, clear of the button', v['titleClear'], str(v['title']))
+        check(f'T26 {w}x{h} first view: the road is still well in view', 0.2 <= v['horizon'] <= 0.55, str(v['horizon']))
+        card = pg.evaluate("document.getElementById('card-p').textContent")
+        check(f'T26 {w}x{h} the card says where he sits', re.search(r'Vatsal.*on your left', card), card)
+        pg.evaluate(f'__pp.look(0, {pg.evaluate("__pp.info().pitch")}); __pp.step(1/60)')
+        cdp = ctx.new_cdp_session(pg)
+        seen = []
+        for _ in range(12):  # dragged toward him until the view stops turning
+            swipe(cdp, w * 0.3, h * 0.45, w * 0.3 + 60, h * 0.45)
+            pg.wait_for_timeout(150)
+            m = pg.evaluate("(__pp.spots ? __pp.spots() : []).find((s) => s.part === 'driver') ?? null")
+            seen.append((info(pg)['yaw'], m and round(m['x'] / w, 2)))
+        check(f'T26 {w}x{h} dragging left brings his ring clearly on screen', any(x and 0.2 <= x <= 0.8 for _, x in seen), str(seen[-5:]))
+        ring, chin = pg.evaluate("[(__pp.spots ? __pp.spots() : []).find((s) => s.part === 'driver') ?? null, __pp.headBox ? __pp.headBox() : null]")
+        check(f'T26 {w}x{h} his ring is on his body, under his head', ring and chin and chin[0] <= ring['x'] <= chin[2] and ring['y'] > chin[3], str([ring, chin]))
+        ctx.close()
+
+    def paper(w, h, scale, scheme):
+        ctx, pg, logs = handheld(browser, w, h, scale, scheme=scheme)
+        open_part(pg, 'cv')
+        settled_page(pg)
+        v = pg.evaluate(CV_TEXT)
+        tag = f'T26 {w}x{h} {scheme} CV as text'
+        check(f'{tag}: 16 px or more at each side, the name under the file name', v and v['left'] >= 16 and v['right'] >= 16 and abs(v['name']) <= 1, str(v and [v['left'], v['right'], v['name']]))
+        check(f'{tag}: every text is 4.5:1 or better on its ground', v and v['contrast'] >= 4.5, str(v and [v['contrast'], v['what']]))
+        where = str(v and {k: v[k] for k in ('beside', 'under', 'over')})
+        if w >= 600:
+            check(f'{tag}: each date or place stands beside its title', v and v['beside'] > 8 and v['under'] == 0 and v['over'] == 0, where)
+        else:
+            check(f'{tag}: each date or place stands beside its title or under it', v and v['over'] == 0 and v['beside'] + v['under'] > 8 and v['beside'] > 0, where)
+        ctx.close()
+
+    def reloaded():
+        # The entry of an open page outlives a reload (and a tab the phone threw away and brought back); the page does not.
+        ctx, pg, logs = handheld(browser, 390, 844)
+        open_part(pg, 'driver')
+        settled_page(pg)
+        pg.reload()
+        pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+        pg.wait_for_timeout(600)
+        check('T26 after a reload with a page open, nothing is left for Back to do', pg.evaluate('history.state') is None, str(pg.evaluate('history.state')))
+        pg.tap('#go')
+        pg.wait_for_timeout(300)
+        open_part(pg, 'driver')
+        settled_page(pg)
+        pg.go_back()
+        pg.wait_for_timeout(1200)
+        check('T26 after a reload, one Back leaves the next page opened', pg.evaluate('__pp.page().screen') is None, str(pg.evaluate('__pp.page().screen')))
+        ctx.close()
+
+    def side_notch():
+        # The widest phones on their side: a notch 62 px deep at either end, and 900 px of width or more.
+        sides = "(s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })"
+        for w, h in ((932, 430), (844, 390)):
+            ctx, pg, logs = handheld(browser, w, h)
+            ctx.new_cdp_session(pg).send('Emulation.setSafeAreaInsetsOverride', {'insets': {'left': 62, 'right': 62, 'bottom': 21}})
+            pg.wait_for_timeout(500)
+
+            def clear(what, sel):
+                r = pg.evaluate(sides, sel)
+                check(f'T26 {w}x{h} {what}: clear of a 62 px notch at either end', r and all(a >= 62 and b <= w - 62 for a, b in r), str(r))
+            clear('the camera button', '#cam')
+            open_part(pg, 'driver')
+            settled_page(pg)
+            r = pg.evaluate(sides, '#about')
+            check(f'T26 {w}x{h} his page: clear of a 62 px notch', r and r[0][1] <= w - 62, str(r))
+            pg.tap('#ab-close')
+            pg.wait_for_timeout(1500)
+            open_part(pg, 'books')
+            settled_page(pg)
+            clear('the shelf', '#sh-prev, #sh-next, #sh-close, #shelf .pill')
+            pg.tap('.book[aria-current="true"]')
+            pg.wait_for_timeout(900)
+            clear('an open book', '#shelf .open, #sh-prev, #sh-next, #sh-close')
+            over = pg.evaluate("(() => { const o = document.querySelector('#shelf .open').getBoundingClientRect(); return ['sh-prev', 'sh-next'].filter((i) => { const r = document.getElementById(i).getBoundingClientRect(); return r.left < o.right && r.right > o.left && r.top < o.bottom && r.bottom > o.top; }); })()")
+            check(f'T26 {w}x{h} the arrows do not cover the open book', over == [], str(over))
+            pg.tap('#sh-close')
+            pg.wait_for_timeout(900)
+            if pg.evaluate('__pp.page().screen'):
+                pg.tap('#sh-close')
+            pg.wait_for_timeout(1500)
+            open_part(pg, 'cv')
+            settled_page(pg)
+            clear('the CV', '#cvbox')
+            ctx.close()
+
+    def mixed():
+        # A finger on a laptop's touch screen, and a mouse on a tablet: the shot of his face goes with the shape of the page, not with the last pointer.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        ask_driver(pg, 1440, 900)
+        settled_page(pg)
+        pg.click('#tab-timeline')
+        pg.wait_for_timeout(1500)
+        want = info(pg)
+        pg.click('#tab-about')
+        pg.wait_for_timeout(1500)
+        box = pg.locator('#tab-timeline').bounding_box()
+        cdp = ctx.new_cdp_session(pg)
+        at = [{'x': box['x'] + box['width'] / 2, 'y': box['y'] + box['height'] / 2}]
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': at})
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        pg.wait_for_timeout(1500)
+        got = info(pg)
+        tab = pg.evaluate('document.querySelector("#screens [role=tab][aria-selected=true]").id')
+        near = max(abs(got[k] - want[k]) for k in ('yaw', 'pitch'))
+        check('T26 a finger on a laptop gets the Timeline shot a mouse gets', tab == 'tab-timeline' and near < 1, f"{tab}, {got['yaw']},{got['pitch']} against {want['yaw']},{want['pitch']}")
+        ctx.close()
+        ctx, pg, logs = handheld(browser, 1024, 768, 2)
+        open_part(pg, 'driver')
+        settled_page(pg)
+        for tab in ('timeline', 'about'):
+            pg.click(f'#tab-{tab}')
+            pg.wait_for_timeout(1500)
+            head = pg.evaluate(HEAD)
+            check(f'T26 a mouse on a tablet, {tab}: his whole head shows', head['ok'], str(head))
+        ctx.close()
+
+    def cv_links():
+        ctx, pg, logs = handheld(browser, 360, 740)
+        open_part(pg, 'cv')
+        settled_page(pg)
+        pg.evaluate("[...document.querySelectorAll('.cvtext a')].at(-1).focus()")
+        pg.keyboard.press('Tab')
+        on = pg.evaluate("(() => { const e = document.activeElement; return [e.id, e.getClientRects().length > 0, e.closest('.cvtext') !== null]; })()")
+        check('T26 Tab goes on from the last link of the CV as text', on[1] and not on[2], str(on))
+        pg.tap('#cv-swap')
+        pg.wait_for_timeout(400)
+        short = pg.evaluate("""[...document.querySelectorAll('.cvlink')].filter((a) => { const r = a.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+          return [[0, -21.5], [0, 21.5], [-21.5, 0], [21.5, 0]].some(([i, j]) => document.elementFromPoint(x + i, y + j) !== a); }).length""")
+        n = pg.evaluate("document.querySelectorAll('.cvlink').length")
+        check("T26 each link on the CV's picture takes a tap 44 px across", n == 2 and short == 0, f'{short} of {n} smaller')
+        ctx.close()
+
+    def hidden_early():
+        # The tab is left and come back to while the scene is still being made ready: one loop draws, not two.
+        away = """new MutationObserver((_, me) => {
+          if (document.getElementById('go')?.textContent !== 'Getting ready') return;
+          me.disconnect();
+          const set = (h) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); };
+          set(true); set(false); window.__left = true;
+        }).observe(document, { subtree: true, childList: true, characterData: true });"""
+        ctx, pg, logs = fresh(browser, 900, 600, init=away)
+        got = pg.evaluate("""new Promise((done) => { let n = 0, from; const tick = () => { if (n === 0) from = __pp.frames(); if (n++ === 40) done([window.__left === true, (__pp.frames() - from) / 40]); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })""")
+        check('T26 a tab left while it loads draws each frame once', got[0] and 0.9 < got[1] < 1.1, str(got))
+        ctx.close()
+
+    def saving():
+        ctx, pg, logs = handheld(browser, 390, 844)
+        q = pg.evaluate('__pp.quality ? __pp.quality() : {}')
+        check('T26 a phone draws the lighter profile', q.get('ao') is False and q.get('forest') == 'middle' and q.get('shadowMap') == 2048, str(q))
+        hide = "(h) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }"
+        pg.evaluate(hide, True)
+        a = pg.evaluate('__pp.frames()')
+        pg.wait_for_timeout(600)
+        b = pg.evaluate('__pp.frames()')
+        pg.evaluate(hide, False)
+        pg.wait_for_timeout(600)
+        c = pg.evaluate('__pp.frames()')
+        check('T26 nothing is drawn while the tab is hidden, and it goes on after', b == a and c > b + 5, f'{a}, {b}, {c}')
+        ctx.close()
+        ctx, pg, logs = handheld(browser, 390, 844, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+        check('T26 ?style= still forces a look on a phone', pg.evaluate('__pp.style') == 'toon')
+        ctx.close()
+        ctx, pg, logs = fresh(browser, 1440, 900)
+        q = pg.evaluate('__pp.quality ? __pp.quality() : {}')
+        check('T26 at a desk the profile is the one the page always drew', (q.get('pixelRatio'), q.get('shadowMap'), q.get('mirrorScale'), q.get('ao'), q.get('forest')) == (1.5, 4096, 1, True, 'full'), str(q))
+        rings = pg.evaluate("document.querySelectorAll('#spots i:not([hidden])').length")
+        words = pg.evaluate("__pp.words ? __pp.words() : ''")
+        check('T26 at a desk: no rings, and the visor\'s words are as they were', rings == 0 and words == 'To get your cursor back, press Esc', f'{rings}, {words}')
+        ctx.close()
+
+    part('looking about', looking)
+    part('reaching every part', reaching)
+    part('Back', back)
+    for w, h, scale in PHONES:
+        part(f'pages at {w}x{h}', lambda: pages(w, h, scale))
+    part('turning the phone', turning)
+    part('safe areas', edges)
+    part('the forest', forest)
+    for w, h, scale in (*PHONES[:2], (768, 1024, 2)):
+        part(f'the first view at {w}x{h}', lambda: first_view(w, h, scale))
+    for w, h, scale in ((390, 844, 3), (768, 1024, 2)):
+        for scheme in ('light', 'dark'):
+            part(f'the CV as text at {w}x{h} {scheme}', lambda: paper(w, h, scale, scheme))
+    part('battery', saving)
+    part('Back after a reload', reloaded)
+    part('a notch at the side', side_notch)
+    part('a finger on a laptop, a mouse on a tablet', mixed)
+    part('the links of the CV', cv_links)
+    part('a tab left while it loads', hidden_early)
 
 
 def run(p):
@@ -3036,15 +3569,20 @@ def run(p):
             usual, full = (im.tobytes() for im in shots)
             w, h = shots[0].size
             red = {i // 3 for i in range(0, len(full), 3) if full[i] > 150 and full[i + 1] < 70 and full[i + 2] < 70}
-            edge = {j for i in red for j in (i - 2, i - 1, i + 1, i + 2, i - w, i + w, i - 2 * w, i + 2 * w) if 0 <= j < w * h and max(full[j * 3:j * 3 + 3]) < 70}
+            edge = {y * w + x for i in red for dx, dy in ((-2, 0), (-1, 0), (1, 0), (2, 0), (0, -1), (0, 1), (0, -2), (0, 2))
+                    for x, y in ((i % w + dx, i // w + dy),) if 0 <= x < w and 0 <= y < h and max(full[(y * w + x) * 3:(y * w + x) * 3 + 3]) < 70}  # never round the picture's side to the next row
             changed = {i // 3 for i in range(0, len(full), 3) if max(abs(full[i + k] - usual[i + k]) for k in range(3)) > 24}
             beside, lost, thinned = beside + len(edge), lost + len(edge & changed), thinned + len(changed - edge)
             if spot == 0:
                 shots[0].save(os.path.join(SHOTS, 't25-toon.png'))
-        check('T25 toon look: the car keeps its outline in front of needles and plants (under 0.5% of it is thinned)', beside > 500 and lost < beside * 0.005, f'{lost} of {beside} pixels of its line')
+        # The two pictures of a still frame are the same to the pixel: 0 at 70 spots of the road, and 7 or more in any six with the line of the surface behind.
+        check('T25 toon look: the car keeps its outline in front of needles and plants (at most 2 pixels of it are thinned)', beside > 500 and lost <= 2, f'{lost} of {beside} pixels of its line')
         check('T25 toon look: the outline is thinned on the needles and plants themselves', thinned > 20000, f'{thinned} pixels')
         check('T25 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
+
+    if wants('T26'):
+        phone_checks(browser)
 
     browser.close()
 

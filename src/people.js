@@ -214,7 +214,7 @@ export function buildDriver(body, interior) {
     const [ty, tp] = targets[state.target];
     state.yaw = damp(state.yaw, ty, 7, dt);
     state.pitch = damp(state.pitch, tp, 7, dt);
-    p.turnHead(state.yaw, state.pitch, 0.4, deg(-3)); // a loose tilt of the head
+    pose([state.yaw, state.pitch]); // a loose tilt of the head
     // The wheel turns clockwise (- about its own z, which faces him) to steer to the right; his left hand goes with it.
     interior.wheel.rotation.z = -steer;
     readWheel();
@@ -228,7 +228,19 @@ export function buildDriver(body, interior) {
   }
   // The camera pod shines while the page is open.
   const shine = (on) => { podMat.emissiveIntensity = on ? 1.6 : 0; };
-  return { person: p, update, state, faceYou, hits, face, shine, feetGap, gripSlip, handMoved, handAngle };
+  // The box round his head and hair as drawn, in the world (for fitting it into the room beside a page on a phone). `toYou`:
+  // the box as it will be once he has turned to her, whichever way he is looking now.
+  const pose = ([yaw, pitch]) => p.turnHead(yaw, pitch, 0.4, deg(-3));
+  function headBox(toYou = false, target = new THREE.Box3()) {
+    if (toYou) pose(targets.you);
+    body.updateWorldMatrix(true, true);
+    target.makeEmpty();
+    p.head.traverse((o) => { if (o.isMesh && !hits.includes(o)) target.expandByObject(o); });
+    if (toYou) pose([state.yaw, state.pitch]);
+    return target;
+  }
+
+  return { person: p, update, state, faceYou, hits, face, headBox, shine, feetGap, gripSlip, handMoved, handAngle };
 }
 
 // ---- The passenger: relaxed, a pile of books on her lap; her head follows the player's look. ----
@@ -553,5 +565,10 @@ export function buildPassenger(body) {
     meshes.forEach((m, i) => { m.material.side = sides[i]; });
     return { sink, float };
   }
-  return { person: p, update, amp: () => amp, book, handsOnBooks, gripFit, pileFit, titleView, seatX: x0, hits: [hit], lift, spot, lifted: () => lifted, reach: () => reach };
+  // Where the ring that asks for a tap stands on a phone (src/look.js): on the top cover, on the near side of its title.
+  const mark = (target) => {
+    plaque.updateWorldMatrix(true, false);
+    return plaque.localToWorld(target.set(0, -0.045, 0));
+  };
+  return { person: p, update, mark, amp: () => amp, book, handsOnBooks, gripFit, pileFit, titleView, seatX: x0, hits: [hit], lift, spot, lifted: () => lifted, reach: () => reach };
 }

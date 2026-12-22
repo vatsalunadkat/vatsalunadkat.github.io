@@ -1,17 +1,22 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { QUALITY } from './quality.js';
 
 // ---- The look, from the page's ?style= setting (a preview switch while the owner chooses).
 // smooth: rounder shapes with several times the polygons, smooth shading, ambient occlusion
-// (the default, the owner's choice). low: flat-shaded low poly. toon: cel shading with
+// (the default, the owner's choice; src/quality.js names it for each kind of machine). low: flat-shaded low poly. toon: cel shading with
 // outlines. paint: an oil-paint filter over the low-poly scene.
 export const STYLE = (() => {
   const s = new URLSearchParams(globalThis.location?.search ?? '').get('style'); // no page in the node tests
-  return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : 'smooth';
+  return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : QUALITY.style;
 })();
 export const SMOOTH = STYLE === 'smooth';
 export const TOON = STYLE === 'toon';
+// The smooth look's forest has six times the triangles of the plain one. `full` is that forest. `middle` is the plain one's
+// shapes with needles and twigs on the trees near the car, for a machine that cannot draw the full one (src/quality.js).
+export const DENSE = SMOOTH && QUALITY.forest === 'full';
+export const MIDDLE = SMOOTH && QUALITY.forest === 'middle';
 // Flat facets in low poly and under the paint filter; smooth normals otherwise.
 export const FLAT = STYLE === 'low' || STYLE === 'paint';
 // A segment count, raised for the smooth look.

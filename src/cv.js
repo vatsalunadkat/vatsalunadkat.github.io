@@ -1,4 +1,5 @@
 import { CV } from './cv.data.js';
+import { COARSE } from './quality.js';
 
 // The CV reader: it opens from the paper folder on the dash. A toolbar (the file name, the page count, zoom out and in, Download, close) above the pages as
 // pictures, with the text of each page behind them for screen readers. src/look.js decides when it opens; this file builds it and runs its keys, focus and zoom.
@@ -15,6 +16,45 @@ export const pageAt = (tops, mid) => Math.max(1, tops.filter((t) => t <= mid).le
 export const linkOk = (l) => /^(https?:|mailto:)/i.test(l.uri);
 export const linkBox = (l) => `left:${(l.x * 100).toFixed(2)}%;top:${(l.y * 100).toFixed(2)}%;width:${(l.w * 100).toFixed(2)}%;height:${(l.h * 100).toFixed(2)}%`;
 export const linkName = (l) => (/^mailto:/i.test(l.uri) ? 'Email' : l.uri.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''));
+
+// A page of the CV is too small to read on a phone held upright, however it is scrolled: under this width the text is set out
+// to the screen instead, and the picture is one button away.
+const READABLE = 800; // px of reader
+// A line of text with the PDF's links in it made links.
+function linked(text, links) {
+  const found = links.map((l) => ({ l, i: text.indexOf(linkName(l)) })).filter((f) => f.i >= 0).sort((a, b) => a.i - b.i);
+  const out = [];
+  let from = 0;
+  for (const { l, i } of found) {
+    out.push(text.slice(from, i), h('a', { href: l.uri, target: '_blank', rel: 'noopener noreferrer' }, linkName(l)));
+    from = i + linkName(l).length;
+  }
+  out.push(text.slice(from));
+  return out;
+}
+// The blocks tools/cv.py read off the page, as headings, rows and lists.
+function setText(p) {
+  const out = h('div', { class: 'cvtext' });
+  const links = (p.links ?? []).filter(linkOk);
+  let list = null;
+  for (const [kind, text, aside] of p.blocks ?? []) {
+    if (kind === 'li') {
+      if (!list) out.append(list = h('ul'));
+      list.append(h('li', {}, ...linked(text, links)));
+      continue;
+    }
+    list = null;
+    if (kind === 'p' && text.includes(' | ')) { // the line of places to find him: each its own item, so that none is split
+      out.append(h('p', { class: 'contact' }, ...text.split(' | ').map((t) => h('span', {}, ...linked(t, links)))));
+      continue;
+    }
+    const tag = { h1: 'h2', h2: 'h3', title: 'h4' }[kind] ?? 'p';
+    const head = h(tag, { class: kind }, ...linked(text, links));
+    // A date or place stands at the right of its line where there is room, and under it where there is not.
+    out.append(aside ? h('div', { class: `row ${kind}` }, head, h('p', { class: 'aside' }, aside)) : head);
+  }
+  return out;
+}
 
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -45,6 +85,25 @@ export function buildCv({ root, onClose }) {
     h('img', { src: p.src, alt: '', width: p.w, height: p.h, loading: 'lazy', decoding: 'async' }),
     ...(p.links ?? []).filter(linkOk).map((l) => h('a', { class: 'cvlink', href: l.uri, target: '_blank', rel: 'noopener noreferrer', 'aria-label': linkName(l), style: linkBox(l) })),
     h('p', { class: 'sr' }, `Page ${i + 1}. ${p.text}`))));
+  // On a phone or a tablet: the same CV as text, and a button to go between it and the pages.
+  let asText = false;
+  let chosen = false; // whether the visitor has asked for one of them
+  let swap = null;
+  if (COARSE) {
+    pane.append(...CV.pages.map(setText));
+    swap = h('button', { id: 'cv-swap', class: 'btn plain', type: 'button' });
+    swap.addEventListener('click', () => { chosen = true; view(!asText); pane.scrollTo(0, 0); });
+    download.before(swap);
+    status.hidden = CV.pages.length === 1; // "Page 1 of 1" would only take the room the file's name needs
+  }
+  function view(text) {
+    asText = text;
+    box.classList.toggle('as-text', text);
+    if (swap) swap.textContent = text ? 'Show page' : 'Show text';
+    if (!text) names();
+  }
+  const fit = () => { if (COARSE && shown && !chosen) view(box.clientWidth < READABLE); };
+  addEventListener('resize', fit);
 
   // The toolbar names the page that is on screen.
   const pageEls = [...pane.querySelectorAll('.cvpage')];
@@ -71,7 +130,7 @@ export function buildCv({ root, onClose }) {
   zoom(0);
 
   function focusable() {
-    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled);
+    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled && e.getClientRects().length);
   }
   function key(e) {
     if (!shown) return;
@@ -99,6 +158,7 @@ export function buildCv({ root, onClose }) {
     pane.scrollTo(0, 0);
     root.hidden = false;
     names();
+    fit();
     document.body.classList.add('screen-open');
     pane.focus({ preventScroll: true });
   }

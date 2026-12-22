@@ -87,6 +87,13 @@ ok(uris.length === 2 && uris.every((u) => LINKS.test(u)), `the link boxes in the
 ok(!/placeholder/i.test(CV.pages.map((p) => p.text).join(' ')), 'it does not say it is the placeholder');
 ok(!JSON.stringify(CV).includes('\u2014'), 'no em dash in the text');
 
+// The text a phone shows is the whole CV: every word of the page, as often as the page has it, and a date only beside a line that can show one.
+const wordsOf = (t) => t.replaceAll('\u2022', ' ').split(/\s+/).filter(Boolean).sort().join(' ');
+for (const [i, p] of CV.pages.entries()) {
+  ok(wordsOf(p.blocks.map((b) => b.slice(1).join(' ')).join(' ')) === wordsOf(p.text), `page ${i + 1}: the blocks hold every word of the page`);
+  ok(p.blocks.every((b) => b.length === 2 || (b.length === 3 && b[0] !== 'li')), `page ${i + 1}: every block has a shape the reader draws`);
+}
+
 // The zoom: fit the width, then in steps; the buttons stop at both ends; the label says what it is.
 ok(ZOOMS[0] === 1 && ZOOMS.every((z, i) => i === 0 || z > ZOOMS[i - 1]), `the steps start at fit width and grow: ${ZOOMS}`);
 ok(zoomLabel(1) === 'Fit width' && zoomLabel(1.5) === '150%' && zoomLabel(1.25) === '125%', 'the label: Fit width, then the percentage');

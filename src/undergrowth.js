@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, SMOOTH } from './util.js';
+import { rng, DENSE as SMOOTH } from './util.js'; // SMOOTH here: the forest of the smooth look
 import { colourFaces, pad, assemble, fineParts, leaf, twig } from './foliage.js';
 
 // What grows on the forest floor: bilberry heath with tufts of grass, ferns, and tussocks of grass. Each kind is
