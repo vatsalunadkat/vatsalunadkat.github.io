@@ -377,12 +377,23 @@ async function run(renderer) {
     }
     return changed;
   }
-  const plainShadow = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshDepthMaterial({ side: THREE.BackSide, map: new THREE.Texture() }));
+  // Stand-ins for the meshes that share three's own depth material in the shadow pass, one of them for those in many copies.
+  const plainShadow = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshDepthMaterial({ side: THREE.BackSide }));
+  const plainShadows = new THREE.InstancedMesh(plainShadow.geometry, plainShadow.material, 1);
+  const noPicture = new THREE.Texture();
   // The shaders of what is in `holder`, compiled off the main thread before it is first drawn: for a buffer, as the
   // mirrors and the screen effects draw, and for the screen.
   async function compiled(holder) {
     const casting = [];
-    holder.traverse((o) => { if (o.customDepthMaterial) casting.push([o, o.material]); });
+    let copies = false;
+    holder.traverse((o) => {
+      if (o.customDepthMaterial) casting.push([o, o.material]);
+      else if (o.isInstancedMesh && o.castShadow) copies = true;
+    });
+    // That shared material's shader is made for the first mesh it draws, with a picture or without, and kept for the rest.
+    let first = null;
+    scene.traverse((o) => { if (!first && o.isMesh && o.castShadow && !o.customDepthMaterial) first = o; });
+    plainShadow.material.map = first?.material.map ? noPicture : null;
     const { fog } = scene;
     const waits = [];
     try {
@@ -399,9 +410,9 @@ async function run(renderer) {
         o.material = o.customDepthMaterial;
         o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
       }
-      // Those meshes, and one for all the others, which share three's own depth material: that pass draws nothing else, and without the fog every other material would be compiled a second time for nothing.
+      // Those meshes, and the stand-ins for all the others: that pass draws nothing else, and without the fog every other material would be compiled a second time for nothing.
       scene.fog = null;
-      const worn = { traverse: (visit) => [...casting.map(([o]) => o), plainShadow].forEach(visit), traverseVisible() {} };
+      const worn = { traverse: (visit) => [...casting.map(([o]) => o), plainShadow, ...(copies ? [plainShadows] : [])].forEach(visit), traverseVisible() {} };
       waits.push(renderer.compileAsync(worn, look.camera(), scene));
     } catch {
       // the first frame compiles what is left
@@ -552,7 +563,7 @@ async function run(renderer) {
       return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
     },
     probeFalling: (o) => { wear.falling?.probe(o); render(); },
-    dress: () => ({ dials: interior.lamps.dial.emissiveIntensity, head: car.lamps.head.emissive.getHexString(), tail: car.lamps.tail.emissive.getHexString(), fog: scene.fog.color.getHexString(), page: getComputedStyle(document.body).backgroundColor, theme: document.querySelector('meta[name=theme-color]')?.content ?? null, falling: wear.falling?.count() ?? 0, litter: car.body.getObjectByName('litter')?.count ?? 0, trees: forest.species, frost: ['windscreen', 'glassR', 'roofGlass'].filter((n) => scene.getObjectByName(`frost-${n}`)).length, veil: $('veil').classList.contains('on') }),
+    dress: () => ({ dials: interior.lamps.dial.emissiveIntensity, head: car.lamps.head.emissive.getHexString(), tail: car.lamps.tail.emissive.getHexString(), fog: scene.fog.color.getHexString(), page: getComputedStyle(document.body).backgroundColor, theme: document.querySelector('meta[name=theme-color]')?.content ?? null, falling: wear.falling?.count() ?? 0, litter: car.body.getObjectByName('litter')?.count ?? 0, trees: forest.species, frost: ['windscreen', 'glassR', 'roofGlass'].filter((n) => scene.getObjectByName(`frost-${n}`)).length, veil: $('veil').classList.contains('on'), drops: scene.getObjectsByProperty('isMesh', true).filter((o) => o.name.startsWith('drops-')).length, wiped: car.wiped(), hisWindow: car.sideGlass[-1].visible }),
     look: (y, p) => look.look(y, p),
     mode: (m) => look.setMode(m),
     windowTo: (v) => look.windowTo(v),

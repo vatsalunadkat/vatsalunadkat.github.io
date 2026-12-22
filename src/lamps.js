@@ -28,6 +28,9 @@ export const uniforms = {
   lampCone: { value: Array(LAMPS).fill(-1) }, // the cosine of each lamp's half angle (-1: all round)
   lampSnow: { value: 0 }, // how much snow lies on the car
   lampTrees: { value: 1 }, // how much more of the headlights the forest catches
+  streetAt: { value: new THREE.Vector4(0, 6, 36, 0) }, // the street lamps: x and height of their heads, metres apart, z of one of them
+  streetColour: { value: new THREE.Color(0, 0, 0) },
+  wetRan: { value: 0 }, // metres driven, round WET_ROUND: the puddles stay where they are on the road
 };
 
 // The car has moved: its place, heading and nose-up pitch.
@@ -72,6 +75,69 @@ float tailAt(vec3 q) {
   return smoothstep(-0.7, 0.0, back) * (1.0 - smoothstep(0.0, 1.0, far_)) * (1.0 - smoothstep(0.9, 1.9, abs(q.y - ${TAIL_Y.toFixed(2)})));
 }`;
 
+// The street lamps stand evenly spaced, so the one nearest to a point is found by a modulo and is the only one worked out:
+// each one's light has gone half way to the next, and their number costs nothing.
+export const STREET = /* glsl */ `
+uniform vec4 streetAt;
+uniform vec3 streetColour;
+vec3 streetTo(vec3 p) {
+  return vec3(streetAt.x - p.x, streetAt.y - p.y, -(mod(p.z - streetAt.w + streetAt.z * 0.5, streetAt.z) - streetAt.z * 0.5));
+}
+// How much of the lamp's light falls at \`to\` from it: most right under it, none level with it or above.
+float streetFall(vec3 to) {
+  float r = length(to);
+  return smoothstep(0.0, 0.45, to.y / r) * (1.0 - smoothstep(0.24, 0.5, abs(to.z) / streetAt.z)) / (1.0 + dot(to, to) * 0.016);
+}
+vec3 streetLight(vec3 p, vec3 n) {
+  if (abs(p.x - streetAt.x) > 24.0) return vec3(0.0);
+  vec3 to = streetTo(p);
+  return streetColour * streetFall(to) * (0.12 + 0.88 * max(dot(n, normalize(to)), 0.0)) * (1.0 - smoothstep(14.0, 24.0, abs(to.x)));
+}`;
+
+// What a wet road mirrors: the street lamps and the car's tail lights, each drawn out toward the eye into a long streak. The
+// rougher the water's face, the longer and fainter; in the puddles it lies still.
+export const WET_ROUND = 512; // m: the puddles come round after this many
+const WET = /* glsl */ `
+uniform float wetRan;
+float wetHash(vec2 p) { p.y = mod(p.y, ${(WET_ROUND / 2).toFixed(1)}); return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+float wetNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wetHash(i), wetHash(i + vec2(1.0, 0.0)), f.x), mix(wetHash(i + vec2(0.0, 1.0)), wetHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float glint(vec3 to, vec3 eye, vec2 jog, float rough) {
+  vec3 h = normalize(to) + eye;
+  vec2 s = h.xz / h.y + jog;
+  return exp(-dot(s, s) / (rough * rough)) * smoothstep(0.0, 0.2, to.y);
+}
+vec3 wetShine(vec3 p) {
+  vec3 eye = cameraPosition - p;
+  float away = length(eye);
+  eye /= away;
+  if (eye.y <= 0.002) return vec3(0.0);
+  vec2 at = vec2(p.x, p.z - wetRan);
+  float pool = smoothstep(0.52, 0.74, wetNoise(at * vec2(0.9, 0.5)) * 0.7 + wetNoise(at * vec2(2.4, 1.5)) * 0.3);
+  vec2 jog = (vec2(wetNoise(at * 9.0), wetNoise(at * 9.0 + 31.0)) - 0.5) * mix(0.05, 0.008, pool) / (1.0 + away * 0.06);
+  float rough = mix(0.075, 0.03, pool);
+  float grazing = 1.0 - eye.y;
+  float face = 0.03 + 0.97 * grazing * grazing * grazing * grazing * grazing;
+  vec3 sum = vec3(0.16, 0.21, 0.3) * 0.16 * mix(0.35, 1.0, pool); // the sky
+  // The lamp the eye would see mirrored here, were the road glass, and the one to each side of it.
+  float hit = p.z - eye.z / eye.y * streetAt.y;
+  float k = floor((hit - streetAt.w) / streetAt.z + 0.5);
+  for (int i = -1; i <= 1; i++) {
+    vec3 to = vec3(streetAt.x - p.x, streetAt.y, streetAt.w + (k + float(i)) * streetAt.z - p.z);
+    sum += streetColour * 1.5 * glint(to, eye, jog, rough) * mix(0.55, 1.5, pool) * exp(-length(to) / 130.0);
+  }
+  if (p.z > lampCar.z + 1.5) {
+    for (int i = -1; i <= 1; i += 2) {
+      vec3 to = lampCar + vec3(0.56 * float(i) - ${TAIL_Z.toFixed(2)} * lampTurn.x, ${TAIL_Y.toFixed(2)}, ${TAIL_Z.toFixed(2)}) - p;
+      sum += vec3(8.0, 0.2, 0.08) * glint(to, eye, jog, rough * 1.5) * mix(0.6, 1.3, pool);
+    }
+  }
+  return sum * face;
+}`;
+
 const WORLD = /* glsl */ `
 uniform vec3 lampBeam;
 uniform vec3 lampTail;
@@ -94,6 +160,43 @@ vec3 lampLight(vec3 p, vec3 n) {
 
 // Most of the forest is out of the lamps' reach, and pays for no more than this.
 const REACHED = 'if (distance(vLampAt.xz, lampCar.xz - vec2(0.0, 40.0)) < 75.0)';
+
+// The street lamp's light on the car: all of it outside; inside, what comes in through the windscreen, the roof window and the
+// door windows, so that it sweeps over the dash and the laps as each lamp goes by.
+const THROUGH = /* glsl */ `
+float within(float v, float lo, float hi) { return smoothstep(lo - 0.02, lo + 0.05, v) * (1.0 - smoothstep(hi - 0.05, hi + 0.02, v)); }
+float throughGlass(vec3 q, vec3 d) {
+  float open = 0.0;
+  if (d.y > 0.01) { // the roof window
+    vec3 a = q + d * max((1.33 - q.y) / d.y, 0.0);
+    open = within(a.x, -0.42, 0.42) * within(a.z, 0.34, 0.72);
+  }
+  float lean = d.z - 1.3 * d.y; // the windscreen's own plane
+  float t = (-0.42 + (q.y - 0.94) * 1.3 - q.z) / lean;
+  if (lean < 0.0 && t > 0.0) {
+    vec3 a = q + d * t;
+    float half_ = 0.84 - (a.y - 0.94) * 0.95;
+    open += within(a.y, 0.95, 1.33) * within(a.x, -half_, half_);
+  }
+  float s = d.x > 0.0 ? 1.0 : -1.0; // the door window on the lamp's side, which leans in toward the roof
+  t = (0.83 - (q.y - 0.915) * 0.72 - q.x * s) / (d.x * s + d.y * 0.72 + 1e-4);
+  if (t > 0.0) {
+    vec3 a = q + d * t;
+    open += within(a.y, 0.92, 1.28) * within(a.z, 0.06, 0.72);
+  }
+  return min(open, 1.0);
+}
+vec3 streetIn(vec3 p, vec3 n) {
+  vec3 to = streetTo(p);
+  float fall = streetFall(to);
+  if (fall < 0.004) return vec3(0.0);
+  vec3 l = normalize(to);
+  vec3 q = inCar(p);
+  float face = max(dot(n, l), 0.0);
+  if (abs(q.x) > 0.86 || q.y > 1.352 || q.z < -0.6 || q.z > 1.6) return streetColour * fall * (0.06 + 0.5 * face + 0.9 * pow(max(dot(n, normalize(l + normalize(cameraPosition - p))), 0.0), 70.0));
+  if (face <= 0.0) return vec3(0.0);
+  return streetColour * fall * 0.75 * face * throughGlass(q, vec3(lampTurn.y * l.x + lampTurn.x * l.z, l.y, lampTurn.y * l.z - lampTurn.x * l.x));
+}`;
 
 const CABIN = /* glsl */ `
 uniform vec3 lampAt[${LAMPS}];
@@ -154,8 +257,9 @@ export const takesLight = (m) => !(m.isMeshBasicMaterial || m.isShaderMaterial |
   || m.isShadowMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial || m.isMeshNormalMaterial || m.isMeshMatcapMaterial);
 
 // Give `material` the lamps of `kind` ('world' or 'cabin'; `dust` lays snow on it too). Returns the function that takes
-// them away again; a material that is thrown away with its scene needs no such thing.
-export function lit(material, kind = 'world', dust = false, shade = 1) {
+// them away again; a material that is thrown away with its scene needs no such thing. `street`: the street lamps too ('lamps'),
+// and for the road what its wet face mirrors ('wet').
+export function lit(material, kind = 'world', dust = false, shade = 1, street = '') {
   const own = ['onBeforeCompile', 'customProgramCacheKey'].map((k) => [k, Object.hasOwn(material, k) ? material[k] : undefined]);
   const before = material.onBeforeCompile;
   const key = material.customProgramCacheKey(); // the key of the shader as it was, taken before it is wrapped
@@ -163,7 +267,7 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
     before.call(material, shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     if (kind === 'far') { // the forest: worked out at its corners, since it is drawn over itself many times
-      shader.vertexShader = `${FOREST_VARYING}uniform float lampTrees;\n${WORLD}\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+      shader.vertexShader = `${FOREST_VARYING}uniform float lampTrees;\n${WORLD}\n${street ? STREET : ''}\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
   {
     vec4 at = vec4(transformed, 1.0);
     #ifdef USE_INSTANCING
@@ -180,7 +284,14 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
       #endif
       // Fading out toward where it is no longer worked out, so that no tree changes all at once.
       vForest.y = dot(lampLight(p, normalize(n)), lampBeam) / max(dot(lampBeam, lampBeam), 1e-4) * lampTrees * smoothstep(-45.0, -32.0, off.z) * (1.0 - smoothstep(9.0, 13.0, abs(off.x)));
-    }
+    }${street ? `
+    if (abs(p.x - streetAt.x) < 24.0) {
+      vec3 up = normal;
+      #ifdef USE_INSTANCING
+        up = mat3(instanceMatrix) * up;
+      #endif
+      vForest.y += streetLight(p, normalize(up)).r / max(lampBeam.r, 1e-4);
+    }` : ''}
   }`);
       shader.fragmentShader = `uniform vec3 lampBeam;\n${FOREST_VARYING}${shader.fragmentShader}`.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
   reflectedLight.directDiffuse += diffuseColor.rgb * lampBeam * vForest.y;`);
@@ -194,7 +305,7 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
     #endif
     vLampAt = (modelMatrix * lampWorld).xyz;
   }`);
-    let frag = `varying vec3 vLampAt;\n${kind === 'world' ? WORLD : CABIN}\n${dust ? DUST : ''}\n${shader.fragmentShader}`;
+    let frag = `varying vec3 vLampAt;\n${kind === 'world' ? WORLD : CABIN}\n${street ? STREET : ''}\n${street && kind === 'cabin' ? THROUGH : ''}\n${street === 'wet' ? WET : ''}\n${dust ? DUST : ''}\n${shader.fragmentShader}`;
     frag = frag.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
   ${kind === 'world' ? `{
     float red = tailAt(inCar(vLampAt)) * step(0.001, lampTail.r);
@@ -202,7 +313,9 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
     reflectedLight.indirectDiffuse *= 1.0 - 0.3 * red;
   }
   ${REACHED}` : ''}
-  reflectedLight.directDiffuse += diffuseColor.rgb * lampLight(vLampAt, normalize((vec4(normal, 0.0) * viewMatrix).xyz));`);
+  reflectedLight.directDiffuse += diffuseColor.rgb * lampLight(vLampAt, normalize((vec4(normal, 0.0) * viewMatrix).xyz));${street ? `
+  reflectedLight.directDiffuse += diffuseColor.rgb * ${kind === 'world' ? 'streetLight' : 'streetIn'}(vLampAt, normalize((vec4(normal, 0.0) * viewMatrix).xyz));` : ''}${street === 'wet' ? `
+  reflectedLight.directDiffuse += wetShine(vLampAt);` : ''}`);
     if (dust) {
       frag = frag.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   {
@@ -218,7 +331,7 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
     if (shade !== 1) frag = frag.replace('#include <lights_fragment_begin>', `totalEmissiveRadiance *= ${shade.toFixed(3)};\n#include <lights_fragment_begin>`);
     shader.fragmentShader = frag;
   };
-  material.customProgramCacheKey = () => `${key}|lamps-${kind}${dust ? '-dust' : ''}-${shade}`;
+  material.customProgramCacheKey = () => `${key}|lamps-${kind}${dust ? '-dust' : ''}-${shade}${street}`;
   material.needsUpdate = true;
   return () => {
     for (const [k, v] of own) {

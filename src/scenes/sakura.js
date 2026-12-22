@@ -1,11 +1,12 @@
 // Sunrise through cherry trees in blossom, on a road in Japan: its own forest (src/cherry.js), a low warm sun in the gap
 // ahead, pale mist between the trunks, blue hills far off, grass and fallen petals, a stone lantern or a length of low
-// bamboo fence now and then, petals falling, and the car's lamps still faintly on. Everything that makes this scene is here.
+// bamboo fence now and then, paper-lantern street lamps, vermilion gates over the road, petals falling, and the car's lamps still faintly on. Everything that makes this scene is here.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasTexture, rng } from '../util.js';
 import { wrapped } from '../tile.js';
-import { ROAD_X, ROAD_W, GRAVEL, drawRoad } from '../world.js';
+import { ROAD_X, drawRoad } from '../world.js';
+import { EDGE, painted, box, row } from './roadside.js';
 import { CHERRIES } from '../cherry.js';
 
 const HORIZON = '#f2cfc4';
@@ -201,40 +202,143 @@ function fence() {
   return mergeGeometries(parts);
 }
 
-const ALONG = 660; // m each way that the things along the road cover
-const LANTERN_GAP = 88;
-const FENCE_GAP = 72;
+// ---- A street lamp: a dark timber post with a little roof, an arm toward the road, and a paper lantern in a wooden frame hung
+// from it. It stands at its foot with the arm along -x.
+const TIMBER = '#4a3228';
+const TILE = '#3d4450';
+const LANTERN = { x: -0.62, y: 2.72, w: 0.4, h: 0.56 };
+const hipRoof = (w, h, x, y, z) => painted(new THREE.CylinderGeometry(w * 0.16, w * 0.72, h, 4, 1).rotateY(Math.PI / 4).translate(x, y, z), TILE);
+export function streetLamp() {
+  const { x, y, w, h } = LANTERN;
+  const at = (px, py, pz) => [x + px, y + py, pz];
+  return mergeGeometries([
+    box(0.3, 0.26, 0.3, 0, 0.13, 0, '#8f8984'), // its stone foot
+    box(0.15, 3.35, 0.15, 0, 1.8, 0, TIMBER),
+    hipRoof(0.42, 0.16, 0, 3.55, 0),
+    box(1.0, 0.09, 0.09, -0.42, 3.3, 0, TIMBER),
+    painted(new THREE.BoxGeometry(0.5, 0.06, 0.06).rotateZ(0.8).translate(-0.2, 3.1, 0), TIMBER), // the brace
+    box(0.02, 0.2, 0.02, x, 3.18, 0, '#26262a'),
+    hipRoof(0.62, 0.17, x, y + h / 2 + 0.07, 0),
+    box(w + 0.06, 0.05, w + 0.06, ...at(0, -h / 2, 0), TIMBER),
+    ...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => box(0.035, h, 0.035, ...at((a * w) / 2, 0, (b * w) / 2), TIMBER)),
+    ...[-1, 1].flatMap((s) => [box(w, 0.018, 0.016, ...at(0, 0.07, (s * w) / 2), TIMBER), box(0.016, 0.018, w, ...at((s * w) / 2, 0.07, 0), TIMBER),
+      box(0.016, h, 0.016, ...at(0, 0, (s * w) / 2), TIMBER), box(0.016, h, 0.016, ...at((s * w) / 2, 0, 0), TIMBER)]),
+  ]);
+}
+const paper = () => new THREE.BoxGeometry(LANTERN.w - 0.02, LANTERN.h - 0.02, LANTERN.w - 0.02).translate(LANTERN.x, LANTERN.y, 0);
 
+// ---- A torii over the road: two vermilion pillars on black feet leaning in a little, a tie beam through them, and the long
+// lintel above, its ends turned up under a dark cap. A straw rope with paper streamers hangs under the tie beam.
+const GATE = { half: EDGE + 0.8, tie: 5.1, top: 6.35 }; // m: the pillars' feet from the road's middle, and the heights of the beams
+export function torii() {
+  const red = '#e64a2a', black = '#2a2526', straw = '#e0c68c';
+  const { half, tie, top } = GATE;
+  const lean = 0.35; // m that each pillar comes in on its way up
+  const parts = [];
+  const pillar = (side, y0, y1, r, colour) => {
+    const g = new THREE.CylinderGeometry(r * 0.88, r, y1 - y0, 14).translate(0, (y0 + y1) / 2, 0);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + side * (half - (lean * p.getY(i)) / top));
+    parts.push(painted(g, colour));
+  };
+  for (const side of [-1, 1]) {
+    pillar(side, 0, 0.75, 0.33, black);
+    pillar(side, 0.75, top, 0.27, red);
+    parts.push(painted(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 14).translate(side * (half - lean), top - 0.02, 0), red));
+  }
+  // A beam that rises toward its ends.
+  const beam = (long, h, d, y, up, colour) => {
+    const g = new THREE.BoxGeometry(long * 2, h, d, 24, 1, 1);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + y + up * Math.abs(p.getX(i) / long) ** 2.6);
+    g.computeVertexNormals();
+    parts.push(painted(g, colour));
+  };
+  beam(half + 0.55, 0.36, 0.26, tie, 0, red);
+  beam(half + 1.0, 0.34, 0.46, top + 0.2, 0.42, red);
+  beam(half + 1.25, 0.2, 0.62, top + 0.47, 0.5, black);
+  parts.push(box(0.3, top - tie, 0.2, 0, (top + tie) / 2, 0, red), box(0.72, 0.9, 0.12, 0, (top + tie) / 2 + 0.02, 0.14, black), box(0.56, 0.74, 0.14, 0, (top + tie) / 2 + 0.02, 0.15, '#c9a24e'));
+  parts.push(box(0.56, 0.74, 0.02, 0, (top + tie) / 2 + 0.02, -0.11, black));
+  // The rope.
+  const path = new THREE.CatmullRomCurve3(Array.from({ length: 13 }, (_, i) => { const x = (i / 6 - 1) * (half - 0.6); return new THREE.Vector3(x, sag(x), 0); }));
+  const rope = new THREE.TubeGeometry(path, 40, 0.1, 7);
+  parts.push(painted(rope, straw));
+  return mergeGeometries(parts);
+}
+const sag = (x) => GATE.tie - 0.2 - 0.5 * (1 - (x / (GATE.half - 0.6)) ** 2); // the height the rope hangs at
+// Its four paper streamers, each cut and folded into a zigzag of slanting strips.
+function streamers() {
+  const pos = [];
+  for (const x of [-2.4, -0.8, 0.8, 2.4]) {
+    let [cx, cy] = [x, sag(x) - 0.06];
+    for (let k = 0; k < 4; k++) {
+      const side = k % 2 ? -1 : 1, w = 0.13, z = 0.03 * side;
+      const [nx, ny] = [cx + side * 0.13, cy - 0.24];
+      pos.push(cx - w, cy, z, nx - w, ny, z, nx + w, ny, z, cx - w, cy, z, nx + w, ny, z, cx + w, cy, z);
+      [cx, cy] = [nx - side * 0.05, ny + 0.03];
+    }
+  }
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+}
+
+// The soft glow round each lit lantern, a quad turned to the eye.
+function glow(period, spots) {
+  const heads = row(new THREE.PlaneGeometry(1.9, 1.9), new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+varying vec2 vAt;
+varying float vThin;
+void main() {
+  vAt = uv * 2.0 - 1.0;
+  vec4 c = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vThin = exp(c.z / 90.0) * smoothstep(1.5, 5.0, -c.z);
+  gl_Position = projectionMatrix * (c + vec4(position.xy, 0.0, 0.0));
+}`,
+    fragmentShader: /* glsl */ `
+varying vec2 vAt;
+varying float vThin;
+void main() {
+  float r = length(vAt);
+  gl_FragColor = vec4(vec3(1.0, 0.62, 0.3) * (exp(-r * 3.4) * 0.6 * (1.0 - smoothstep(0.6, 1.0, r))) * vThin, 1.0);
+}`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }), period, spots.map(([side, out, z]) => [side, out + LANTERN.x, z, 0, LANTERN.y]));
+  heads.mesh.userData.band = 'fx';
+  heads.mesh.renderOrder = 3;
+  return heads;
+}
+
+// ---- What stands along the road. The rounds are all whole multiples of 88 m, and each kind has its own place in them, so that
+// none ever stands in another: by the metre (z modulo 88) the lanterns at 10, the lamps at 20 and 64 on the right and 2 and 46 on the left, the fence
+// from 30 to 42, the gates from 74 to 86.
+const ROUND = 88;
+export const LAMPS = [[1, 0.42, 20], [1, 0.42, 64], [-1, 0.42, 2, Math.PI], [-1, 0.42, 46, Math.PI]];
 function places(root) {
   const group = new THREE.Group();
   const stone = new THREE.MeshLambertMaterial({ color: '#a29a92' });
   const bamboo = new THREE.MeshLambertMaterial({ color: '#a8915c' });
-  const rand = rng(401);
-  const dummy = new THREE.Object3D();
-  const edge = ROAD_W / 2 + GRAVEL;
-  // Both kinds come round every `period` metres, so that scrolling by a modulo shows no jump.
-  const set = (geo, material, period, place) => {
-    const n = Math.ceil((2 * ALONG) / period);
-    const mesh = new THREE.InstancedMesh(geo, material, n * place.length);
-    const spots = place.map(([side, out, z]) => [side, out, z]);
-    let i = 0;
-    for (let k = 0; k < n; k++) {
-      for (const [side, out, z] of spots) {
-        dummy.position.set(ROAD_X + side * (edge + out), 0, -ALONG + k * period + z);
-        dummy.rotation.y = 0;
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i++, dummy.matrix);
-      }
-    }
-    mesh.frustumCulled = false;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    return { mesh, period };
+  const wood = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#1c1210' }); // a little of its own light, as its shaded side faces her
+  const lit = new THREE.MeshBasicMaterial({ color: '#ffd9a0' });
+  const set = (geometry, material, period, spots, shadow = false) => {
+    const made = row(geometry, material, period, spots);
+    made.mesh.receiveShadow = !material.isMeshBasicMaterial;
+    made.mesh.castShadow = shadow;
+    group.add(made.mesh);
+    return made;
   };
-  const lanterns = set(stoneLantern(), stone, 2 * LANTERN_GAP, [[1, 0.75, rand() * 40], [-1, 0.85, LANTERN_GAP + rand() * 40]]);
-  const fences = set(fence(), bamboo, 2 * FENCE_GAP, [[1, 0.5, 30], [1, 0.5, 30 + FENCE_RUN], [-1, 0.55, 30 + FENCE_GAP]]);
+  const flags = new THREE.MeshBasicMaterial({ color: '#f1e6e0', side: THREE.DoubleSide });
+  const gates = [[0, 0, 80], [0, 0, 2 * ROUND + 74], [0, 0, 2 * ROUND + 80], [0, 0, 2 * ROUND + 86]]; // one alone, and three in a row to pass through
+  const sets = [
+    set(stoneLantern(), stone, 2 * ROUND, [[1, 0.75, 10], [-1, 0.85, ROUND + 10]]),
+    set(fence(), bamboo, 2 * ROUND, [[1, 0.5, 30], [1, 0.5, 30 + FENCE_RUN], [-1, 0.55, 30 + ROUND]]),
+    set(streetLamp(), wood, ROUND, LAMPS),
+    set(paper(), lit, ROUND, LAMPS),
+    set(torii(), wood, 3 * ROUND, gates, true),
+    set(streamers(), flags, 3 * ROUND, gates),
+    glow(ROUND, LAMPS),
+  ];
+  group.add(sets.at(-1).mesh);
   root.add(group);
-  return { group, materials: [stone, bamboo], sets: [lanterns, fences] };
+  return { group, materials: [stone, bamboo, wood], sets };
 }
 
 // ---- Mist lying between the trunks: soft banks of it, each turned to the eye.

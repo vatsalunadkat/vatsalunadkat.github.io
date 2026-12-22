@@ -18,6 +18,10 @@ const TRACK = 0.825; // the wheels' middle, either side of the centre line
 const BELT = 0.915; // the bottom edge of the side windows
 const BELT_X = 0.89; // and how far out it is
 
+// The wipers: the x of their pivots at the foot of the windscreen; the turn they rest at and how far they sweep from there
+// (radians, up from pointing left); how long they are (m); and how many metres up the glass one of height is.
+export const WIPERS = { at: [-0.02, 0.52], rest: 0.173, sweep: 1.48, long: 0.5, slope: 1.85 };
+
 function geometry(part) {
   const { positions, normals } = unpack(part);
   const g = new THREE.BufferGeometry();
@@ -250,16 +254,50 @@ export function buildCar(env, gloss) {
     const hit = ray.intersectObject(screen)[0];
     return hit ? hit.point.clone().add(new THREE.Vector3(0, 0.008, -0.01)) : null;
   };
+  const wipers = [];
   const blades = []; // each blade's two ends, where petals come to rest (src/scenes/dress.js)
-  for (const pivot of [-0.02, 0.52]) {
+  for (const pivot of WIPERS.at) {
     const from = onGlass(pivot, 0.965);
     const to = onGlass(pivot - 0.5, 1.012);
     if (!from || !to) continue;
-    placeLimb(limb(black, 0.008, 0.006, body, 5), from, to);
+    const live = new THREE.Group();
+    live.userData.live = true;
+    body.add(live);
+    const arm = limb(black, 0.008, 0.006, live, 5);
+    placeLimb(arm, from, to);
     const a = from.clone().lerp(to, 0.28).add(new THREE.Vector3(0, 0.016, 0.004));
     const b = to.clone().add(new THREE.Vector3(-0.04, 0.018, 0.004));
-    placeLimb(limb(black, 0.006, 0.006, body, 4), a, b);
+    const blade = limb(black, 0.006, 0.006, live, 4);
+    placeLimb(blade, a, b);
     blades.push([a, b]);
+    for (const m of [arm, blade]) m.geometry.deleteAttribute('uv'); // as the merged parts have none: a shader is made for the attributes it gets
+    wipers.push({ pivot, arm, blade, rest: [from, to, a, b] });
+  }
+  // The wipers `turn` radians up from where they rest. The glass is curved, so where they lie on it is looked up, once for each
+  // of a few turns.
+  const STOPS = 24;
+  const spots = [];
+  let wiped = 0;
+  function wipe(turn) {
+    wiped = turn;
+    if (!spots.length) {
+      for (const { pivot, rest } of wipers) {
+        spots.push(Array.from({ length: STOPS + 1 }, (_, i) => {
+          if (i === 0) return rest;
+          const on = (r, ahead) => {
+            const a = WIPERS.rest + (WIPERS.sweep * i) / STOPS + ahead;
+            return onGlass(pivot - Math.cos(a) * r, 0.965 + (Math.sin(a) * r) / WIPERS.slope);
+          };
+          return [rest[0], on(WIPERS.long, 0), on(WIPERS.long * 0.28, 0.1), on(WIPERS.long * 1.08, 0.03)];
+        }));
+      }
+    }
+    const k = THREE.MathUtils.clamp((turn / WIPERS.sweep) * STOPS, 0, STOPS), i = Math.min(Math.floor(k), STOPS - 1);
+    wipers.forEach(({ arm, blade }, w) => {
+      const [from, to, a, b] = spots[w][i].map((v, j) => (v && spots[w][i + 1][j] ? v.clone().lerp(spots[w][i + 1][j], k - i) : v ?? wipers[w].rest[j]));
+      placeLimb(arm, from, to);
+      placeLimb(blade, a, b);
+    });
   }
 
   // ---- A dark frame round the rear window and four bars up the inside of it, splayed, as in the owner's pictures:
@@ -294,5 +332,5 @@ export function buildCar(env, gloss) {
 
   const ROOF_Y = 1.3; // the visors and the rear-view mirror hang from here
   const RF = -0.14; // u of the roof's front edge
-  return { lamps: { head: solid.lamp, tail: solid.tail, lining: inside.material }, root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors, blades };
+  return { lamps: { head: solid.lamp, tail: solid.tail, lining: inside.material }, root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors, wipe, wiped: () => wiped, blades };
 }

@@ -244,7 +244,7 @@ function layWorld(scene, def) {
     m.rotation.y = rand() * Math.PI;
     hills.add(m);
   }
-  root.add(hills);
+  if (def.hills !== null) root.add(hills); // a scene may bring its own
 
   // A few white clouds, drifting slowly.
   const clouds = new THREE.Group();
@@ -299,7 +299,7 @@ function layWorld(scene, def) {
     m.position.set(ROAD_X + side * WALL_X, 0, ROAD_BEHIND + WALL_PERIOD);
     wall.add(m);
   }
-  root.add(wall);
+  if (def.wall !== null) root.add(wall); // open country has none
   let wallOffset = 0;
   // What only this scene has: the road's banks, its marker sticks, its stars.
   const extras = def.extras?.({ root, sunDir: discDir, radius: SKY_R }) ?? null;

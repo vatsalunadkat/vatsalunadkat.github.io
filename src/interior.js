@@ -302,52 +302,64 @@ function dialSheet() {
       g.fillStyle = white;
       g.fillRect(-6, -118, 12, 36);
     });
-    cell(2, 2, () => { // the scene knob's label: the word, then the marks of the winter's flake, the summer's sun and the spring's blossom
-      const ink = '#17181b';
-      g.fillStyle = '#bfbcb2';
+    cell(2, 2, () => { // the scene knob's label: the word, then the marks of the winter's flake, the summer's sun, the moor's rain drop and the spring's blossom
+      const ink = '#17181b', plate = '#bfbcb2';
+      g.fillStyle = plate;
       g.fillRect(-128, -122, 256, 52);
-      text('SCENE', -74, -95, 28, ink);
+      text('SCENE', -84, -95, 25, ink);
       g.strokeStyle = ink;
       g.lineWidth = 5;
       g.lineCap = 'round';
-      for (let i = 0; i < 6; i++) { // the flake
-        const a = (i * Math.PI) / 3 + Math.PI / 2;
-        g.beginPath();
-        g.moveTo(2, -96);
-        g.lineTo(2 + Math.cos(a) * 20, -96 + Math.sin(a) * 20);
-        g.stroke();
-      }
-      g.fillStyle = ink; // the sun
-      g.beginPath();
-      g.arc(52, -96, 9, 0, Math.PI * 2);
-      g.fill();
-      for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4;
-        g.beginPath();
-        g.moveTo(52 + Math.cos(a) * 14, -96 + Math.sin(a) * 14);
-        g.lineTo(52 + Math.cos(a) * 21, -96 + Math.sin(a) * 21);
-        g.stroke();
-      }
-      for (let i = 0; i < 5; i++) { // the blossom: five round petals apart from each other, each notched at its tip
+      const mark = (x, draw) => {
         g.save();
-        g.translate(101, -96);
-        g.rotate((i * Math.PI * 2) / 5);
+        g.translate(x, -96);
+        g.scale(0.88, 0.88);
         g.fillStyle = ink;
-        g.beginPath();
-        g.ellipse(0, -15, 8, 11, 0, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#bfbcb2';
-        g.beginPath();
-        g.moveTo(-4, -26);
-        g.lineTo(0, -19);
-        g.lineTo(4, -26);
-        g.fill();
+        draw();
         g.restore();
-      }
-      g.fillStyle = ink;
-      g.beginPath(); // and its heart
-      g.arc(101, -96, 3.5, 0, Math.PI * 2);
-      g.fill();
+      };
+      const dot = (r) => { g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); };
+      const rays = (n, from, to, turn) => {
+        for (let i = 0; i < n; i++) {
+          const a = (i * Math.PI * 2) / n + turn;
+          g.beginPath();
+          g.moveTo(Math.cos(a) * from, Math.sin(a) * from);
+          g.lineTo(Math.cos(a) * to, Math.sin(a) * to);
+          g.stroke();
+        }
+      };
+      mark(-20, () => rays(6, 0, 20, Math.PI / 2));
+      mark(22, () => { dot(9); rays(8, 14, 21, 0); });
+      mark(64, () => { // the drop, with a glint in it
+        g.beginPath();
+        g.moveTo(0, -24);
+        g.bezierCurveTo(5, -11, 15, -3, 15, 7);
+        g.arc(0, 7, 15, 0, Math.PI);
+        g.bezierCurveTo(-15, -3, -5, -11, 0, -24);
+        g.fill();
+        g.strokeStyle = plate;
+        g.lineWidth = 4;
+        g.beginPath();
+        g.arc(0, 7, 8.5, Math.PI * 0.6, Math.PI * 0.95);
+        g.stroke();
+      });
+      mark(106, () => { // five round petals apart from each other, each notched at its tip, and the heart
+        for (let i = 0; i < 5; i++) {
+          g.save();
+          g.rotate((i * Math.PI * 2) / 5);
+          g.beginPath();
+          g.ellipse(0, -15, 8, 11, 0, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = plate;
+          g.beginPath();
+          g.moveTo(-4, -26);
+          g.lineTo(0, -19);
+          g.lineTo(4, -26);
+          g.fill();
+          g.restore();
+        }
+        dot(3.5);
+      });
     });
     cell(0, 2, () => { // beside the hazard rocker: I over O
       g.fillStyle = '#26272c';
@@ -940,7 +952,7 @@ export function buildInterior(car, env) {
   onDash(knobKit, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
   cabin.add(new THREE.TorusGeometry(0.0205, 0.0025, 5, 18), C.steel, { at: onFace(PX + 0.1, PY, 0.008).toArray(), quat: FQ, metal: true });
   onDash(knobKit, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
-  // The knob chooses the scene: its pointer stands at the flake, the sun or the blossom on the label over it. It turns about its own
+  // The knob chooses the scene: its pointer stands at the scene's mark on the label over it. It turns about its own
   // axis, so it hangs on a pivot at its middle and keeps its own paint, to light up when it is pointed at.
   const knobMats = { paint: mats.paint.clone() };
   const knobAt = onFace(PX + 0.1, PY, 0);
@@ -960,7 +972,7 @@ export function buildInterior(car, env) {
   const sceneLabel = decal(new THREE.PlaneGeometry(0.084, 0.021), 2, 2, 0).applyQuaternion(FQ).translate(...onFace(PX + 0.096, PY + 0.054, 0.0025).toArray());
   dials.push(sceneLabel);
   sceneLabel.computeBoundingBox();
-  const KNOB_AT = [14, 32, 360]; // degrees round from the pointer as built to each scene's mark on the label, in the order of src/themes.js
+  const KNOB_AT = [24.6, 39.1, 358.3, 370.5]; // degrees round from the pointer as built to each scene's mark on the label, in the order of src/themes.js
   let knobTo = 0, knobNow = 0;
   const knob = {
     angle: () => knobNow,

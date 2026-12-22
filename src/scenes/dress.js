@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { canvasTexture, rng, fault } from '../util.js';
 import { lit, FOREST_VARYING, uniforms as lamps, place, HEAD_Y, HEAD_Z, TAIL_Y, TAIL_Z, takesLight } from '../lamps.js';
 import { buildFalling } from '../falling.js';
+import { rainOn } from './rain.js';
 
 // ---- What glossy things reflect: a small sky-and-ground scene, and the same with a few bright strips for the paint.
 function reflections(renderer, reflect) {
@@ -359,12 +360,13 @@ export function buildDresser({ renderer, scene }) {
   }
   function put(def, world, forest, undo, planted) {
     const night = def.night;
+    const street = def.street ? 'lamps' : '';
     const plant = (f) => {
       planted.length = 0; // the old forest's materials were thrown away with it
       f.thin(def.snow?.floor ?? 1);
       planted.push(() => f.thin(1));
       if (def.snow) planted.push(snowy(f.materials.tree, def.snow, false), snowy(f.materials.plant, def.snow, true));
-      if (night) planted.push(lit(f.materials.tree, 'far'), lit(f.materials.plant, 'far'));
+      if (night) planted.push(...[f.materials.tree, f.materials.plant].map((m) => lit(m, 'far', false, 1, street)));
     };
     plant(forest);
 
@@ -378,10 +380,16 @@ export function buildDresser({ renderer, scene }) {
 
     const local = []; // the cabin lamps in the body's own frame
     if (night) {
-      for (const m of world.surfaces) undo.push(lit(m));
+      if (street) {
+        const { x, high, gap, colour, strength } = def.street;
+        lamps.streetAt.value.set(x, high, gap, 0);
+        lamps.streetColour.value.set(colour).multiplyScalar(strength);
+        undo.push(() => lamps.streetColour.value.setRGB(0, 0, 0));
+      }
+      world.surfaces.forEach((m, i) => undo.push(lit(m, 'world', false, 1, street && i === 0 ? 'wet' : street))); // (the first is the road)
       const lining = car.lamps.lining;
-      undo.push(lit(lining, 'cabin', !!def.snow, night.lining));
-      for (const m of cabinMaterials()) if (m !== lining) undo.push(lit(m, 'cabin', !!def.snow));
+      undo.push(lit(lining, 'cabin', !!def.snow, night.lining, street));
+      for (const m of cabinMaterials()) if (m !== lining) undo.push(lit(m, 'cabin', !!def.snow, 1, street));
       lamps.lampBeam.value.setRGB(...night.beam.slice(0, 3)).multiplyScalar(night.beam[3]);
       lamps.lampTail.value.setRGB(...night.tail.slice(0, 3)).multiplyScalar(night.tail[3]);
       night.cabin.forEach(([at, towards, range, colour, strength, angle], i) => {
@@ -468,6 +476,9 @@ export function buildDresser({ renderer, scene }) {
       });
     }
 
+    const glass = def.falling?.rain ? rainOn(car) : null;
+    if (glass) undo.push(glass.off);
+
     fault('dress');
     const at = new THREE.Vector3();
     return {
@@ -475,6 +486,7 @@ export function buildDresser({ renderer, scene }) {
       // Once a frame, after the car has moved and the matrices are up to date.
       frame(time, metres, heading) {
         falling?.update(time, metres);
+        glass?.update(time);
         if (!night && !falling) return;
         place(car.root.position.x, car.root.position.z, heading, car.body.rotation.x);
         local.forEach((l, i) => {
