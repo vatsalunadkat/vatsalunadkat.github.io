@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { canvasTexture, rng, lam, seg, FLAT } from './util.js';
 import { wrapped } from './tile.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // The car never moves: the world scrolls toward +z at this speed (80 km/h).
 export const SPEED = 80 / 3.6;
@@ -22,6 +23,11 @@ const ROAD_AHEAD = 680;
 const SKY_R = 1150;
 const WALL_X = 312; // the far forest wall, from the road's centre
 const WALL_PERIOD = 60;
+const PATCH_TILE = 47; // metres in one tile of the floor's patches: it shares no factor with the moss's 9 m, so the two seldom meet
+export const EDGE_TILE = 12; // metres of ragged verge in one texture
+// The verge, from the road's centre: it starts over the gravel and ends out on the moss.
+export const EDGE_IN = ROAD_W / 2 + GRAVEL - 0.45;
+export const EDGE_OUT = ROAD_W / 2 + GRAVEL + 1.35;
 
 // Fog by straight-line distance from the eye, not depth along the view axis, so the edges
 // of a wide view are as hazy as its middle. The distance is taken per fragment from an
@@ -157,15 +163,59 @@ export function buildWorld(scene) {
     scene.add(g);
   }
 
+  // A see-through texture, stored premultiplied: with straight alpha its clear texels are black, and the mipmaps would
+  // average that black into its colour, darker the further off. `colourOf` takes the colour back out in the shader.
+  const seeThrough = (tex) => Object.assign(tex, { premultiplyAlpha: true, colorSpace: THREE.NoColorSpace });
+  const colourOf = (t) => `sRGBTransferEOTF( vec4( ${t}.rgb / max( ${t}.a, 1e-4 ), ${t}.a ) )`;
   // The moss: a big plane under everything.
   const GROUND = 2600;
   const mossTex = canvasTexture(1024, 1024, drawMoss(rand), { repeat: [GROUND / 9, GROUND / 9] });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND, GROUND), new THREE.MeshLambertMaterial({ map: mossTex, depthWrite: false }));
+  // Its patches and verge draw from seeds of their own, so that the sky and hills built after them stay as they were.
+  // Over the moss's fine grain, patches many metres across: brown needle litter, dark bilberry, fresh moss, dry
+  // grass. Its own tile, scrolled by itself, laid on in the shader.
+  const patchTex = seeThrough(canvasTexture(1024, 1024, drawPatches(rng(71)), { repeat: [GROUND / PATCH_TILE, GROUND / PATCH_TILE] }));
+  const groundMat = new THREE.MeshLambertMaterial({ map: mossTex, depthWrite: false });
+  groundMat.onBeforeCompile = (shader) => {
+    shader.uniforms.patchMap = { value: patchTex };
+    shader.uniforms.patchTransform = { value: patchTex.matrix };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform mat3 patchTransform;\nvarying vec2 vPatchUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvPatchUv = ( patchTransform * vec3( uv, 1 ) ).xy;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D patchMap;\nvarying vec2 vPatchUv;')
+      .replace(
+        '#include <map_fragment>',
+        // A patch takes the moss's own light and dark, so the needles and leaves drawn there still show in it.
+        `#include <map_fragment>\n\tvec4 patchAt = texture2D( patchMap, vPatchUv );\n\tpatchAt = ${colourOf('patchAt')};\n\tfloat grain = clamp( dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) / 0.14, 0.45, 1.8 );\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, patchAt.rgb * grain, patchAt.a );`
+      );
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND, GROUND), groundMat);
   ground.renderOrder = -3;
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(ROAD_X, -0.03, 0);
   ground.receiveShadow = true;
   scene.add(ground);
+
+  // The verge: where the forest floor meets the gravel, tongues of moss, grass and needle litter reach over it, so
+  // that no straight line parts the two. A clear strip laid over both, the left one turned about.
+  const edgeTex = seeThrough(canvasTexture(256, 1536, drawEdge(rng(73)), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / EDGE_TILE] }));
+  edgeTex.wrapS = THREE.ClampToEdgeWrapping;
+  // Both sides in one mesh; the left strip is the right one mirrored.
+  const strips = [-1, 1].map((side) => {
+    const g = new THREE.PlaneGeometry(EDGE_OUT - EDGE_IN, ROAD_BEHIND + ROAD_AHEAD).translate(side * (EDGE_IN + EDGE_OUT) / 2, 0, 0);
+    if (side < 0) for (let i = 0; i < g.attributes.uv.count; i++) g.attributes.uv.setX(i, 1 - g.attributes.uv.getX(i));
+    return g;
+  });
+  const verge = new THREE.Mesh(mergeGeometries(strips), new THREE.MeshLambertMaterial({ map: edgeTex, transparent: true, depthWrite: false }));
+  verge.name = 'verge';
+  verge.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `vec4 edgeAt = texture2D( map, vMapUv );\n\tdiffuseColor *= ${colourOf('edgeAt')};`);
+  };
+  verge.rotation.x = -Math.PI / 2;
+  verge.position.set(ROAD_X, -0.008, road.position.z);
+  verge.receiveShadow = true;
+  verge.renderOrder = -1;
+  scene.add(verge);
 
   // Far hills on a ring, coloured as if seen through the haze.
   const hills = new THREE.Group();
@@ -248,12 +298,15 @@ export function buildWorld(scene) {
     gravelTexL.offset.y = gravelTex.offset.y;
     // The moss repeats every 9 m along -z: its UV v runs along world -z after the plane's turn.
     mossTex.offset.y = (mossTex.offset.y + metres / 9) % 1;
+    patchTex.offset.y = (patchTex.offset.y + metres / PATCH_TILE) % 1;
+    patchTex.updateMatrix();
+    edgeTex.offset.y = (edgeTex.offset.y + metres / EDGE_TILE) % 1;
     clouds.rotation.y += dt * 0.0012;
     wallOffset = (wallOffset + metres) % WALL_PERIOD;
     wall.position.z = wallOffset;
   }
 
-  return { sun, hemi, sky, scroll, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, grain.offset.y, tone.offset.y, gravelTex.offset.y, gravelTexL.offset.y, mossTex.offset.y] };
+  return { sun, hemi, sky, scroll, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, grain.offset.y, tone.offset.y, gravelTex.offset.y, gravelTexL.offset.y, mossTex.offset.y, patchTex.offset.y, edgeTex.offset.y] };
 }
 
 // ---- Canvas drawings --------------------------------------------------------
@@ -754,7 +807,7 @@ function drawGravel(rand) {
 }
 
 // The forest floor, one tile of 9 m on 1024 px (about 114 px a metre): moss in soft patches, a litter of pine
-// needles and twigs, lichen, bilberry leaves and the odd cone. Every shape is drawn again where it crosses an edge.
+// needles and twigs, lichen and bilberry leaves. Every shape is drawn again where it crosses an edge.
 export function drawMoss(rand) {
   return (ctx, w, h) => {
     const at = (x, y, r, draw) => wrapped(rand, w, h, x, y, r, draw);
@@ -850,22 +903,94 @@ export function drawMoss(rand) {
         });
       }
     }
-    // The odd pine cone: brown, with darker scales.
-    for (let i = 0; i < 22; i++) {
-      const x = rand() * w, y = rand() * h, r = 6 + rand() * 4, rot = rand() * 3;
-      at(x, y, r * 1.6, (px, py) => {
-        ctx.fillStyle = '#6b4a2b';
-        ctx.beginPath();
-        ctx.ellipse(px, py, r * 1.5, r, rot, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(52,34,18,0.7)';
-        ctx.lineWidth = 1;
-        for (let t = -1; t <= 1; t++) {
-          ctx.beginPath();
-          ctx.ellipse(px + Math.cos(rot) * t * r * 0.7, py + Math.sin(rot) * t * r * 0.7, r * 0.45, r * 0.95, rot, 0, Math.PI * 2);
-          ctx.stroke();
+    // No cones: at this scale they read as beetles. The draws they took are still made, so that the sky and hills,
+    // built after this from the same stream, stay as they were.
+    for (let i = 0; i < 22 * 4; i++) rand();
+  };
+}
+
+// The floor's patches, one tile of PATCH_TILE metres on 1024 px (about 22 px a metre), clear between them. Each patch is
+// a crowd of soft spots, so its outline is ragged and never a circle.
+function drawPatches(rand) {
+  return (ctx, w, h) => {
+    const patch = (n, size, rgb, alpha) => {
+      for (let i = 0; i < n; i++) {
+        const cx = rand() * w, cy = rand() * h;
+        const r = size * (0.6 + rand() * 0.9);
+        for (let j = 0; j < 26; j++) {
+          const a = rand() * Math.PI * 2;
+          const d = r * Math.sqrt(rand());
+          const s = r * (0.16 + rand() * 0.3);
+          wrapped(rand, w, h, cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8, s, (x, y) => {
+            const g = ctx.createRadialGradient(x, y, 0, x, y, s);
+            g.addColorStop(0, `rgba(${rgb},${alpha})`);
+            g.addColorStop(0.6, `rgba(${rgb},${alpha * 0.85})`);
+            g.addColorStop(1, `rgba(${rgb},0)`);
+            ctx.fillStyle = g;
+            ctx.fillRect(x - s, y - s, 2 * s, 2 * s);
+          });
         }
-      });
+      }
+    };
+    patch(34, 76, '150,108,66', 0.9); // needle litter, rusty brown
+    patch(20, 56, '128,100,70', 0.8); // older litter, grayer
+    patch(20, 62, '58,92,38', 0.85); // bilberry
+    patch(18, 48, '132,152,52', 0.85); // fresh moss
+    patch(14, 36, '170,164,92', 0.75); // dry grass
+    patch(10, 24, '150,162,104', 0.45); // lichen
+    patch(30, 22, '52,56,32', 0.55); // damp, shaded hollows
+  };
+}
+
+// The verge, EDGE_OUT - EDGE_IN metres across and EDGE_TILE along, 256 x 1536 px. x = 0 is over the gravel.
+function drawEdge(rand) {
+  return (ctx, w, h) => {
+    const pxm = w / (EDGE_OUT - EDGE_IN);
+    const at = (x, y, r, fn) => wrapped(rand, w, h, x, y, r, fn, false);
+    const pick = (list) => list[Math.floor(rand() * list.length)];
+    const waves = [2, 5, 11, 23].map((n) => [n, rand() * 6.283, 0.8 / Math.sqrt(n)]);
+    // Where the growth stops, px from the inner edge: in and out along the road.
+    const lip = (y) => (0.5 + 0.3 * waves.reduce((sum, [n, ph, a]) => sum + a * Math.sin((n * y * 6.2832) / h + ph), 0)) * pxm;
+    const spot = (x, y, r, fill) => at(x, y, r, (px, py) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.ellipse(px, py, r, r * 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    // Cushions of moss and drifts of needles, thick at the lip and thinning out into the forest floor.
+    for (let i = 0; i < 2600; i++) {
+      const y = rand() * h;
+      const out = rand() ** 1.6;
+      const x = lip(y) + out * (w - 14 - lip(y)) + (rand() - 0.5) * 16;
+      const r = 3 + rand() * 9 * (1 - out * 0.6);
+      const rgb = pick(['88,112,48', '74,98,40', '104,128,52', '122,94,58', '138,108,68', '92,112,50']);
+      spot(x, y, r, `rgba(${rgb},${(0.95 - out * 0.75) * (0.7 + rand() * 0.3)})`);
+    }
+    // Strays out on the gravel: tufts of moss and loose needles.
+    for (let i = 0; i < 700; i++) {
+      const y = rand() * h;
+      const x = 6 + lip(y) * (0.35 + rand() * 0.7);
+      spot(x, y, 1 + rand() * 3, `rgba(${pick(['82,104,44', '110,88,56', '96,120,48'])},${0.55 + rand() * 0.4})`);
+    }
+    // Blades of grass leaning out over the lip.
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 330; i++) {
+      const y = rand() * h;
+      const x = lip(y) + rand() * 34;
+      for (let j = 0, n = 3 + Math.floor(rand() * 6); j < n; j++) {
+        const len = 8 + rand() * 18;
+        const a = Math.PI + (rand() - 0.5) * 2.6;
+        const green = pick(['#6f8e3a', '#8ca84c', '#4d6b2b', '#a7b262', '#b3a768']);
+        const bx = x + (rand() - 0.5) * 8, by = y + (rand() - 0.5) * 8;
+        at(bx, by, len + 3, (px, py) => {
+          ctx.strokeStyle = green;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.quadraticCurveTo(px + Math.cos(a) * len * 0.6, py + Math.sin(a) * len * 0.3, px + Math.cos(a) * len, py + Math.sin(a) * len);
+          ctx.stroke();
+        });
+      }
     }
   };
 }

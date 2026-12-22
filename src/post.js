@@ -36,6 +36,7 @@ class FilterPass extends Pass {
   }
 }
 
+const FAINT = 0.2; // the strength of the outline on needles and floor plants, of 1
 // Cartoon outlines from the depth buffer. The reciprocal of the view distance changes
 // linearly across any flat surface on screen, so its second difference is zero inside a
 // face and large at silhouettes and creases; lines fade out with distance into the haze.
@@ -47,6 +48,7 @@ uniform vec2 texel;
 uniform float cameraNear;
 uniform float cameraFar;
 uniform float width;
+uniform float faint;
 varying vec2 vUv;
 float inv(vec2 uv) {
   return -1.0 / perspectiveDepthToViewZ(texture2D(tDepth, uv).x, cameraNear, cameraFar);
@@ -56,10 +58,19 @@ void main() {
   vec2 dx = vec2(texel.x * width, 0.0);
   vec2 dy = vec2(0.0, texel.y * width);
   float c = inv(vUv);
-  float lap = abs(inv(vUv - dx) + inv(vUv + dx) - 2.0 * c) + abs(inv(vUv - dy) + inv(vUv + dy) - 2.0 * c);
+  float l = inv(vUv - dx), r = inv(vUv + dx), d = inv(vUv - dy), u = inv(vUv + dy);
+  float lap = abs(l + r - 2.0 * c) + abs(d + u - 2.0 * c);
   float edge = smoothstep(0.015, 0.05, lap / max(c, 1e-6));
   edge *= 1.0 - smoothstep(60.0, 260.0, 1.0 / max(c, 1e-6));
-  gl_FragColor = vec4(mix(col.rgb, vec3(0.02, 0.025, 0.03), edge * 0.92), col.a);
+  // Needles and floor plants leave alpha 0 (pines.js), and their line is faint. A line belongs to the nearest surface
+  // it runs along, so the car keeps its own in front of them.
+  float mark = col.a, near = c;
+  if (l > near) { near = l; mark = texture2D(tDiffuse, vUv - dx).a; }
+  if (r > near) { near = r; mark = texture2D(tDiffuse, vUv + dx).a; }
+  if (d > near) { near = d; mark = texture2D(tDiffuse, vUv - dy).a; }
+  if (u > near) { near = u; mark = texture2D(tDiffuse, vUv + dy).a; }
+  edge *= mix(faint, 1.0, mark);
+  gl_FragColor = vec4(mix(col.rgb, vec3(0.02, 0.025, 0.03), edge * 0.92), 1.0);
 }`;
 
 // Oil paint: a Kuwahara filter (each pixel takes the mean of whichever of its four
@@ -103,7 +114,28 @@ void main() {
   gl_FragColor = vec4(best, 1.0);
 }`;
 
-export function buildPost(renderer, scene, style, camera) {
+// The occlusion is for the creases of the cabin and the contact under the car, so it is worked out only in a box round
+// the car: a shade 12 cm wide is nothing on the forest, and drawing the forest a second time for it was the dearest
+// thing in the frame. The forest is left out of the occlusion's own drawing of the scene, and with nothing outside the
+// box shaded, no shade can show through a tree that stands in front. The two go together.
+export function shadeOnlyTheCar(ao, scene, car) {
+  const rest = new THREE.Box3().setFromObject(car).expandByScalar(0.4); // the margin covers his steering
+  const home = car.position.x;
+  const box = new THREE.Box3();
+  const shift = new THREE.Vector3();
+  const shade = ao.render.bind(ao);
+  ao.render = (...args) => {
+    ao.setSceneClipBox(box.copy(rest).translate(shift.set(car.position.x - home, 0, 0)));
+    const trees = []; // asked for at every frame: a full mesh is made again (pines.js)
+    scene.traverse((o) => { if (o.userData.band) trees.push(o); });
+    const shown = trees.map((o) => o.visible);
+    for (const o of trees) o.visible = false;
+    shade(...args);
+    trees.forEach((o, i) => { o.visible = shown[i]; });
+  };
+}
+
+export function buildPost(renderer, scene, style, camera, car) {
   if (style === 'low') return null;
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   if (style === 'toon') target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -117,9 +149,10 @@ export function buildPost(renderer, scene, style, camera) {
     // A small radius: inside the cabin a large one shades whole panels instead of their creases.
     ao.updateGtaoMaterial({ radius: 0.12, distanceExponent: 1.5, thickness: 0.5, scale: 1, samples: 16 });
     ao.blendIntensity = 0.5;
+    shadeOnlyTheCar(ao, scene, car);
     composer.addPass(ao);
   } else if (style === 'toon') {
-    outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 } });
+    outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 }, faint: { value: FAINT } });
     composer.addPass(outline);
   } else if (style === 'paint') {
     composer.addPass(new FilterPass(PAINT, {}));
@@ -135,6 +168,10 @@ export function buildPost(renderer, scene, style, camera) {
         outline.material.uniforms.cameraFar.value = camera.far;
       }
       composer.render();
+    },
+    // How strong the toon outline is on needles and floor plants (1 as on everything else): for a test to set, and to put back with no value.
+    faint(v = FAINT) {
+      if (outline) outline.material.uniforms.faint.value = v;
     },
     setSize(w, h, pixelRatio) {
       composer.setPixelRatio(pixelRatio);

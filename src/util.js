@@ -11,7 +11,7 @@ export const STYLE = (() => {
   return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : 'smooth';
 })();
 export const SMOOTH = STYLE === 'smooth';
-const TOON = STYLE === 'toon';
+export const TOON = STYLE === 'toon';
 // Flat facets in low poly and under the paint filter; smooth normals otherwise.
 export const FLAT = STYLE === 'low' || STYLE === 'paint';
 // A segment count, raised for the smooth look.

@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T24, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T25, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -951,11 +951,11 @@ def run(p):
             ctx, pg, logs = open_page(browser, scale=2, url=url)
             pg.evaluate("document.getElementById('card').hidden = true")
             # The budgets are per look, and T9 runs on each: the default page, and the plain look at ?style=low. The plain look keeps the
-            # spec's 400 calls and 1.5 million triangles. The smooth look, the default since 2026-12-16, has 13 times the triangles by
-            # design (measured at its start: 524 to 622 calls, 19.3 million triangles in view, 60 fps), so its budgets sit just above what
-            # it draws, to catch a regression rather than to hold it to the plain look's numbers.
+            # spec's 400 calls and 1.5 million triangles. The smooth look, the default since 2026-12-16, has several times the triangles by
+            # design, so its budgets sit just above what it draws (2026-12-22: 328 to 505 calls, 9.4 million triangles in view at
+            # most, 60 fps), to catch a regression rather than to hold it to the plain look's numbers.
             look = pg.evaluate('__pp.style')
-            max_calls, max_tris = {'smooth': (700, 22e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
+            max_calls, max_tris = {'smooth': (560, 10e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
             # The third view has the words under the passenger's visor on screen (one more see-through mesh, which a slowdown or extra draw calls in them would show
             # nowhere else): she looks up at the middle of the shut visor. It is last, since it turns the head the others do not.
             visor_view = "__pp.mode('fp'); __pp.visorTo(0); (() => { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); })()"
@@ -1332,8 +1332,14 @@ def run(p):
         # and the pointer is the only red above the console's rocker.
         pg.evaluate("__pp.people(false); __pp.mode('fp'); __pp.cam(-0.005, 0.95, 0.15, -0.005, 0.7, -0.25, 24); document.getElementById('card').hidden = true; __pp.step(1/60)")
         pg.wait_for_timeout(200)
+        # A tree's shade over the dash would dim the chrome and the red below the counts' levels, and where one falls depends on
+        # the forest, not on the dash: the one picture is taken with the forest away, so no tree shades it.
+        pg.evaluate('__pp.forest(false); __pp.step(1/60)')
+        pg.wait_for_timeout(200)
         row = pg.screenshot()
+        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
         pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
+        pg.evaluate('__pp.forest(true)')
         # The round vent that stood at the end of her side of the dash is gone (the owner: "you can skip the circular air vent").
         # A vent can be seen in two places now: through the open lid, where the old one would show in the black pocket (the long
         # lid hides it when shut), and on the open face beyond the lid, out to the end of the dash. Both must be plain dark: no steel
@@ -1350,7 +1356,6 @@ def run(p):
         pg.evaluate("document.getElementById('dot').style.visibility = ''; __pp.cam(); __pp.people(true)")
         check('T14 no round vent shows in the open glove box (the pocket is plain dark: no pixel above 80 of 255)', pocket < 80, f'brightest {pocket}')
         check('T14 no round vent stands on the open face beside the lid (it is plain dark: no pixel above 80 of 255)', beside < 80, f'brightest {beside}')
-        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
         check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
         check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
         check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
@@ -3012,6 +3017,33 @@ def run(p):
         check('T24 the driver wears no dark lenses, and still wears his clear glasses', not him['dark'] and him['clear'], str(him))
         check('T24 she wears the dark lenses and no clear glasses', her['dark'] and not her['clear'], str(her))
         check('T24 her two lenses read as one pair: the gap over her nose is 10 to 20 mm, under 40 percent of a lens', 10 <= her.get('gap', 0) <= 20 and her['gap'] <= 0.4 * her['width'], f"gap {her.get('gap', 0):.1f} mm, lens {her.get('width', 0):.1f} mm")
+        ctx.close()
+
+    if wants('T25'):
+        # The toon look's outline is faint on needles and floor plants, where a full line round each blade would blacken them, and full on
+        # everything else: the car keeps its line in front of them. One still frame is taken twice, as it is and with the faint lines at
+        # full strength: along the car's red parts the two must be the same, and among the plants they must not.
+        ctx, pg, logs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+        pg.evaluate("document.getElementById('card').hidden = true; document.getElementById('dot').style.visibility = 'hidden'; __pp.freeze(true); __pp.look(62, -4); __pp.step(3)")
+        beside = lost = thinned = 0
+        for spot in range(6):
+            pg.evaluate('__pp.skip(1.3)')
+            shots = []
+            for strength in ('', '1'):  # with no value: the strength the page itself uses
+                pg.evaluate(f'__pp.faint({strength}); __pp.step(0)')
+                pg.wait_for_timeout(100)
+                shots.append(Image.open(io.BytesIO(pg.screenshot())).convert('RGB').crop((0, 0, 1440, 560)))
+            usual, full = (im.tobytes() for im in shots)
+            w, h = shots[0].size
+            red = {i // 3 for i in range(0, len(full), 3) if full[i] > 150 and full[i + 1] < 70 and full[i + 2] < 70}
+            edge = {j for i in red for j in (i - 2, i - 1, i + 1, i + 2, i - w, i + w, i - 2 * w, i + 2 * w) if 0 <= j < w * h and max(full[j * 3:j * 3 + 3]) < 70}
+            changed = {i // 3 for i in range(0, len(full), 3) if max(abs(full[i + k] - usual[i + k]) for k in range(3)) > 24}
+            beside, lost, thinned = beside + len(edge), lost + len(edge & changed), thinned + len(changed - edge)
+            if spot == 0:
+                shots[0].save(os.path.join(SHOTS, 't25-toon.png'))
+        check('T25 toon look: the car keeps its outline in front of needles and plants (under 0.5% of it is thinned)', beside > 500 and lost < beside * 0.005, f'{lost} of {beside} pixels of its line')
+        check('T25 toon look: the outline is thinned on the needles and plants themselves', thinned > 20000, f'{thinned} pixels')
+        check('T25 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
     browser.close()
