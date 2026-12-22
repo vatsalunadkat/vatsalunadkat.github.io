@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T27, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T28, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -14,12 +14,14 @@ import sys
 from urllib.parse import urljoin
 from urllib.request import urlopen
 
-from PIL import Image, ImageFont
+from PIL import Image, ImageFont, ImageChops
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URL = os.environ.get('PP_URL') or 'file://' + os.path.join(ROOT, 'dist', 'index.html')  # PP_URL: another build, for the mutation checks
+PAGE = os.environ.get('PP_URL') or 'file://' + os.path.join(ROOT, 'dist', 'index.html')  # PP_URL: another build, for the mutation checks
+# A visit picks its scene at random, and every group but T28 looks at the day: so they ask for it by name.
+URL = PAGE + ('&' if '?' in PAGE else '?') + 'scene=day'
 args = sys.argv[1:]
 HEADED = '--headed' in args
 SHOTS = args[args.index('--shots') + 1] if '--shots' in args else os.path.join(ROOT, 'tests', 'shots')
@@ -1422,6 +1424,283 @@ def laptop_checks(browser):
     ctx.close()
 
 
+# ---- T28: the scenes ---------------------------------------------------------------------------------------------------
+
+def scene_url(name=None, extra=''):
+    """The page asking for scene `name`, or for none (it picks one)."""
+    query = '&'.join(q for q in (f'scene={name}' if name else '', extra) if q)
+    return PAGE + (('&' if '?' in PAGE else '?') + query if query else '')
+
+
+def first_random(value):
+    """The page's first random number, which picks the scene: `value`. Every one after it is random as ever."""
+    return f'(() => {{ const r = Math.random; let first = true; Math.random = () => (first ? ((first = false), {value}) : r()); }})();'
+
+
+def shot(pg):
+    return Image.open(io.BytesIO(pg.screenshot(scale='css'))).convert('RGB')
+
+
+def lum(c):
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+
+
+def contrast(img, box):
+    """The WCAG ratio between the light and the dark of what is in `box`: the 97th and the 20th percentile of its luminance."""
+    l = sorted(lum(c) for c in img.crop(tuple(box)).getdata())
+    return (l[int(len(l) * 0.97)] + 0.05) / (l[int(len(l) * 0.2)] + 0.05) if l else 0.0
+
+
+def pixels_apart(a, b, box=None, by=12):
+    """How many pixels of `box` differ by more than `by` in some colour."""
+    d = ImageChops.difference(a, b)
+    d = d.crop(box) if box else d
+    return sum(1 for c in d.getdata() if max(c) > by)
+
+
+def brightness(img, box):
+    l = img.crop(box).convert('L').getdata()
+    return sum(l) / len(l)
+
+
+def settled(pg):
+    pg.wait_for_function('!__pp.changing()', timeout=60000)
+    pg.wait_for_timeout(200)
+
+
+def aim_knob(pg):
+    for _ in range(3):
+        pg.evaluate('(() => { const a = __pp.aimAt(...__pp.knobAt()); __pp.look(a[0], a[1]); __pp.step(1/60); })()')
+    pg.mouse.move(pg.viewport_size['width'] // 2, pg.viewport_size['height'] // 2)
+    pg.wait_for_timeout(200)
+
+
+# Where the words that must be read at night are, each in its own view: the script that turns to them, and the script that says where they are on the screen.
+def aimed(spot):
+    return f'(() => {{ for (let i = 0; i < 3; i++) {{ const a = __pp.aimAt({spot}); __pp.look(a[0], a[1]); __pp.step(1/60); }} }})()'
+
+
+VISOR = "(() => { const c = __pp.visorLabel().corners; const xs = c.map((p) => p[0]), ys = c.map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; })()"
+
+
+def words(pg):
+    """The contrast of each thing with words on it, read from the picture: the three roof buttons, the visor's words and the scene switch's label."""
+    out = {}
+    pg.evaluate("__pp.mode('fp'); __pp.visorTo(0)")
+    pg.evaluate(aimed('0.38, 1.297, 0.196'))
+    pg.wait_for_timeout(1500)
+    out['visor words'] = contrast(shot(pg), pg.evaluate(VISOR))
+    pg.evaluate('__pp.look(0, 52); __pp.step(1)')
+    pg.wait_for_timeout(1000)
+    img = shot(pg)
+    for name in ('linkedin', 'github', 'youtube'):
+        out[f'{name} button'] = contrast(img, pg.evaluate(f"__pp.capBox('{name}')"))
+    aim_knob(pg)
+    pg.wait_for_timeout(1000)
+    out['switch label'] = contrast(shot(pg), pg.evaluate('__pp.labelBox()'))
+    pg.evaluate('__pp.look(-12, -55); __pp.step(1)')
+    pg.wait_for_timeout(1000)
+    out['Projects title'] = contrast(shot(pg), (775, 335, 940, 372))
+    return out
+
+
+def his_face(pg):
+    """How light his cheek and neck are in the picture, 0 to 255, with the view turned to him."""
+    pg.evaluate(aimed(HIS_FACE))
+    pg.wait_for_timeout(1200)
+    return brightness(shot(pg), (620, 490, 690, 580))
+
+
+def flakes(pg, roof=1.66):
+    """The most pixels, over several moments, that falling flakes change in views where the cabin fills the middle of the screen: looking down at her lap and
+    at his, with every flake painted loud and drawn large."""
+    worst = 0
+    for yaw, pitch in ((0, -62), (-55, -55), (30, -60)):
+        pg.evaluate(f"__pp.look({yaw}, {pitch}); __pp.step(1)")
+        pg.wait_for_timeout(500)
+        for _ in range(4):
+            pg.evaluate('__pp.skip(0.13); __pp.step(1/60)')
+            pg.evaluate('__pp.probeFalling({ show: false })')
+            without = shot(pg)
+            pg.evaluate(f"__pp.probeFalling({{ colour: '#ff00ff', grow: 5, roof: {roof} }})")
+            worst = max(worst, pixels_apart(without, shot(pg), (320, 250, 1120, 750), 40))
+    pg.evaluate('__pp.probeFalling({})')
+    return worst
+
+
+def scene_checks(browser):
+    still = NO_LOCK + 'window.__ppQuality = { ao: false };'  # the occlusion's own noise would move pixels between two pictures of one still frame
+
+    # A visit picks its own scene, every one can come up, an address can force one, and nothing is stored.
+    got = {}
+    for label, value, name in (('low', 0.01, None), ('high', 0.99, None), ('forced', 0.01, 'winter'), ('unknown', 0.99, 'summer')):
+        ctx, pg, logs = open_page(browser, init=NO_LOCK + first_random(value), url=scene_url(name))
+        got[label] = pg.evaluate('[__pp.scene(), __pp.scenes(), localStorage.length + sessionStorage.length]')
+        ctx.close()
+    names = got['low'][1]
+    check('T28 a visit picks its scene at random, and each scene can come up', got['low'][0] == names[0] and got['high'][0] == names[-1] and len(names) >= 2, str(got))
+    check('T28 ?scene= forces a scene, and an unknown name counts as none', got['forced'][0] == 'winter' and got['unknown'][0] == names[-1], str(got))
+    check('T28 nothing about the scene is stored', all(v[2] == 0 for v in got.values()), str(got))
+
+    # Day and night side by side: what each has, the same trunks, and the words on her things.
+    seen = {}
+    for name in ('day', 'winter'):
+        ctx, pg, logs = open_page(browser, init=still, url=scene_url(name))
+        pg.click('#go')
+        pg.wait_for_timeout(600)
+        pg.evaluate('__pp.freeze(true)')
+        s = {'dress': pg.evaluate('__pp.dress()'), 'trunks': pg.evaluate('__pp.trunks()'), 'words': words(pg), 'face': his_face(pg)}
+        pg.evaluate("__pp.mode('chase'); __pp.step(3)")
+        pg.wait_for_timeout(500)
+        s['chase'] = shot(pg)
+        if name == 'winter':
+            pg.evaluate("window.__beam = __pp.lamps.lampBeam.value.clone(); __pp.lamps.lampBeam.value.setRGB(0, 0, 0); __pp.step(0)")
+            pg.wait_for_timeout(300)
+            s['unlit'] = shot(pg)
+            pg.evaluate("__pp.lamps.lampBeam.value.copy(window.__beam); __pp.mode('fp'); __pp.step(1)")
+            s['flakes'] = flakes(pg)
+            s['through'] = flakes(pg, 0.2)
+            pg.evaluate("['lampColour'].forEach((k) => __pp.lamps[k].value.forEach((v) => v.set(0, 0, 0)))")
+            s['dark words'], s['dark face'] = words(pg), his_face(pg)
+        s['logs'] = logs
+        seen[name] = s
+        ctx.close()
+    d, w = seen['day'], seen['winter']
+    check('T28 by day there is no falling snow, the lamps and dials are as built, and no night theme colour', [d['dress'][k] for k in ('falling', 'head', 'tail', 'dials', 'theme')] == [0, '6b6450', '4a0808', 0.4, None], str(d['dress']))
+    check('T28 at night the head, tail and dial lamps are lit and snow falls', w['dress']['head'] != '000000' and w['dress']['tail'] != '000000' and w['dress']['dials'] > d['dress']['dials'] and w['dress']['falling'] > 3000, str(w['dress']))
+    check('T28 the winter forest stands on the same trunks as the day\'s', d['trunks'] == w['trunks'] and bool(d['trunks']), '')
+    road = (560, 250, 880, 420)  # behind the car: the road ahead of it
+    lit, unlit = brightness(w['chase'], road), brightness(w['unlit'], road)
+    check('T28 the headlights light the road ahead', lit > unlit * 1.25 and lit - unlit > 12, f'{unlit:.0f} unlit, {lit:.0f} lit')
+    # The lamps: pixels bright red at night where the day's picture, the car in the same place, has none.
+    box = (420, 420, 1020, 760)
+    glowing = sum(1 for n, m in zip(w['chase'].crop(box).getdata(), d['chase'].crop(box).getdata()) if n[0] > 225 and n[1] < 110 and n[2] < 90 and m[0] < 180)
+    check('T28 behind the car the tail lamps glow', glowing > 600, f'{glowing} pixels')
+    check('T28 no flake is ever inside the cabin', w['flakes'] == 0, f"{w['flakes']} pixels")
+    check('T28 that check sees flakes let through the roof', w['through'] > 50, f"{w['through']} pixels")
+    low = {k: round(v, 1) for k, v in w['words'].items() if v < 3}
+    check('T28 the words in the car are read at night (contrast 3 or more)', not low, ', '.join(f'{k} {v:.1f} (day {d["words"][k]:.1f})' for k, v in w['words'].items()))
+    check('T28 his face is lit at night', w['face'] >= 80, f"{w['face']:.0f} of 255 (day {d['face']:.0f})")
+    check('T28 those two checks see the dark without the cabin lamps', w['dark face'] < 80 and w['dark words']['Projects title'] < 3, f"face {w['dark face']:.0f}, Projects title {w['dark words']['Projects title']:.1f}")
+    check('T28 no console errors or warnings in either scene', not d['logs'] and not w['logs'], '; '.join((d['logs'] + w['logs'])[:3]))
+
+    # The switch on the dash, by mouse: there and back, with the drive and the view as they were; a second press while it changes does nothing more.
+    ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url('day'))
+    pg.click('#go')
+    pg.wait_for_timeout(600)
+    aim_knob(pg)
+    hover = pg.evaluate('__pp.info().hovered')
+    check('T28 the switch is found under the mouse', hover == 'scene', str(hover))
+    before = pg.evaluate('[__pp.info(), __pp.knob(), __pp.frames()]')
+    press(pg)
+    pg.wait_for_timeout(250)
+    mid = pg.evaluate('[__pp.changing(), __pp.dress().veil]')
+    press(pg)
+    settled(pg)
+    after = pg.evaluate('[__pp.info(), __pp.knob(), __pp.frames(), __pp.scene(), __pp.dress()]')
+    check('T28 a click on the switch changes the scene, behind a veil', after[3] == 'winter' and mid == [True, True] and not after[4]['veil'], f'{after[3]}, {mid}')
+    check('T28 a second press while it changes does nothing more', after[3] == 'winter', after[3])
+    check('T28 the switch has turned', abs(after[1] - before[1]) > 0.3, f'{before[1]:.2f} to {after[1]:.2f}')
+    check('T28 the drive goes on and the view stays', after[0]['metres'] > before[0]['metres'] and after[2] > before[2] and abs(after[0]['yaw'] - before[0]['yaw']) < 0.5 and abs(after[0]['pitch'] - before[0]['pitch']) < 0.5,
+          f"{before[0]['metres']:.0f} m to {after[0]['metres']:.0f} m")
+    press(pg)
+    settled(pg)
+    check('T28 and back again', pg.evaluate('__pp.scene()') == 'day' and pg.evaluate('__pp.dress().falling') == 0, pg.evaluate('__pp.scene()'))
+
+    # Twenty changes leave nothing behind.
+    counts = []
+    for n in range(20):
+        pg.evaluate('__pp.changeScene()')
+        settled(pg)
+        pg.wait_for_timeout(300)
+        work = pg.evaluate('__pp.work()')
+        counts.append((pg.evaluate('__pp.scene()'), work['geometries'], work['textures'], work['programs']))
+    growth = {s: sorted({c[1:] for c in counts[2:] if c[0] == s}) for s in ('day', 'winter')}
+    check('T28 twenty changes leave nothing behind: geometries, textures and programs stay as they were', all(max(x[i] for x in v) - min(x[i] for x in v) <= (0, 0, 2)[i] for v in growth.values() for i in range(3)), str(growth))
+
+    # Every step of the fallback, the forest's live swap among them, works in the winter, and so does a change after it.
+    pg.evaluate('__pp.changeScene()') if pg.evaluate('__pp.scene()') == 'day' else None
+    settled(pg)
+    took = []
+    for _ in range(7):
+        name = pg.evaluate('__pp.fallBack()')
+        if not name:
+            break
+        pg.wait_for_function('!__pp.level().busy', timeout=60000)
+        pg.wait_for_timeout(500)
+        took.append(name)
+    state = pg.evaluate('[__pp.scene(), __pp.dress().falling]')
+    pg.screenshot(path=os.path.join(SHOTS, 't28-winter-fallen-back.png'))
+    pg.evaluate('__pp.changeScene()')
+    settled(pg)
+    check('T28 every fallback step works in the winter, and the scene still changes after them', 'forest' in took and state[0] == 'winter' and state[1] > 0 and pg.evaluate('__pp.scene()') == 'day', f'{took} {state}')
+    check('T28 no console errors or warnings over the changes', not logs, '; '.join(logs[:3]))
+    ctx.close()
+
+    # With the pointer locked, and by the key.
+    ctx, pg, logs = open_page(browser, url=scene_url('day'))
+    pg.click('#go')
+    pg.wait_for_timeout(600)
+    locked = pg.evaluate('!!document.pointerLockElement')
+    for _ in range(3):
+        pg.evaluate('(() => { const a = __pp.aimAt(...__pp.knobAt()); __pp.look(a[0], a[1]); __pp.step(1/60); })()')
+    pg.wait_for_timeout(200)
+    press(pg)
+    pg.wait_for_timeout(100)
+    settled(pg)
+    one = pg.evaluate('__pp.scene()')
+    pg.keyboard.press('n')
+    pg.wait_for_timeout(100)
+    settled(pg)
+    check('T28 the switch works with the pointer locked, and the N key with it', locked and one == 'winter' and pg.evaluate('__pp.scene()') == 'day', f'locked {locked}, {one}')
+    ctx.close()
+
+    # By touch, on a phone; and the night asks the phone for no more triangles than the day.
+    tris = {}
+    for name in ('day', 'winter'):
+        ctx, pg, logs = handheld(browser, 390, 844, url=scene_url(name))
+        pg.evaluate('__pp.freeze(true)')
+        worst = 0
+        for _ in range(8):
+            pg.evaluate('__pp.skip(0.37)')
+            pg.wait_for_timeout(120)
+            worst = max(worst, pg.evaluate('__pp.info().viewTriangles'))
+        tris[name] = worst
+        pg.evaluate('__pp.freeze(false)')
+        if name == 'day':
+            at = pg.evaluate(FIND_RING, 'scene')
+            if at:
+                pg.wait_for_timeout(400)
+                pg.tap('#c', position={'x': at['x'], 'y': at['y']})
+                pg.wait_for_timeout(100)
+                settled(pg)
+            check('T28 on a phone the switch has a ring, and a tap on it changes the scene', bool(at) and pg.evaluate('__pp.scene()') == 'winter', str(at))
+        check(f'T28 no console errors or warnings on the phone, {name}', not logs, '; '.join(logs[:3]))
+        ctx.close()
+    check('T28 the night draws at most a tenth more triangles than the day on a phone', tris['winter'] <= 1.1 * tris['day'], str(tris))
+
+    # Before the scene is there the page is already the night's: no bright flash. And less motion means fewer flakes.
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page()
+    pg.goto(scene_url('winter'), wait_until='commit')
+    pg.wait_for_function("document.getElementById('card')")
+    img = shot(pg)
+    corner = img.getpixel((20, 20))
+    check('T28 the page is dark before a night scene is built', max(corner) < 110, str(corner))
+    pg.screenshot(path=os.path.join(SHOTS, 't28-winter-loading.png'))
+    ctx.close()
+    ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('winter'), reduced='reduce')
+    less = pg.evaluate('__pp.dress().falling')
+    ctx.close()
+    ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('winter'))
+    full = pg.evaluate('__pp.dress().falling')
+    ctx.close()
+    check('T28 with less motion asked for, at most half the snow falls', 0 < less <= full / 2 + 2, f'{less} of {full}')
+
+
 def run(p):
     browser = p.chromium.launch(channel='chrome', headless=not HEADED,
                                 args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'])
@@ -2623,7 +2902,7 @@ def run(p):
                     check('T17 (approved) about.md then carries the facts the page shows', body2.startswith('# Vatsal Unadkat') and 'Jun 2021 - Aug 2022: Mindstix' in body2 and 'Lead Software Engineer' in body2, body2[:80])
                 else:
                     check('T17 (blank) about.md is then empty', body2 == '', repr(body2)[:80])
-                ctx2, pg2, logs2 = open_page(browser, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html'))
+                ctx2, pg2, logs2 = open_page(browser, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html') + '?scene=day')
                 pg2.click('#go')
                 pg2.wait_for_timeout(400)
                 for _ in range(3):
@@ -3582,7 +3861,7 @@ def run(p):
                 built_ok, why = False, str(err)
             check('T22 the page builds from a scratch copy of the sources with the two-page stand-in CV', built_ok, why)
             if built_ok:
-                ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html'))
+                ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url='file://' + os.path.join(work, 'dist', 'index.html') + '?scene=day')
                 cv2 = pg.evaluate('__pp.cv()')
                 aim2 = f"(() => {{ const a = __pp.aimAt({cv2['at'][0]}, {cv2['at'][1]}, {cv2['at'][2]}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()"
                 for _ in range(3):
@@ -3948,6 +4227,9 @@ def run(p):
     if wants('T27'):
         laptop_checks(browser)
         laptop_more(browser)
+
+    if wants('T28'):
+        scene_checks(browser)
 
     browser.close()
 

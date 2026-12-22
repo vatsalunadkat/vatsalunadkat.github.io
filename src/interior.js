@@ -302,6 +302,32 @@ function dialSheet() {
       g.fillStyle = white;
       g.fillRect(-6, -118, 12, 36);
     });
+    cell(2, 2, () => { // over the scene knob: the winter's flake, the word, the summer's sun
+      g.fillStyle = '#bfbcb2';
+      g.fillRect(-128, -122, 256, 52);
+      text('SCENE', 0, -95, 37, '#17181b');
+      g.strokeStyle = '#17181b';
+      g.lineWidth = 4.5;
+      g.lineCap = 'round';
+      for (let i = 0; i < 6; i++) { // the flake
+        const a = (i * Math.PI) / 3 + Math.PI / 2;
+        g.beginPath();
+        g.moveTo(-96, -96);
+        g.lineTo(-96 + Math.cos(a) * 20, -96 + Math.sin(a) * 20);
+        g.stroke();
+      }
+      g.fillStyle = '#17181b'; // the sun
+      g.beginPath();
+      g.arc(96, -96, 9, 0, Math.PI * 2);
+      g.fill();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        g.beginPath();
+        g.moveTo(96 + Math.cos(a) * 14, -96 + Math.sin(a) * 14);
+        g.lineTo(96 + Math.cos(a) * 21, -96 + Math.sin(a) * 21);
+        g.stroke();
+      }
+    });
     cell(0, 2, () => { // beside the hazard rocker: I over O
       g.fillStyle = '#26272c';
       g.fillRect(-128, -128, 256, 256);
@@ -419,12 +445,13 @@ export function buildInterior(car, env) {
     add(cyl(r * 0.13, 0.008, 10), C.black, { at: [x, GY, GZ + 0.006], rot: [90, 0, 0] });
   }
   const needles = {};
+  const needleMat = std('#ff5a1e', 0.5, 0, { emissive: '#5a1804' });
   for (const [name, x, r, col] of [['speed', -0.465, 0.062, 0], ['revs', -0.3, 0.062, 1]]) {
     gauge(x, r, col, 0);
     const n = new THREE.Group();
     n.position.set(x, GY, -0.229);
     n.userData.live = true;
-    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), std('#ff5a1e', 0.5, 0, { emissive: '#5a1804' }), 0, r * 0.38, 0, n).castShadow = false;
+    mesh(new THREE.BoxGeometry(0.0045, r * 0.9, 0.002), needleMat, 0, r * 0.38, 0, n).castShadow = false;
     mesh(new THREE.BoxGeometry(0.0075, r * 0.26, 0.002), std('#101012', 0.6), 0, -r * 0.1, 0, n).castShadow = false; // the short black tail
     body.add(n);
     needles[name] = n;
@@ -885,9 +912,46 @@ export function buildInterior(car, env) {
     cabin.rod(onFace(x, PY, 0.013), onFace(x, PY + 0.008, 0.041), 0.0045, C.metal, { metal: true, sides: 8 });
     cabin.add(ball(0.0063), C.metal, { at: onFace(x, PY + 0.008, 0.041).toArray(), metal: true });
   }
-  onDash(cabin, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
+  const knobKit = kit(rand); // the knob is a piece of its own, which turns
+  onDash(knobKit, cyl(0.0185, 0.012, 18), C.black, PX + 0.1, PY, 0.01, { round: true, edge: true });
   cabin.add(new THREE.TorusGeometry(0.0205, 0.0025, 5, 18), C.steel, { at: onFace(PX + 0.1, PY, 0.008).toArray(), quat: FQ, metal: true });
-  onDash(cabin, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
+  onDash(knobKit, chamfer(0.0042, 0.015, 0.003, 0.001), C.red, PX + 0.1 + 0.0035, PY + 0.0065, 0.0165, { turn: -28 });
+  // The knob chooses the scene: its pointer stands at the flake or the sun on the label over it. It turns about its own
+  // axis, so it hangs on a pivot at its middle and keeps its own paint, to light up when it is pointed at.
+  const knobMats = { paint: mats.paint.clone() };
+  const knobAt = onFace(PX + 0.1, PY, 0);
+  const pivot = new THREE.Group();
+  pivot.userData.live = true;
+  pivot.position.copy(knobAt);
+  body.add(pivot);
+  const turned = new THREE.Group();
+  turned.position.copy(knobAt).negate();
+  pivot.add(turned);
+  knobKit.build(turned, { paint: knobMats.paint, line: mats.line });
+  const sceneHit = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), new THREE.MeshBasicMaterial());
+  sceneHit.position.copy(onFace(PX + 0.1, PY, 0.022));
+  sceneHit.layers.set(HIT_LAYER);
+  sceneHit.userData.part = 'scene';
+  body.add(sceneHit);
+  const sceneLabel = decal(new THREE.PlaneGeometry(0.084, 0.021), 2, 2, 0).applyQuaternion(FQ).translate(...onFace(PX + 0.096, PY + 0.054, 0.0025).toArray());
+  dials.push(sceneLabel);
+  sceneLabel.computeBoundingBox();
+  const KNOB_STEP = 56; // degrees from one scene's mark to the next
+  let knobTo = 0, knobNow = 0;
+  const knob = {
+    angle: () => knobNow,
+    set(i, at) {
+      knobTo = i * KNOB_STEP;
+      if (at) knobNow = knobTo;
+      pivot.quaternion.setFromAxisAngle(faceOut, deg(knobNow));
+    },
+    update(dt) {
+      if (knobNow === knobTo) return;
+      const d = knobTo - knobNow;
+      knobNow += Math.sign(d) * Math.min(Math.abs(d), dt * 260);
+      pivot.quaternion.setFromAxisAngle(faceOut, deg(knobNow));
+    },
+  };
   for (const x of [PX - 0.1315, PX + 0.1315]) onDash(cabin, cyl(0.003, 0.005, 8), C.steel, x, PY, 0.009, { round: true, metal: true });
 
   // The glove box: a raised frame round a black pocket, and the lid, a piece of its own (live) hinged at the pocket's floor.
@@ -1053,6 +1117,7 @@ export function buildInterior(car, env) {
   body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
 
   return {
+    lamps: { dial: dialMat, needle: needleMat }, knob, knobMats, sceneHit, sceneLabel: sceneLabel.boundingBox.clone(),
     words: LABEL.text,
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, visorLabel, visorSlab, mirrors: { makeup, rear },

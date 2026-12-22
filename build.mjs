@@ -27,6 +27,16 @@ const font = await readFile('node_modules/@fontsource-variable/nunito/files/nuni
 if (!page.includes('/*FONT*/')) throw new Error('src/index.html has no /*FONT*/ marker');
 const fontFace = `@font-face{font-family:"Nunito";font-style:normal;font-display:swap;font-weight:200 1000;src:url(data:font/woff2;base64,${font.toString('base64')}) format("woff2")}`;
 
+// The head of the page picks the scene and paints the page's colour before anything else is read (src/themes.js).
+const { THEMES, pickScene } = await import('./src/themes.js');
+if (!page.includes('/*SCENE*/')) throw new Error('src/index.html has no /*SCENE*/ marker');
+const early = `(()=>{const T=${JSON.stringify(THEMES)};${pickScene.toString()}
+globalThis.__ppPaint=(id,veil)=>{const t=T.find((x)=>x.id===id),r=document.documentElement;
+r.style.setProperty('--page',t.page);r.style.setProperty('--haze',t.mid);if(veil)return;r.dataset.scene=id;r.style.colorScheme=t.dark?'dark':'';
+let m=document.querySelector('meta[name=theme-color]');if(!t.dark){m?.remove();return}
+if(!m){m=document.head.appendChild(document.createElement('meta'));m.name='theme-color'}m.content=t.page};
+__ppPaint(globalThis.__ppScene=pickScene(T.map((x)=>x.id)))})()`;
+
 await mkdir('dist', { recursive: true });
 // The site's icon, a file of its own so that Google can crawl it: src/favicon.png is a 192 px
 // copy of images/icons/favicon_1.png, the icon the site has always had.
@@ -43,7 +53,7 @@ for (const f of [CV.file, ...CV.pages.map((p) => p.src)]) {
   await copyFile(`src/${f}`, `dist/${f}`);
 }
 // A function replacer, so "$&" and friends inside the bundle stay literal.
-await writeFile('dist/index.html', page.replace('/*FONT*/', () => fontFace).replace('/*SCREENS*/', () => screensCss).replace('/*BUNDLE*/', () => code));
+await writeFile('dist/index.html', page.replace('/*SCENE*/', () => early).replace('/*FONT*/', () => fontFace).replace('/*SCREENS*/', () => screensCss).replace('/*BUNDLE*/', () => code));
 // about.md is public and the prompt points to it, so it is always written; it is blank until src/content.js says the owner approved it (ABOUT_APPROVED),
 // and then carries the same data the page shows.
 const { aboutMarkdown } = await import('./src/content.js');

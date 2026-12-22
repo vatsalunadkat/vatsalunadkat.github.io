@@ -7,6 +7,8 @@
 <meta name="google-site-verification" content="QLqJBPYTTvfXTWvDWCunnMF2LcqrrnydvgGHQZoiNI8">
 <link rel="icon" type="image/png" href="favicon.png">
 <meta name="description" content="A 3D drive you watch from the passenger seat of a glossy red 1970s coupe, cruising an endless straight road through a sunny Swedish pine forest. Move the mouse to look around the car and at the driver, roll your window down with the crank, flip down the sun visor's makeup mirror, or switch to a chase camera behind the car. Rounded and softly shaded, like a calm road-trip game.">
+<!-- Which scene this visit shows, and its colour behind everything, before a thing is painted. -->
+<script>/*SCENE*/</script>
 <style>
 /* VOICE: calm, sunny, nothing on screen but the drive.
    IDEA: the passenger seat of an old car on a long summer road.
@@ -23,7 +25,7 @@
   --sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f2}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--page,#cfe3f2)}
 body{font:600 16px/1.4 var(--rounded);color:var(--fg)}
 #c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 button,a{touch-action:manipulation}
@@ -53,6 +55,9 @@ button:disabled{background:var(--bg);color:var(--mut);border:2px dashed var(--li
 .plain:active:not(:disabled){transform:translateY(2px)}
 #cam{position:fixed;right:max(16px,var(--sar));bottom:max(16px,var(--sab))}
 /* A ring on each thing a finger can tap (src/touch.js): a finger has no hover to find them with. */
+/* Drawn over the drive while the scene is changed (src/main.js): a haze in the new scene's colours. */
+#veil{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .38s ease-in-out;background:radial-gradient(circle at 50% 42%,var(--haze,#e8f2fa),var(--page,#cfe3f2) 75%)}
+#veil.on{opacity:1}
 #spots{position:fixed;inset:0;overflow:hidden;pointer-events:none}
 #spots i{position:absolute;left:0;top:0;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:3px solid var(--key);box-shadow:0 0 0 2px rgba(42,34,56,.75),inset 0 0 0 2px rgba(42,34,56,.75)}
 #spots i[hidden]{display:none}
@@ -125,6 +130,7 @@ body:has(#go[aria-busy]) #c{pointer-events:none} /* a click on the scene does no
     <div id="cv-pane" class="cvpane" tabindex="0" role="region"></div>
   </section>
 </div>
+<div id="veil" aria-hidden="true"></div>
 <section id="card" class="card" aria-labelledby="card-h">
   <h1 id="card-h">Ride along with Vatsal</h1>
   <p id="card-p">Move the mouse to look around, then click what catches your eye.</p>

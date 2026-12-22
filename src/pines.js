@@ -624,5 +624,5 @@ export function buildForest(scene, start, from) {
     for (const m of materials) m.dispose();
   }
 
-  return { scroll, bounds, show, needles, state, trunks, dispose };
+  return { scroll, bounds, show, needles, state, trunks, dispose, materials: { tree: mat, plant: plantMat } };
 }

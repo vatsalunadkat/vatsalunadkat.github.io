@@ -43,7 +43,7 @@ const SWING_STEP = 0.05;
 // driver: { hits, face, faceYou }, the person who looks at you when you click him; the About page opens from him (attach(screens)).
 // books: { hits, lift, spot, mark }, the pile in her lap; the shelf of projects opens from it (attach(screens, shelf)).
 // The paper folder on the dash (interior.cvHit) opens the CV reader (attach(screens, shelf, cv)).
-export function buildLook({ canvas, body, scene, interior, car, ui, driver, books, ready = () => true }) {
+export function buildLook({ canvas, body, scene, interior, car, ui, driver, books, ready = () => true, onScene }) {
   // ---- The eyes: a neck pivot in the body, pitch on a child joint, the eye ahead of it.
   const neck = new THREE.Group();
   neck.position.set(0.38, 1.0, 0.62);
@@ -111,8 +111,10 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     const talk = s.hovered === 'driver';
     const read = s.hovered === 'books' || s.hovered === 'cv';
     const wait = s.waiting?.link;
-    ui.tip.hidden = !wait && s.hovered !== 'switch' && !link && !talk && !read;
-    ui.tipText.textContent = wait ? `Click to open ${wait.label}` : link ? `Open ${link.label}` : talk ? 'Talk to him' : s.hovered === 'cv' ? 'Read his CV' : read ? 'Open the projects' : 'Change camera';
+    const knob = s.hovered === 'scene';
+    ui.tip.hidden = !wait && !knob && s.hovered !== 'switch' && !link && !talk && !read;
+    ui.tipText.textContent = wait ? `Click to open ${wait.label}` : link ? `Open ${link.label}` : talk ? 'Talk to him' : s.hovered === 'cv' ? 'Read his CV' : read ? 'Open the projects' : knob ? 'Change the scene' : 'Change camera';
+    ui.tipKey.textContent = knob ? 'N' : 'C';
     ui.tipKey.hidden = !!wait || !!link || talk || read;
     if (!ui.tip.hidden) placeTip();
     canvas.style.cursor = s.mode === 'fp' && s.looking === 'drag' && s.hovered ? 'pointer' : '';
@@ -225,6 +227,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       closePage();
     }
     if (e.code === 'KeyC') setMode(s.mode === 'fp' ? 'chase' : 'fp');
+    else if (e.code === 'KeyN') onScene?.();
     else if (e.code === 'KeyF') { s.fps = !s.fps; ui.fps.hidden = !s.fps; }
     else if (e.code === 'Escape' && s.looking === 'drag') { s.looking = 'idle'; drag = null; refresh(); }
     giveBack();
@@ -254,7 +257,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   const ray = new THREE.Raycaster();
   ray.layers.set(HIT_LAYER);
   ray.far = REACH;
-  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.cvHit, interior.switchHit, ...interior.arcade.hits, ...driver.hits, ...books.hits];
+  const targets = [interior.crankHit, interior.visorHit, interior.gloveHit, interior.cvHit, interior.switchHit, interior.sceneHit, ...interior.arcade.hits, ...driver.hits, ...books.hits];
   const CENTRE = new THREE.Vector2(0, 0);
 
   // His page: he turns to you, the view closes in on his face, and the page opens from his glasses.
@@ -400,6 +403,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     else if (s.hovered === 'visor') s.visorTarget = s.visorTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'glovebox') s.gloveTarget = s.gloveTarget > 0.5 ? 0 : 1;
     else if (s.hovered === 'switch') setMode('chase');
+    else if (s.hovered === 'scene') onScene?.();
     else if (s.hovered === 'driver') openPage('about');
     else if (s.hovered === 'books') openPage('projects');
     else if (s.hovered === 'cv') openPage('cv');
@@ -443,6 +447,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     glovebox: [interior.gloveMats.paint, interior.gloveMats.metal],
     cv: [interior.cvMats.paint],
     switch: [interior.switchMats.metal],
+    scene: [interior.knobMats.paint],
     ...Object.fromEntries(LINKS.map((l) => [`link-${l.id}`, [interior.arcade.mats[l.id]]])),
   };
   // Each part goes back to the shade it had (cabin paint is not quite black), not to black.
@@ -496,6 +501,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     crank: middle(interior.crankHit),
     visor: middle(interior.visorHit),
     switch: middle(interior.switchHit),
+    scene: middle(interior.sceneHit),
     ...Object.fromEntries(LINKS.map((l) => [`link-${l.id}`, linkCap(l.id)])),
   };
   // The parts in sight that a tap can reach now, each with the place of its ring on the screen.
