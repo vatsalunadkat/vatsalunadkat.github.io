@@ -36,6 +36,7 @@ class FilterPass extends Pass {
   }
 }
 
+const FAINT = 0.2; // the strength of the outline on needles and floor plants, of 1
 // Cartoon outlines from the depth buffer. The reciprocal of the view distance changes
 // linearly across any flat surface on screen, so its second difference is zero inside a
 // face and large at silhouettes and creases; lines fade out with distance into the haze.
@@ -151,7 +152,7 @@ export function buildPost(renderer, scene, style, camera, car) {
     shadeOnlyTheCar(ao, scene, car);
     composer.addPass(ao);
   } else if (style === 'toon') {
-    outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 }, faint: { value: 0.2 } });
+    outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 }, faint: { value: FAINT } });
     composer.addPass(outline);
   } else if (style === 'paint') {
     composer.addPass(new FilterPass(PAINT, {}));
@@ -168,8 +169,8 @@ export function buildPost(renderer, scene, style, camera, car) {
       }
       composer.render();
     },
-    // How strong the toon outline is on needles and floor plants (1 as on everything else): for a test to set.
-    faint(v) {
+    // How strong the toon outline is on needles and floor plants (1 as on everything else): for a test to set, and to put back with no value.
+    faint(v = FAINT) {
       if (outline) outline.material.uniforms.faint.value = v;
     },
     setSize(w, h, pixelRatio) {
