@@ -163,17 +163,26 @@ export function buildPost(renderer, scene, style, camera, car) {
   }
   const output = new OutputPass();
   composer.addPass(output);
+  let lone = false; // only the buffer the scene is drawn into is in use
 
   return {
     // For a machine too slow for it (src/fallback.js): the scene goes on through the same buffers, with no occlusion over it.
     occlusionOff() {
       if (!ao) return;
-      ao.enabled = false;
+      composer.removePass(ao);
+      ao.dispose();
+      ao.gtaoMaterial.dispose(); // the two that dispose() leaves
+      ao.blendMaterial.dispose();
+      ao = null;
       // The composer swaps its two buffers after each pass that asks to: with the occlusion gone that would be once a frame,
       // and every other frame would draw the scene into the buffer that does not smooth.
       output.needsSwap = false;
+      // Nothing writes the other buffer now: it is kept at one pixel, since the composer still holds it.
+      lone = true;
+      composer.renderTarget1.setSize(1, 1);
     },
     samples: () => [composer.renderTarget2.samples, composer.renderTarget1.samples],
+    buffers: () => [composer.renderTarget2, composer.renderTarget1].map((t) => [t.width, t.height]),
     render(camera) {
       scenePass.camera = camera;
       if (ao) ao.camera = camera;
@@ -190,6 +199,7 @@ export function buildPost(renderer, scene, style, camera, car) {
     setSize(w, h, pixelRatio) {
       composer.setPixelRatio(pixelRatio);
       composer.setSize(w, h);
+      if (lone) composer.renderTarget1.setSize(1, 1);
     },
   };
 }

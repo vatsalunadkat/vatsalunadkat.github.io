@@ -605,7 +605,7 @@ export function buildForest(scene, start, from) {
   // Where every trunk of one chunk in three stands, for the tests: the same forest, however it is drawn.
   const trunks = () => chunks.filter((c) => c.index % 3 === 0).map((c) => c.meshes.flatMap((m) => Array.from({ length: m.count }, (_, i) => {
     const e = m.instanceMatrix.array;
-    return `${m.userData.band} ${m.userData.kind} ${Math.round(e[i * 16 + 12])} ${Math.round(e[i * 16 + 14])}`;
+    return `${m.userData.band} ${m.userData.kind} ${Math.round(e[i * 16 + 12] * 100)} ${Math.round(e[i * 16 + 14] * 100)}`;
   })).sort());
   // Takes the forest out of the scene and gives back what it held on the graphics card.
   function dispose() {

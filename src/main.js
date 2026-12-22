@@ -218,8 +218,9 @@ async function run(renderer) {
   const frustum = new THREE.Frustum();
   const pv = new THREE.Matrix4();
   const eye = new THREE.Vector3();
-  // A mirror a few pixels across (all of them, from behind the car) is redrawn every third frame, each in its own turn: what
-  // it shows cannot be made out, and each drawing of one is much of the forest again.
+  // From behind the car a mirror a few pixels across (all of them are) is redrawn every third frame, each in its own turn:
+  // what it shows cannot be made out, and each drawing of one is much of the forest again. From a seat every one is drawn,
+  // however small the window makes it.
   const TINY = 40; // CSS px across
   const list = Object.entries(mirrors);
   const drawnAt = list.map(() => -Infinity);
@@ -233,7 +234,7 @@ async function run(renderer) {
       st.inView = frustum.intersectsObject(m.mesh);
       const open = name !== 'makeup' || look.visorOpen() > 0.1;
       if (!open || !st.facing || !st.inView) continue;
-      if (m.renders && m.across(cam, eye, innerHeight) < TINY && (drawn + i) % 3) continue;
+      if (look.state.mode === 'chase' && m.renders && m.across(cam, eye, innerHeight) < TINY && (drawn + i) % 3) continue;
       wanted.push(i);
     }
     // On a slow machine (src/fallback.js) they take turns: one a frame at most, the one that has waited longest, and none
@@ -313,6 +314,8 @@ async function run(renderer) {
   let trees = QUALITY.forest;
   let shadowMap = QUALITY.shadowMap;
   let rebuilding = false;
+  let planted = null; // the newest shader when a replanted forest had been compiled, for the tests
+  const newestProgram = () => Math.max(...renderer.info.programs.map((p) => p.id));
   const drawnNow = () => ({ ao, mirrorTurns, pixelRatio, forest: trees, shadowMap });
   function setPixelRatio(to) {
     pixelRatio = to;
@@ -338,8 +341,9 @@ async function run(renderer) {
     if ('forest' in set) replant(set.forest);
     return step.name;
   }
-  // The other forest is built beside the one on screen (a fifth of a second or less), its shaders are compiled while the
-  // drive goes on, and then it takes the old one's place: the same trunks where they stood.
+  // The other forest is built beside the one on screen, in one go: one long frame (34 ms of building on an Apple M6, 126 ms
+  // with its processor slowed four times). Its shaders are compiled while the drive goes on, and then it takes the old one's
+  // place: the same trunks where they stood.
   async function replant(kind) {
     rebuilding = true;
     trees = kind;
@@ -349,9 +353,23 @@ async function run(renderer) {
     const next = buildForest(holder, undefined, forest.state());
     try {
       renderer.setRenderTarget(interior.mirrors.rear.rt); // compiled for a buffer, as the scene is drawn into one
-      const compiled = renderer.compileAsync(holder, look.camera(), scene);
+      const compiled = [renderer.compileAsync(holder, look.camera(), scene)];
+      // The shadow pass draws with a mesh's customDepthMaterial, which compile() does not look at: so the meshes wear it
+      // while it is compiled, as that pass will draw them (the other side of the leaf, no fog).
+      const casting = [];
+      holder.traverse((o) => { if (o.customDepthMaterial) casting.push([o, o.material]); });
+      for (const [o, material] of casting) {
+        o.material = o.customDepthMaterial;
+        o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
+      }
+      const { fog } = scene;
+      scene.fog = null;
+      compiled.push(renderer.compileAsync(holder, look.camera(), scene));
+      scene.fog = fog;
+      for (const [o, material] of casting) o.material = material;
       renderer.setRenderTarget(null);
-      await compiled;
+      await Promise.all(compiled);
+      planted = newestProgram();
     } catch {
       // the first frame compiles what is left
     }
@@ -586,7 +604,7 @@ async function run(renderer) {
     level: () => ({ ...drawnNow(), busy: rebuilding }),
     judge: createJudge,
     nextStep,
-    work: () => ({ samples: post?.samples() ?? null }),
+    work: () => ({ samples: post?.samples() ?? null, buffers: post?.buffers() ?? null, newest: newestProgram(), planted, ...renderer.info.memory }),
     trunks: () => forest.trunks(),
     // The box round his head and hair on the screen (px: left, top, right, bottom), and what a tap can reach now with the place of each ring.
     headBox: () => {

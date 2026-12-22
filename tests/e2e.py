@@ -1085,6 +1085,200 @@ JUDGE = """(o) => {
 }"""
 
 
+# As JUDGE, for a run in phases: each (seconds, ms between frames, ms a frame takes to draw); a list of gaps is gone round.
+PHASES = """(phases) => {
+  const judge = __pp.judge();
+  const steps = [];
+  let probes = 0, now = 1000, end = 1000;
+  for (const [seconds, every, cost] of phases) {
+    const gaps = [].concat(every);
+    end += seconds * 1000;
+    for (let i = 0; now < end; i++) {
+      now += gaps[i % gaps.length];
+      if (judge.tick(now)) {
+        probes++;
+        if (judge.cost(now, cost)) steps.push(Math.round((now - 1000) / 100) / 10);
+      }
+    }
+  }
+  return { steps, probes };
+}"""
+
+# Frames made 60 ms longer while window.__slow is set: a busy main thread, standing in for a slow machine.
+BUSY = """(() => { window.__slow = false; const f = () => { if (window.__slow) { const t = performance.now(); while (performance.now() - t < 60); } requestAnimationFrame(f); }; requestAnimationFrame(f); })()"""
+HIDE = "(h) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }"
+# The road at `metres` from its start: the same chunks and the same trees in any page.
+TO = "(metres) => { const at = () => __pp.info().metres; const a = at(); __pp.skip(1); const speed = at() - a; __pp.skip((metres - at()) / speed); __pp.step(0); return at(); }"
+
+
+def whole(before, after):
+    """Is the second picture still the first one's scene? Both shrunk to 96 x 60: few cells may differ much."""
+    a, b = (Image.open(io.BytesIO(x)).convert('RGB').resize((96, 60), Image.BOX) for x in (before, after))
+    far = [sum(abs(i - j) for i, j in zip(p, q)) / 3 for p, q in zip(a.getdata(), b.getdata())]
+    return sum(f > 45 for f in far) / len(far) < 0.12 and sum(far) / len(far) < 18
+
+
+def take_steps(pg, each=None):
+    """Every step there is, one after another, in the running page. `each(name)` after each."""
+    names = []
+    while len(names) < 8:
+        name = pg.evaluate('__pp.fallBack()')
+        if not name:
+            break
+        pg.wait_for_function('!__pp.level().busy', timeout=60000)
+        pg.evaluate('__pp.step(0)')
+        names.append(name)
+        if each:
+            each(name)
+    return names
+
+
+def laptop_more(browser):
+    """What a step keeps and gives back, in the running page."""
+    # Seen from her seat, every mirror drawn is drawn at every frame, however small the window.
+    drawn = "([yaw, pitch]) => { __pp.look(yaw, pitch); __pp.step(3); const before = __pp.info().mirrors; for (let i = 0; i < 30; i++) __pp.step(1/60); const after = __pp.info().mirrors; return Object.fromEntries(Object.keys(after).map((k) => [k, after[k].renders - before[k].renders]).filter(([, n]) => n > 0)); }"
+    for label, make in (('1366x768', lambda: fresh(browser, 1366, 768)), ('1280x620, a short window', lambda: fresh(browser, 1280, 620)), ('a phone held sideways, 844x390', lambda: handheld(browser, 844, 390, 3))):
+        ctx, pg, logs = make()
+        pg.evaluate('__pp.freeze(true)')
+        short = {}
+        for yaw in (-80, -65, -50, -35, -20, 0, 20, 35, 50, 65, 80):
+            for k, n in pg.evaluate(drawn, [yaw, -5]).items():
+                if n != 30:
+                    short.setdefault(k, []).append((yaw, n))
+        check(f'T27 from her seat at {label} every mirror drawn is redrawn at every frame', not short, str(short))
+        ctx.close()
+
+    # A laptop's page (two pixels to a point), stepped all the way: what is given back, and the picture after each step.
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+    pg = ctx.new_page()
+    logs = []
+    pg.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') else None)
+    pg.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
+    pg.goto(URL)
+    pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+    pg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.look(0, -4)")
+    pg.evaluate(TO, 2000)
+    pg.evaluate('__pp.step(1/60)')
+    shots = [pg.screenshot()]
+    work = [pg.evaluate('__pp.work()')]
+    widths = [pg.evaluate("document.getElementById('c').width")]
+    torn, late = [], {}
+
+    def each(name):
+        pg.evaluate('__pp.step(0)')
+        shots.append(pg.screenshot())
+        work.append(pg.evaluate('__pp.work()'))
+        widths.append(pg.evaluate("document.getElementById('c').width"))
+        if not whole(shots[-2], shots[-1]):
+            torn.append(name)
+        if name == 'forest':
+            late.update(work[-1])
+
+    names = take_steps(pg, each)
+    check('T27 on a screen with two pixels to a point the page takes its five steps', names == ['ao', 'mirrors', 'pixels', 'forest', 'last'], str(names))
+    check('T27 the picture is whole after every step', not torn and len(shots) == 6, str(torn))
+    black = "(css) => { const d = document.createElement('div'); d.id = 'broken'; d.style.cssText = 'position:fixed;z-index:99;background:#000;' + css; document.body.appendChild(d); }"
+    broken = []
+    for css in ('inset:0', 'left:50%;top:0;right:0;bottom:0'):
+        pg.evaluate(black, css)
+        broken.append(whole(shots[-1], pg.screenshot()))
+        pg.evaluate("document.getElementById('broken').remove()")
+    check('T27 that check refuses a picture broken on purpose, black or half black', broken == [False, False], str(broken))
+    check('T27 the pixel step draws 1.25 pixels to a point, and the last one 1', widths == [2160, 2160, 2160, 1800, 1800, 1440], str(widths))
+    if len(work) == 6:
+        start, ao, mirrors, pixels, forest, last = work
+        check('T27 with the occlusion given up its textures go from the graphics card', ao['textures'] <= start['textures'] - 4, f"{start['textures']} to {ao['textures']}")
+        check('T27 and the buffer nothing is drawn into any more is a single pixel', ao['buffers'][1] == [1, 1] and ao['buffers'][0] == [2160, 1350] and last['buffers'] == [[1440, 900], [1, 1]], f"{ao['buffers']}, then {last['buffers']}")
+        check('T27 the forest step leaks no geometry and no texture', forest['geometries'] <= pixels['geometries'] and forest['textures'] <= pixels['textures'], f"geometries {pixels['geometries']} to {forest['geometries']}, textures {pixels['textures']} to {forest['textures']}")
+        check('T27 nor does the last step', last['geometries'] <= forest['geometries'] and last['textures'] <= forest['textures'], f"geometries {forest['geometries']} to {last['geometries']}, textures {forest['textures']} to {last['textures']}")
+        check('T27 the replanted forest was compiled before it was shown: no shader is made after', late['planted'] is not None and late['newest'] == late['planted'], f"compiled up to {late.get('planted')}, newest after {late.get('newest')}")
+    pg.set_viewport_size({'width': 1280, 'height': 800})
+    pg.wait_for_timeout(300)
+    pg.evaluate('__pp.step(1/60)')
+    after = pg.evaluate('__pp.work()')
+    check('T27 a resize after the steps draws at the new size, and the unused buffer stays a pixel', after['buffers'] == [[1280, 800], [1, 1]] and colours(pg.screenshot()) > 200, str(after['buffers']))
+    check('T27 no console errors or warnings while stepping and resizing', not logs, '; '.join(logs[:3]))
+    ctx.close()
+
+    # The forest stepped down is the forest a page builds that starts with the lighter one, at the same place on the road.
+    look = "({ tris: __pp.polys().forest, needles: __pp.needles(), trees: __pp.info().trees, plants: __pp.info().chunks.plants })"
+    got = []
+    for init, stepped in ((None, True), ("window.__ppQuality = { forest: 'middle' };", False)):
+        ctx, pg, logs = fresh(browser, 1440, 900, init=init)
+        pg.evaluate('__pp.freeze(true); __pp.look(0, -4)')
+        pg.evaluate(TO, 2000)
+        if stepped:
+            take_steps(pg)
+        pg.evaluate(TO, 2090)
+        got.append(pg.evaluate(look))
+        ctx.close()
+    # (Half a percent: a few centimetres of road move a tree in or out of the finest ring.)
+    check('T27 after the forest step the forest has the triangles of one built light from the start', abs(got[0]['tris'] - got[1]['tris']) <= 0.005 * got[1]['tris'] and got[0]['plants'] == got[1]['plants'],
+          f"{got[0]['tris']:.0f} and {got[1]['tris']:.0f}, plants {got[0]['plants']} and {got[1]['plants']}")
+    check('T27 and needle tufts on every kind of pine near the road', got[0]['needles'] == got[1]['needles'] and min(got[0]['needles'].values()) > 500, f"{got[0]['needles']} and {got[1]['needles']}")
+
+    # A step with the driver's page open, and one with the visor open: nothing on screen moves.
+    stay = "({ view: __pp.view(), metres: __pp.info().metres, page: __pp.page().shown, screen: __pp.page().screen, visor: __pp.info().visor })"
+    for label, opening in (("the driver's page open", None), ('the visor open', '__pp.visorTo(1); __pp.look(20, 22)')):
+        ctx, pg, logs = fresh(browser, 1440, 900)
+        if opening is None:
+            ask_driver(pg, 1440, 900)
+            pg.wait_for_function('__pp.page().shown', timeout=10000)
+        else:
+            pg.evaluate(opening)
+        pg.wait_for_timeout(2000)
+        pg.evaluate('__pp.freeze(true); __pp.step(1/60)')
+        a = pg.evaluate(stay)
+        names = take_steps(pg)
+        z = pg.evaluate(stay)
+        same = a['metres'] == z['metres'] and a['page'] == z['page'] and a['screen'] == z['screen'] and a['visor'] == z['visor'] and abs(a['view']['fov'] - z['view']['fov']) < 0.01 \
+            and max(abs(i - j) for k in ('pos', 'dir') for i, j in zip(a['view'][k], z['view'][k])) < 0.002
+        there = bool(z['page']) if opening is None else z['visor'] > 0.9
+        check(f'T27 with {label}, every step leaves the view and the place on the road as they were', len(names) == 4 and there and same and not logs, f'{names} {a} {z} {logs[:2]}')
+        ctx.close()
+
+    # A phone, stepped live to the end.
+    ctx, pg, logs = handheld(browser, 390, 844, 3)
+    pg.evaluate('__pp.freeze(true); __pp.look(0, -4); __pp.step(1)')
+    shots = [pg.screenshot()]
+    torn = []
+
+    def each_phone(name):
+        shots.append(pg.screenshot())
+        pg.screenshot(path=os.path.join(SHOTS, f't27-phone-{len(shots) - 1}-{name}.png'))
+        if not whole(shots[-2], shots[-1]):
+            torn.append(name)
+
+    pg.screenshot(path=os.path.join(SHOTS, 't27-phone-0-start.png'))
+    names = take_steps(pg, each_phone)
+    pg.evaluate('__pp.freeze(false)')
+    a = pg.evaluate('__pp.info().metres')
+    pg.wait_for_timeout(800)
+    z = pg.evaluate('__pp.info().metres')
+    wide = pg.evaluate("document.getElementById('c').width")
+    check('T27 a phone page steps to the end while it drives', names == ['mirrors', 'pixels', 'last'] and not torn and z > a + 5 and wide == 390 and not logs, f'{names}, torn {torn}, {a} to {z}, {wide} wide, {logs[:2]}')
+    ctx.close()
+
+    # A tab put away for a few seconds, in the middle of a slow spell: what came before it does not count after.
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page()
+    pg.goto(URL)
+    pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+    pg.evaluate(BUSY)
+    pg.wait_for_timeout(5000)
+    pg.evaluate('window.__slow = true')
+    pg.wait_for_timeout(5500)
+    pg.evaluate('window.__slow = false')
+    pg.evaluate(HIDE, True)
+    pg.wait_for_timeout(6000)
+    pg.evaluate(HIDE, False)
+    pg.evaluate('window.__slow = true')
+    pg.wait_for_timeout(5500)
+    lv = pg.evaluate('__pp.level()')
+    check('T27 two short slow spells with the tab hidden between them step nothing down', lv['ao'] is True, str(lv))
+    ctx.close()
+
+
 def laptop_checks(browser):
     ctx, pg, logs = fresh(browser, 1440, 900)
     has = pg.evaluate("typeof __pp.judge === 'function'")
@@ -1092,8 +1286,23 @@ def laptop_checks(browser):
     j = judge(every=1000 / 60, cost=9)
     check('T27 at 60 frames a second nothing is timed and nothing steps down', j == {'steps': [], 'probes': 0}, str(j))
     j = judge(every=40, cost=38)
-    check('T27 a slow machine steps down, not within the first 4 s, and again while it stays slow',
-          bool(j['steps']) and j['steps'][0] >= 4 and j['steps'][0] <= 8 and len(j['steps']) >= 5 and min(b - a for a, b in zip(j['steps'], j['steps'][1:])) >= 4, str(j['steps'] and j['steps'][:6]))
+    gaps = [b - a for a, b in zip(j['steps'] or [], (j['steps'] or [])[1:])]
+    check('T27 a slow machine takes its first step 8 to 12 s after the 2 s of settling, and later ones sooner',
+          len(gaps) >= 4 and 10 <= j['steps'][0] <= 14 and 6 <= min(gaps) and max(gaps) <= 9.5, str(j['steps'] and j['steps'][:6]))
+    run = (lambda *ph: pg.evaluate(PHASES, list(ph))) if has else (lambda *ph: {'steps': None, 'probes': None})
+    fast, slow = [16.7, 40], [40, 38]
+    a, b = run([60, [16.7] * 3 + [33.3] * 2, 25]), run([60, [16.7] * 4 + [33.3], 25])
+    check('T27 the rate is the average: 43 frames a second steps down, 50 does not, though the middle gap is 16.7 ms in both', bool(a['steps']) and b == {'steps': [], 'probes': 0}, f'{a["steps"][:3]} and {b}')
+    for every, cost in ((40, 38), (500, 480)):
+        got = {s: run([10, 16.7, 9], [s, every, cost], [60, 16.7, 9])['steps'] for s in (2, 4, 6)}
+        check(f'T27 slow frames ({every} ms) for 2, 4 or 6 s and then quick ones again step nothing down', all(v == [] for v in got.values()), str(got))
+    j = run([10, 16.7, 9], [7, 40, 38], [120, 16.7, 9], [60, 1000 / 30, 9])
+    check('T27 what was timed in a slow spell is forgotten: minutes later a 30 a second limit steps nothing down', j['steps'] == [], str(j))
+    for t in (4, 6):
+        got = {o: run([o, 1000 / 30, 9], [t, 50, 40], [60, 1000 / 30, 9])['steps'] for o in range(10, 28, 1)}
+        check(f'T27 at 30 a second and quick to draw, a passing stall of {t} s steps nothing down, whenever it comes', all(v == [] for v in got.values()), str({k: v for k, v in got.items() if v}))
+    a, b = run([60, 1000 / 30, 18]), run([60, 1000 / 30, 15])
+    check('T27 a frame of 18 ms shown 30 times a second steps down, one of 15 ms does not', bool(a['steps']) and b['steps'] == [], f'{a["steps"][:3]} and {b}')
     j = judge(every=1000 / 30, cost=8)
     check('T27 a browser that shows 30 a second of frames that are drawn quickly is not slow', j['steps'] == [] and 0 < j['probes'] <= 40, str(j))
     j = judge(every=1000 / 60, cost=9, slow=2000, at=10)
@@ -1185,6 +1394,8 @@ def laptop_checks(browser):
         stepped = True
     except PlaywrightTimeout:
         stepped = False
+    # The slow machine here is only imitated, by made-up frame times above and by a busy main thread in this one: neither
+    # shows a slow graphics card or a real laptop.
     check('T27 a page whose frames really are slow steps down by itself, behind the start card', stepped and pg.is_visible('#card'), str(pg.evaluate('__pp.level ? __pp.level() : null')))
     ctx.close()
 
@@ -3714,6 +3925,7 @@ def run(p):
 
     if wants('T27'):
         laptop_checks(browser)
+        laptop_more(browser)
 
     browser.close()
 
