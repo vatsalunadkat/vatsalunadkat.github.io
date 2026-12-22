@@ -951,11 +951,11 @@ def run(p):
             ctx, pg, logs = open_page(browser, scale=2, url=url)
             pg.evaluate("document.getElementById('card').hidden = true")
             # The budgets are per look, and T9 runs on each: the default page, and the plain look at ?style=low. The plain look keeps the
-            # spec's 400 calls and 1.5 million triangles. The smooth look, the default since 2026-12-16, has 13 times the triangles by
-            # design (measured at its start: 524 to 622 calls, 19.3 million triangles in view, 60 fps), so its budgets sit just above what
-            # it draws, to catch a regression rather than to hold it to the plain look's numbers.
+            # spec's 400 calls and 1.5 million triangles. The smooth look, the default since 2026-12-16, has several times the triangles by
+            # design, so its budgets sit just above what it draws (2026-12-22: 328 to 505 calls, 9.4 million triangles in view at
+            # most, 60 fps), to catch a regression rather than to hold it to the plain look's numbers.
             look = pg.evaluate('__pp.style')
-            max_calls, max_tris = {'smooth': (700, 22e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
+            max_calls, max_tris = {'smooth': (560, 10e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
             # The third view has the words under the passenger's visor on screen (one more see-through mesh, which a slowdown or extra draw calls in them would show
             # nowhere else): she looks up at the middle of the shut visor. It is last, since it turns the head the others do not.
             visor_view = "__pp.mode('fp'); __pp.visorTo(0); (() => { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); })()"
@@ -1332,17 +1332,14 @@ def run(p):
         # and the pointer is the only red above the console's rocker.
         pg.evaluate("__pp.people(false); __pp.mode('fp'); __pp.cam(-0.005, 0.95, 0.15, -0.005, 0.7, -0.25, 24); document.getElementById('card').hidden = true; __pp.step(1/60)")
         pg.wait_for_timeout(200)
-        # A tree's shade over the dash dims the chrome and the red below the counts' levels, and where the shade falls depends on the
-        # forest, not on the dash: the picture is taken at up to eight spots down the road, until one has the dash in the sun.
-        for spot in range(8):
-            if spot:
-                pg.evaluate('__pp.skip(1.3); __pp.step(1/60)')
-            pg.wait_for_timeout(200)
-            row = pg.screenshot()
-            toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
-            if toggles == 4 and red >= 200:
-                break
+        # A tree's shade over the dash would dim the chrome and the red below the counts' levels, and where one falls depends on
+        # the forest, not on the dash: the one picture is taken with the forest away, so no tree shades it.
+        pg.evaluate('__pp.forest(false); __pp.step(1/60)')
+        pg.wait_for_timeout(200)
+        row = pg.screenshot()
+        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
         pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
+        pg.evaluate('__pp.forest(true)')
         # The round vent that stood at the end of her side of the dash is gone (the owner: "you can skip the circular air vent").
         # A vent can be seen in two places now: through the open lid, where the old one would show in the black pocket (the long
         # lid hides it when shut), and on the open face beyond the lid, out to the end of the dash. Both must be plain dark: no steel

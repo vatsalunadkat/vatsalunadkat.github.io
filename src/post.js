@@ -59,7 +59,10 @@ void main() {
   float lap = abs(inv(vUv - dx) + inv(vUv + dx) - 2.0 * c) + abs(inv(vUv - dy) + inv(vUv + dy) - 2.0 * c);
   float edge = smoothstep(0.015, 0.05, lap / max(c, 1e-6));
   edge *= 1.0 - smoothstep(60.0, 260.0, 1.0 / max(c, 1e-6));
-  gl_FragColor = vec4(mix(col.rgb, vec3(0.02, 0.025, 0.03), edge * 0.92), col.a);
+  // Needles and floor plants leave alpha 0 (pines.js): beside them the line is faint.
+  float mark = min(col.a, min(min(texture2D(tDiffuse, vUv - dx).a, texture2D(tDiffuse, vUv + dx).a), min(texture2D(tDiffuse, vUv - dy).a, texture2D(tDiffuse, vUv + dy).a)));
+  edge *= mix(0.2, 1.0, mark);
+  gl_FragColor = vec4(mix(col.rgb, vec3(0.02, 0.025, 0.03), edge * 0.92), 1.0);
 }`;
 
 // Oil paint: a Kuwahara filter (each pixel takes the mean of whichever of its four

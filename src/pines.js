@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, lam, SMOOTH, FLAT } from './util.js';
+import { rng, lam, SMOOTH, FLAT, TOON } from './util.js';
 import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader } from './foliage.js';
 import { PLANTS, plant } from './undergrowth.js';
 import { ROAD_X, ROAD_W, GRAVEL } from './world.js';
@@ -73,10 +73,24 @@ const GOLDEN = 2.399963;
 // Close to the car a pad is drawn as tufts of needles instead, each on the end of a twig: long thin needles standing out
 // all round a short shoot, as a Scots pine carries them. `TUFT` is the reach of one tuft, so a big pad takes several.
 // The high crowns of the tall and mid pines are seen from below and further off, so their needles are longer and fill
-// their clumps, and their twigs show only near the tufts: thin tufts on long twigs read as the spokes of a wheel.
-const HIGH = { length: 0.46, width: 0.048, twig: 0.6 };
+// their clumps: thin tufts on long twigs read as the spokes of a wheel.
+const HIGH = { length: 0.46, width: 0.048 };
+const LOWEST = 0.5; // m: no tuft's middle is lower
 const SPRAY = SMOOTH ? { tuft: 0.32, most: { tall: 4, mid: 5, young: 4 }, needles: 13, length: 0.25, width: 0.043 } : { tuft: 0.6, most: { young: 1 }, needles: 18, length: 0.42, width: 0.12 };
 const TWIG = BARK_HIGH.clone().multiplyScalar(0.42);
+const TWIG_HIGH = TWIG.clone().lerp(UNDERSIDE, 0.45);
+
+// Every tuft hangs on the tree: a twig comes from its clump's heart, where the bough ends, to the foot of the shoot,
+// and the needles stand along the shoot. A twig close to the eye is round, so it cannot be seen edge on and vanish.
+function hang(fine, rand, heart, foot, tip, high) {
+  const from = heart.clone().setY(heart.y - heart.r * 0.1);
+  const out = tip.clone().sub(foot).normalize();
+  // A high crown's twigs are thin blades of a duller brown: thick and bright ones read as the spokes of a wheel.
+  const colour = high ? TWIG_HIGH : TWIG;
+  if (high) needle(fine, rand, from, foot, 0.016, colour, colour, out);
+  else twig(fine, from, foot, SMOOTH ? 0.012 : 0.022, colour);
+  needle(fine, rand, foot, tip, high ? 0.016 : 0.026, colour, colour, out);
+}
 
 function spray(fine, rand, { x, y, z, r, thick, mid }, paint, most, high) {
   const centre = new THREE.Vector3(x, y, z);
@@ -87,6 +101,7 @@ function spray(fine, rand, { x, y, z, r, thick, mid }, paint, most, high) {
     const around = t * GOLDEN + rand() * 2;
     const off = tufts === 1 ? 0 : r * 0.72 * Math.sqrt((t + 0.4) / tufts);
     const at = centre.clone().add(new THREE.Vector3(Math.cos(around) * off, (rand() - 0.5) * thick, Math.sin(around) * off));
+    at.y = Math.max(at.y, LOWEST); // a tuft down on the ground reads as one that has fallen off
     // The shoot points out of the clump and up.
     const axis = at.clone().sub(heart).normalize().multiplyScalar(0.7);
     axis.y += 0.8;
@@ -96,7 +111,7 @@ function spray(fine, rand, { x, y, z, r, thick, mid }, paint, most, high) {
     const u = new THREE.Vector3(1, 0.2, 0.1).cross(axis).normalize();
     const v = axis.clone().cross(u);
     const length = Math.min(high ? HIGH.length : SPRAY.length, 0.09 + r * 0.75);
-    if (SMOOTH) twig(fine, heart.clone().lerp(at, high ? HIGH.twig : 0), at.clone().addScaledVector(axis, length * 0.3), 0.012, TWIG);
+    hang(fine, rand, Object.assign(heart.clone(), { r: mid.r }), at.clone().addScaledVector(axis, -length * 0.4), at.clone().addScaledVector(axis, length * 0.45), high);
     for (let i = 0; i < SPRAY.needles; i++) {
       const along = (i + rand()) / SPRAY.needles;
       const spin = i * GOLDEN + rand() * 0.6;
@@ -235,12 +250,14 @@ const density = (s, side) => (Math.sin(s * 0.047 + side * 2.1) + Math.sin(s * 0.
 // past the end of the fade is not drawn at all, which PLANT_RANGE (the distance of its centre) lets happen.
 const REACH = 22;
 const CLUMPS = 34;
-const PLANT_ROOM = 160; // instances of one kind in a chunk, at most
+const PLANT_ROOM = 256; // instances of one kind a chunk starts with room for; a mesh asked for more is made bigger
 export const PLANT_FADE = [110, 180];
 export const PLANT_RANGE = 220;
 
 // A material that swaps pads and near parts with their distance from the car (foliage.js); `then` follows the swap.
-function swapping(base, swap, then = '', shade = false) {
+// `mark`, for the toon look, is the alpha its pixels are left with: 0 where the outline pass is to hold its line back
+// (needles, and every floor plant), since a line round each blade would blacken it.
+function swapping(base, swap, then = '', shade = false, mark = '1.0 - vFine') {
   const mat = base.clone();
   const code = swapShader(swap, shade) + then;
   mat.onBeforeCompile = (shader) => {
@@ -253,7 +270,14 @@ function swapping(base, swap, then = '', shade = false) {
       .replace('#include <common>', '#include <common>\nvarying float vFine;')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n  if (vFine > 0.5) normal *= faceDirection;\n#endif');
   };
-  mat.customProgramCacheKey = () => code;
+  if (TOON && !shade) {
+    const swapped = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader) => {
+      swapped(shader);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>\n  gl_FragColor.a = ${mark};`);
+    };
+  }
+  mat.customProgramCacheKey = () => code + mark;
   return mat;
 }
 
@@ -272,7 +296,27 @@ function run(geo, start, count) {
 // into the four quarters round the car, so that a view draws little of what is behind it.
 const REFILL = 3;
 const QUARTERS = SMOOTH ? 4 : 1;
-const FINE_ROOM = SMOOTH ? 120 : 240; // instances of one shape in one quarter, at most
+const FINE_ROOM = SMOOTH ? 120 : 240; // instances of one shape a quarter starts with room for
+
+// `list[i]` with room for one more instance. A mesh holds no more than it was made for, so one that is full is made
+// again, half as big again, with what it held: nothing that is planted is ever left out.
+function room(list, i) {
+  const was = list[i];
+  if (was.count + 1 < was.instanceMatrix.count) return was;
+  const m = new THREE.InstancedMesh(was.geometry, was.material, Math.ceil(was.instanceMatrix.count * 1.5));
+  m.instanceMatrix.array.set(was.instanceMatrix.array);
+  if (was.instanceColor) {
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(m.instanceMatrix.count * 3), 3);
+    m.instanceColor.array.set(was.instanceColor.array);
+  }
+  const { count, castShadow, receiveShadow, userData, customDepthMaterial, visible } = was;
+  Object.assign(m, { count, castShadow, receiveShadow, userData, customDepthMaterial, visible });
+  m.position.copy(was.position);
+  was.parent.add(m);
+  was.parent.remove(was);
+  was.dispose();
+  return (list[i] = m);
+}
 
 export function buildForest(scene) {
   // In the plain looks a pad is one layer (foliage.js), so it must cast its shade whichever way it faces.
@@ -295,7 +339,7 @@ export function buildForest(scene) {
   // base with its distance from the eye (the instance's origin, in view space, so in each mirror too).
   const fade = `
   transformed *= 1.0 - smoothstep(${PLANT_FADE[0].toFixed(1)}, ${PLANT_FADE[1].toFixed(1)}, length((modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz));`;
-  const plantMat = swapping(lam('#ffffff', { vertexColors: true, side: THREE.DoubleSide }), SWAP.plant, fade);
+  const plantMat = swapping(lam('#ffffff', { vertexColors: true, side: THREE.DoubleSide }), SWAP.plant, fade, false, '0.0');
   const plantGeos = PLANTS.map((k, i) => plant(k, 501 + i));
   const reach = plantGeos.map(girthOf);
   const shade = new THREE.Color(); // the tint of one plant
@@ -306,19 +350,19 @@ export function buildForest(scene) {
   const fine = new Map(fined.map((g) => {
     const plant = plantGeos.includes(g);
     const near = run(g, g.userData.lean, g.index.count - g.userData.lean);
-    return [lean.get(g), Array.from({ length: QUARTERS }, () => {
+    return [lean.get(g), Array.from({ length: QUARTERS }, (_, quarter) => {
       const m = new THREE.InstancedMesh(near, plant ? plantMat : mat, FINE_ROOM);
       m.receiveShadow = true;
       // How far from the car it has to be filled: a part shows out to near[1], it may stand as far off its plant's foot
       // as the shape is wide (at the most the planting stretches it), and the car moves before the next filling.
-      m.userData = { band: 'fine', reach: (plant ? SWAP.plant : SWAP.tree).near[1] + girthOf(g) * 1.55 + REFILL + 1 };
+      m.userData = { band: 'fine', quarter, reach: (plant ? SWAP.plant : SWAP.tree).near[1] + girthOf(g) * 1.55 + REFILL + 1 };
       m.count = 0;
       scene.add(m);
       return m;
     })];
   }));
-  const close = [...fine.values()].flat();
-  const reachMost = Math.max(...close.map((m) => m.userData.reach));
+  const close = () => [...fine.values()].flat(); // asked for afresh: a full one is made again
+  const reachMost = Math.max(...close().map((m) => m.userData.reach));
 
   const chunks = [];
   for (let i = 0; i < COUNT; i++) {
@@ -364,8 +408,7 @@ export function buildForest(scene) {
     const put = (side, d, z, kind) => {
       const band = d < NEAR_BAND ? 'near' : 'far';
       const variant = Math.floor(rand() * SHAPES[band]);
-      const m = chunk.meshes.find((mm) => mm.userData.band === band && mm.userData.kind === kinds[kind] && mm.userData.variant === variant);
-      // Every draw of the random stream comes before any tree is left out, so leaving one out moves no other.
+      const which = chunk.meshes.findIndex((mm) => mm.userData.band === band && mm.userData.kind === kinds[kind] && mm.userData.variant === variant);
       const s = 0.72 + rand() * 0.55;
       const sx = s * (0.85 + rand() * 0.3), sz = s * (0.85 + rand() * 0.3);
       const turn = rand() * Math.PI * 2;
@@ -374,7 +417,7 @@ export function buildForest(scene) {
       const light = 0.84 + rand() * 0.34, warm = rand() - 0.5;
       // A young pine's boughs start low: it stands clear of the gravel by its whole width.
       const clear = Math.max(d, kind === 2 ? girth[2][variant % SHAPES.near] * Math.max(sx, sz) + 0.3 : TRUNK_CLEAR);
-      if (m.count >= m.instanceMatrix.count) return;
+      const m = room(chunk.meshes, which);
       dummy.position.set(ROAD_X + side * (edge + clear), 0, -z);
       dummy.rotation.set(tx, turn, tz);
       dummy.scale.set(sx, s, sz);
@@ -423,8 +466,7 @@ export function buildForest(scene) {
     const dummy = new THREE.Object3D();
     for (const m of chunk.plants) m.count = 0;
     const put = (ki, side, d, z) => {
-      const m = chunk.plants[ki];
-      if (m.count >= PLANT_ROOM) return;
+      const m = room(chunk.plants, ki);
       const s = 0.75 + rand() * 0.6;
       const sx = s * (0.85 + rand() * 0.3), sz = s * (0.85 + rand() * 0.3);
       // It stands clear of the gravel: turned any way, no part of it comes within 10 cm of the moss's edge.
@@ -471,7 +513,7 @@ export function buildForest(scene) {
   const colour = new THREE.Color();
   function refill() {
     moved = 0;
-    for (const m of close) { m.count = 0; m.position.z = 0; }
+    for (const m of close()) { m.count = 0; m.position.z = 0; }
     for (const ch of chunks) {
       const at = ch.group.position.z;
       if (at - CHUNK > reachMost || at < -reachMost) continue;
@@ -483,8 +525,7 @@ export function buildForest(scene) {
           from.getMatrixAt(i, matrix);
           const x = matrix.elements[12], z = matrix.elements[14] + at;
           if (x * x + z * z > reach * reach) continue;
-          const to = quarters[QUARTERS > 1 ? (x > 0 ? 1 : 0) + (z > 0 ? 2 : 0) : 0];
-          if (to.count >= FINE_ROOM) continue;
+          const to = room(quarters, QUARTERS > 1 ? (x > 0 ? 1 : 0) + (z > 0 ? 2 : 0) : 0);
           matrix.elements[14] = z;
           to.setMatrixAt(to.count, matrix);
           from.getColorAt(i, colour);
@@ -493,7 +534,7 @@ export function buildForest(scene) {
         }
       }
     }
-    for (const m of close) {
+    for (const m of close()) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
       m.computeBoundingSphere();
@@ -520,7 +561,7 @@ export function buildForest(scene) {
       }
       grade(ch);
     }
-    for (const m of close) m.position.z += metres;
+    for (const m of close()) m.position.z += metres;
     moved += metres;
     if (moved >= REFILL) refill();
   }
@@ -530,5 +571,10 @@ export function buildForest(scene) {
     return { jumps: jumps.slice(), min: Math.min(...zs) - CHUNK, max: Math.max(...zs), count: chunks.length, trees: chunks.reduce((n, c) => n + c.meshes.reduce((k, m) => k + m.count, 0), 0), plants: chunks.reduce((n, c) => n + c.plants.reduce((k, m) => k + m.count, 0), 0) };
   }
 
-  return { scroll, bounds };
+  // The whole forest off or on again, for a picture of the car that no tree's shade can fall on.
+  function show(on) {
+    for (const o of [...chunks.map((c) => c.group), ...close()]) o.visible = on;
+  }
+
+  return { scroll, bounds, show };
 }

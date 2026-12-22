@@ -77,8 +77,8 @@ export function pad({ x, y, z, r, thick, tilt, turn, points, mid, notch = 0.66, 
     col.set([c.r, c.g, c.b], i * 3);
     n.set(v.x - mid.x, (v.y - mid.y) * 1.4 + mid.r * 0.45, v.z - mid.z).normalize().toArray(nor, i * 3);
   });
+  // Turned down by the order of its corners only: its normals still point out of the clump, as toon lights them.
   const down = !SMOOTH && y > OVERHEAD;
-  if (down) for (let i = 0; i < nor.length; i++) nor[i] = -nor[i];
   const index = [];
   for (let i = 0; i < points; i++) {
     const a = 2 + i, b = 2 + ((i + 1) % points);
@@ -166,6 +166,10 @@ export const SWAP = SMOOTH
   ? { tree: { pad: [16, 23], near: [20, 28] }, plant: { pad: [11, 17], near: [14, 21] } }
   : { tree: { pad: [14, 21], near: [18, 25] }, plant: { pad: [11, 17], near: [14, 21] } };
 
+// A needle (and a twig) is drawn wider the further off it is, `away` m from the car along the ground.
+export const WIDEN = SMOOTH ? { per: 6, min: 1.2, max: 3 } : { per: 9, min: 0.7, max: 2.4 };
+export const widening = (away) => THREE.MathUtils.clamp(away / WIDEN.per, WIDEN.min, WIDEN.max);
+
 // The vertex shader's part of the swap, to follow <begin_vertex>. `shade` is for drawing into the shadow map, where the
 // pads stand in for the near parts at every distance: needles would make shadows that crawl as the road goes by.
 export function swapShader({ pad, near }, shade = false) {
@@ -175,12 +179,18 @@ export function swapShader({ pad, near }, shade = false) {
     float away = length((modelMatrix * instanceMatrix * vec4(morph.xyz, 1.0)).xz);
     if (morph.w < 1.5) {
       float kept = ${shade ? '0.0' : `1.0 - smoothstep(${f(near[0])}, ${f(near[1])}, away)`};
-      transformed = morph.xyz + (position - side - morph.xyz + side * clamp(away / ${SMOOTH ? '6.0, 1.2, 3.0' : '9.0, 0.7, 2.4'})) * kept;
+      transformed = morph.xyz + (position - side - morph.xyz + side * clamp(away / ${f(WIDEN.per)}, ${f(WIDEN.min)}, ${f(WIDEN.max)})) * kept;
     } else {
       transformed = morph.xyz + (position - morph.xyz) * ${shade ? '0.85' : `smoothstep(${f(pad[0])}, ${f(pad[1])}, away)`};
     }
   }`;
 }
+
+// How many triangles one drawing of a geometry draws: those in its draw range.
+export const drawnTriangles = (g) => {
+  const all = g.index ? g.index.count : g.attributes.position.count;
+  return Math.max(0, Math.min(g.drawRange.count, all - g.drawRange.start)) / 3;
+};
 
 // A whole plant: its solid parts (bark, stems, blades: `finish` works out their normals) and its pads of needles or
 // leaves, which keep the normals they were made with, then the near parts. `userData.lean` is how many of the indices

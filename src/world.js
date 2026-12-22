@@ -163,13 +163,17 @@ export function buildWorld(scene) {
     scene.add(g);
   }
 
+  // A see-through texture, stored premultiplied: with straight alpha its clear texels are black, and the mipmaps would
+  // average that black into its colour, darker the further off. `colourOf` takes the colour back out in the shader.
+  const seeThrough = (tex) => Object.assign(tex, { premultiplyAlpha: true, colorSpace: THREE.NoColorSpace });
+  const colourOf = (t) => `sRGBTransferEOTF( vec4( ${t}.rgb / max( ${t}.a, 1e-4 ), ${t}.a ) )`;
   // The moss: a big plane under everything.
   const GROUND = 2600;
   const mossTex = canvasTexture(1024, 1024, drawMoss(rand), { repeat: [GROUND / 9, GROUND / 9] });
   // Its patches and verge draw from seeds of their own, so that the sky and hills built after them stay as they were.
   // Over the moss's fine grain, patches many metres across: brown needle litter, dark bilberry, fresh moss, dry
   // grass. Its own tile, scrolled by itself, laid on in the shader.
-  const patchTex = canvasTexture(1024, 1024, drawPatches(rng(71)), { repeat: [GROUND / PATCH_TILE, GROUND / PATCH_TILE] });
+  const patchTex = seeThrough(canvasTexture(1024, 1024, drawPatches(rng(71)), { repeat: [GROUND / PATCH_TILE, GROUND / PATCH_TILE] }));
   const groundMat = new THREE.MeshLambertMaterial({ map: mossTex, depthWrite: false });
   groundMat.onBeforeCompile = (shader) => {
     shader.uniforms.patchMap = { value: patchTex };
@@ -182,7 +186,7 @@ export function buildWorld(scene) {
       .replace(
         '#include <map_fragment>',
         // A patch takes the moss's own light and dark, so the needles and leaves drawn there still show in it.
-        '#include <map_fragment>\n\tvec4 patchAt = texture2D( patchMap, vPatchUv );\n\tfloat grain = clamp( dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) / 0.14, 0.45, 1.8 );\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, patchAt.rgb * grain, patchAt.a );'
+        `#include <map_fragment>\n\tvec4 patchAt = texture2D( patchMap, vPatchUv );\n\tpatchAt = ${colourOf('patchAt')};\n\tfloat grain = clamp( dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) / 0.14, 0.45, 1.8 );\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, patchAt.rgb * grain, patchAt.a );`
       );
   };
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND, GROUND), groundMat);
@@ -194,7 +198,7 @@ export function buildWorld(scene) {
 
   // The verge: where the forest floor meets the gravel, tongues of moss, grass and needle litter reach over it, so
   // that no straight line parts the two. A clear strip laid over both, the left one turned about.
-  const edgeTex = canvasTexture(256, 1536, drawEdge(rng(73)), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / EDGE_TILE] });
+  const edgeTex = seeThrough(canvasTexture(256, 1536, drawEdge(rng(73)), { repeat: [1, (ROAD_BEHIND + ROAD_AHEAD) / EDGE_TILE] }));
   edgeTex.wrapS = THREE.ClampToEdgeWrapping;
   // Both sides in one mesh; the left strip is the right one mirrored.
   const strips = [-1, 1].map((side) => {
@@ -204,6 +208,9 @@ export function buildWorld(scene) {
   });
   const verge = new THREE.Mesh(mergeGeometries(strips), new THREE.MeshLambertMaterial({ map: edgeTex, transparent: true, depthWrite: false }));
   verge.name = 'verge';
+  verge.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `vec4 edgeAt = texture2D( map, vMapUv );\n\tdiffuseColor *= ${colourOf('edgeAt')};`);
+  };
   verge.rotation.x = -Math.PI / 2;
   verge.position.set(ROAD_X, -0.008, road.position.z);
   verge.receiveShadow = true;

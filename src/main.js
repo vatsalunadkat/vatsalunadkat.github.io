@@ -2,6 +2,7 @@ import * as THREE from 'three';
 // The shader patches go first, before any material can compile.
 import { patchShadowFade, patchRadialFog, buildWorld, SPEED } from './world.js';
 import { buildForest } from './pines.js';
+import { drawnTriangles } from './foliage.js';
 import { buildCar } from './car.js';
 import { buildDrive } from './drive.js';
 import { buildInterior } from './interior.js';
@@ -527,8 +528,7 @@ async function run(renderer) {
       car.root.traverse((o) => inCar.add(o));
       scene.traverse((o) => {
         if (!o.isMesh || o.layers.mask === 8) return; // layer 3 alone: hit volumes
-        const g = o.geometry;
-        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+        const tris = drawnTriangles(o.geometry);
         if (o.isInstancedMesh) out.forest += tris * o.count;
         else out[inCar.has(o) ? 'car' : 'world'] += tris;
       });
@@ -536,6 +536,10 @@ async function run(renderer) {
       return out;
     },
     style: STYLE,
+    // The forest off or on, for looking at the car without its shade.
+    forest(on) {
+      forest.show(on);
+    },
     // The two people and her book, for looking at the empty cabin.
     people(on) {
       for (const o of [driver.person.root, passenger.person.root, passenger.book]) o.visible = on;
