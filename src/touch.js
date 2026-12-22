@@ -71,7 +71,7 @@ export function buildTouch({ canvas, look, pages, rings, ready }) {
   // ---- Back. Each open layer (a page; a book open on the shelf) is one entry of the history, pushed in the tap that opened it
   // (a browser passes over an entry made without one). Closed by its own button, the entry is taken back.
   const depth = () => (s.screen ? 1 + (s.screen === 'projects' && pages.projects.book() !== null ? 1 : 0) : 0);
-  let pushed = 0;
+  let pushed = history.state?.pp ?? 0; // a reload keeps the entry of a page that was open, and not the page: sync() below takes it back
   let unwinding = false; // we asked the browser to go back, and it has not yet
   function sync() {
     if (unwinding) return;
@@ -103,6 +103,8 @@ export function buildTouch({ canvas, look, pages, rings, ready }) {
     }
     pushed = at;
   });
+
+  sync();
 
   return { update };
 }

@@ -305,16 +305,7 @@ async function run(renderer) {
     measure(now);
     pending = requestAnimationFrame(frame);
   }
-  // A tab nobody is looking at draws nothing, and the time it was away is not made up for.
   let pending = 0;
-  document.addEventListener('visibilitychange', () => {
-    cancelAnimationFrame(pending);
-    if (document.hidden) return;
-    last = performance.now();
-    times.length = 0;
-    slowSince = null;
-    pending = requestAnimationFrame(frame);
-  });
   // The first frame is drawn behind the loader, where the shaders are compiled, so that the scene is there when the
   // button turns on. The compile runs off the main thread, and the bar moves on before the frame that finishes it.
   await loading.step('Getting ready', 0.6);
@@ -326,6 +317,16 @@ async function run(renderer) {
   await loading.step('Getting ready', 0.9);
   render();
   pending = requestAnimationFrame(frame);
+  // A tab nobody is looking at draws nothing, and the time it was away is not made up for. (Only from here on: before this there
+  // is no loop to stop, and starting one would leave two.)
+  document.addEventListener('visibilitychange', () => {
+    cancelAnimationFrame(pending);
+    if (document.hidden) return;
+    last = performance.now();
+    times.length = 0;
+    slowSince = null;
+    pending = requestAnimationFrame(frame);
+  });
 
   // ---- Debug hooks for the tests.
   const shadowCoord = new THREE.Vector3();

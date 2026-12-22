@@ -130,7 +130,7 @@ export function buildCv({ root, onClose }) {
   zoom(0);
 
   function focusable() {
-    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled);
+    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled && e.getClientRects().length);
   }
   function key(e) {
     if (!shown) return;

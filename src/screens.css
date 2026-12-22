@@ -184,6 +184,9 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
   .book,#shelf .scrim{touch-action:pan-y}
   .pill .more,.is-open .pill.keys{display:none}
   .x.round{right:max(8px,var(--sar));top:max(8px,var(--sat))}
+  #shelf{--side:max(clamp(8px,3.4vw,50px),var(--sal),var(--sar))}
+  #sh-prev{left:var(--side)}#sh-next{right:var(--side)}
+  .open{width:min(1180px,calc(100% - 2*(var(--side) + 72px)))}
 }
 @media (pointer:coarse) and (min-height:521px){.pill.keys{bottom:max(12px,var(--sab))}}
 @media (pointer:coarse) and (max-height:520px){.pill.keys{left:max(12px,var(--sal));top:max(12px,var(--sat))}}
@@ -248,11 +251,12 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
   .cvpane{padding:10px}
 }
 @media (pointer:coarse){
+  #cvbox{width:min(820px,calc(100vw - 2*max(8px,var(--sal),var(--sar))))}
   #cv-swap{flex:none}
   .cvbar{flex-wrap:nowrap}.cvname{flex-basis:4em} /* one row: the file's name gives way first */
   #cvbox .cvbar{padding-left:16px}
   .as-text .cvpane{padding:16px}
-  .cvlink::after{content:"";position:absolute;inset:-18px 0} /* a link in the picture is a thin strip: a finger gets more */
+  .cvlink::after{content:"";position:absolute;inset:calc(50% - 23px) 0} /* a link in the picture is a thin strip: a finger gets more */
 }
 @media (pointer:coarse) and (max-width:899px),(pointer:coarse) and (max-aspect-ratio:5/4){
   #cvbox{width:auto;left:max(8px,var(--sal));right:max(8px,var(--sar));transform:none;top:calc(var(--sat) + 48px);bottom:max(8px,var(--sab))}

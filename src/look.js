@@ -295,7 +295,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // The yaw and pitch that put his face where the page leaves room for it: left of the side sheet, above a bottom sheet, or (the wide Timeline panel across the
   // top) low and a little left of the middle, so his glasses are below the panel.
   function frameFace(tab) {
-    if (s.touch) return fitFace();
+    if (COARSE) return fitFace(); // by the machine, as the sheet's shape is, and not by the last pointer
     // Over a bottom sheet (a phone) his head is what has to be in the middle, high up. driver.face lies a little to its right and above his glasses, so it is
     // aimed that much off the middle, by the same angle in a window of any shape.
     const [tx, ty] = screens.narrow() ? [0.33 / eyes.aspect, 0.7] : tab === 'timeline' ? [-0.256, -0.56] : [-0.63, 0.088];

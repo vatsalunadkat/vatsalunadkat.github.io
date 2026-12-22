@@ -275,7 +275,7 @@ export function buildScreens({ root, project, onClose, onTab }) {
   tabs.forEach((t) => t.addEventListener('click', () => select(t.id.replace('tab-', ''), true, true)));
 
   function focusable() {
-    return [...sheet.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled);
+    return [...sheet.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden]') && !e.disabled && e.getClientRects().length);
   }
   function key(e) {
     if (!shown) return;

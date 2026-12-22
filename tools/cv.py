@@ -56,7 +56,11 @@ def blocks(page):
         bold = all(s['flags'] & 16 for s in spans)
         italic = all(s['flags'] & 2 for s in spans)
         if last and abs(y1 - last[1]) < 2 and x0 > page.rect.width / 2:
-            out[-1].append(text)
+            # A bullet has no aside, and a line has one: anything more joins the words before it, so that nothing is lost.
+            if out[-1][0] != 'li' and len(out[-1]) == 2:
+                out[-1].append(text)
+            else:
+                out[-1][-1] += ' ' + text
             continue
         kind = 'h1' if size > 16 else 'h2' if size > 11.5 else 'title' if bold else 'sub' if italic else 'p'
         if text.startswith('\u2022'):

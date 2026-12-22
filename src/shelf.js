@@ -159,7 +159,7 @@ export function buildShelf({ root, onClose }) {
   }
 
   function focusable() {
-    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden], [inert]') && !e.disabled);
+    return [...box.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.closest('[hidden], [inert]') && !e.disabled && e.getClientRects().length);
   }
   function key(e) {
     if (!shown) return;
