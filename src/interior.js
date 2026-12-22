@@ -1,3 +1,4 @@
+import { COARSE } from './quality.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -795,7 +796,8 @@ export function buildInterior(car, env) {
   // with (in the middle of the visor the top edge of the window cuts it). The thread is the visor's own weave (the same map at the same size), so it takes the
   // cloth's grain and light; the letters' coverage is the alpha, cut across by slanted satin stitches. She sees that face at a slant, so the letters are drawn
   // `tall` times their natural height and look right from the seat.
-  const LABEL = { text: 'To get your cursor back, press Esc', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#ada695', glow: '#969083' };
+  // A phone has no cursor and no Esc: there the words say how to use the car instead.
+  const LABEL = { text: COARSE ? 'Drag to look around, tap the rings' : 'To get your cursor back, press Esc', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#ada695', glow: '#969083' };
   const thread = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
     g.fillStyle = '#000';
     g.fillRect(0, 0, w, h);
@@ -1051,6 +1053,7 @@ export function buildInterior(car, env) {
   body.add(new THREE.Mesh(mergeGeometries(dials, false), dialMat));
 
   return {
+    words: LABEL.text,
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, visorLabel, visorSlab, mirrors: { makeup, rear },
     glove, gloveHit, gloveMats, cvHit, cvMats, pod, arcade,

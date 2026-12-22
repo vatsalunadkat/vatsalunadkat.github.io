@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { rng, lam, SMOOTH, FLAT, TOON } from './util.js';
-import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader } from './foliage.js';
+import { rng, lam, DENSE as SMOOTH, MIDDLE, FLAT, TOON } from './util.js'; // SMOOTH here: the forest of the smooth look
+import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader, drawnTriangles } from './foliage.js';
 import { PLANTS, plant } from './undergrowth.js';
 import { ROAD_X, ROAD_W, GRAVEL } from './world.js';
 
@@ -74,9 +74,12 @@ const GOLDEN = 2.399963;
 // all round a short shoot, as a Scots pine carries them. `TUFT` is the reach of one tuft, so a big pad takes several.
 // The high crowns of the tall and mid pines are seen from below and further off, so their needles are longer and fill
 // their clumps: thin tufts on long twigs read as the spokes of a wheel.
-const HIGH = { length: 0.46, width: 0.048 };
+const HIGH = MIDDLE ? { length: 0.56, width: 0.05 } : { length: 0.46, width: 0.048 };
 const LOWEST = 0.5; // m: no tuft's middle is lower
-const SPRAY = SMOOTH ? { tuft: 0.32, most: { tall: 4, mid: 5, young: 4 }, needles: 13, length: 0.25, width: 0.043 } : { tuft: 0.6, most: { young: 1 }, needles: 18, length: 0.42, width: 0.12 };
+// The middle forest hangs needles on every pine near the car, in fewer and broader tufts.
+const SPRAY = SMOOTH ? { tuft: 0.32, most: { tall: 4, mid: 5, young: 4 }, needles: 13, length: 0.25, width: 0.043 }
+  : MIDDLE ? { tuft: 0.38, most: { tall: 3, mid: 4, young: 4 }, needles: 16, young: 13, length: 0.32, width: 0.05 }
+    : { tuft: 0.6, most: { young: 1 }, needles: 18, length: 0.42, width: 0.12 };
 const TWIG = BARK_HIGH.clone().multiplyScalar(0.42);
 const TWIG_HIGH = TWIG.clone().lerp(UNDERSIDE, 0.45);
 
@@ -88,7 +91,7 @@ function hang(fine, rand, heart, foot, tip, high) {
   // A high crown's twigs are thin blades of a duller brown: thick and bright ones read as the spokes of a wheel.
   const colour = high ? TWIG_HIGH : TWIG;
   if (high) needle(fine, rand, from, foot, 0.016, colour, colour, out);
-  else twig(fine, from, foot, SMOOTH ? 0.012 : 0.022, colour);
+  else twig(fine, from, foot, SMOOTH || MIDDLE ? 0.012 : 0.022, colour);
   needle(fine, rand, foot, tip, high ? 0.016 : 0.026, colour, colour, out);
 }
 
@@ -112,8 +115,9 @@ function spray(fine, rand, { x, y, z, r, thick, mid }, paint, most, high) {
     const v = axis.clone().cross(u);
     const length = Math.min(high ? HIGH.length : SPRAY.length, 0.09 + r * 0.75);
     hang(fine, rand, Object.assign(heart.clone(), { r: mid.r }), at.clone().addScaledVector(axis, -length * 0.4), at.clone().addScaledVector(axis, length * 0.45), high);
-    for (let i = 0; i < SPRAY.needles; i++) {
-      const along = (i + rand()) / SPRAY.needles;
+    const needles = (!high && SPRAY.young) || SPRAY.needles; // the low ones are the young pine's
+    for (let i = 0; i < needles; i++) {
+      const along = (i + rand()) / needles;
       const spin = i * GOLDEN + rand() * 0.6;
       const open = 1.35 - along * 0.95 + (rand() - 0.5) * 0.35; // they close up toward the shoot's tip
       const dir = axis.clone().multiplyScalar(Math.cos(open))
@@ -144,7 +148,7 @@ function clump(pads, rand, { x, y, z, size, count, points, notch = 0.72, flat = 
     const dy = i === 0 ? size * flat * 0.3 : (rand() - 0.5) * size * flat * 1.1;
     const spec = {
       x: x + Math.cos(a) * d, y: y + dy, z: z + Math.sin(a) * d, r,
-      thick: r * flat, tilt: i === 0 ? (rand() - 0.5) * 0.5 : (rand() - 0.25) * 0.9, turn: Math.PI / 2 - a + (rand() - 0.5) * 1.6, points, mid, notch: SMOOTH ? notch : 0.72, stretch: 1.18,
+      thick: r * flat, tilt: i === 0 ? (rand() - 0.5) * 0.5 : (rand() - 0.25) * 0.9, turn: Math.PI / 2 - a + (rand() - 0.5) * 1.6, points, mid, notch, stretch: 1.18,
       swap: !!near,
     };
     const paint = needles(rand, height);
@@ -171,11 +175,15 @@ const FAR = {
 
 // A crown, built round a trunk that leans by (kx, kz): the boughs and their clumps, and the top.
 function crown(solid, pads, rand, k, far, kx, kz, near) {
-  const points = !SMOOTH ? (far ? 5 : 6) : far ? 8 : k.points ?? 16;
-  const count = k.count[SMOOTH ? 0 : 1];
+  // The middle forest builds its young pines, which stand at window height, as the full one does; the pads of its big ones
+  // near the road are smaller and more of them than the plain one's, so that none reads as a broad leaf.
+  const full = SMOOTH || (MIDDLE && !far && k.h < 5);
+  const points = !full && !SMOOTH ? (far ? 5 : MIDDLE ? 10 : 6) : far ? 8 : k.points ?? 16;
+  const count = k.count[full ? 0 : 1] + (MIDDLE && !far && !full ? 1 : 0);
+  const notch = full ? k.notch : 0.72;
   const lean = (y) => [kx * (y / k.h) ** 2 * 2, kz * (y / k.h) ** 2 * 2];
   const first = rand() * Math.PI * 2;
-  const clumps = Array.isArray(k.clumps) ? k.clumps[SMOOTH ? 0 : 1] : k.clumps;
+  const clumps = Array.isArray(k.clumps) ? k.clumps[full || (MIDDLE && !far) ? 0 : 1] : k.clumps; // the middle forest's crowns stand round the trunk as the full one's do
   for (let i = 0; i < clumps; i++) {
     const t = i / clumps;
     const y = k.h * (k.base + t * (0.97 - k.base)) + (rand() - 0.5) * k.h * 0.035;
@@ -185,16 +193,16 @@ function crown(solid, pads, rand, k, far, kx, kz, near) {
     const reach = k.spread * wide * (0.55 + rand() * 0.5);
     const [lx, lz] = lean(y);
     const x = lx + Math.cos(a) * reach, z = lz + Math.sin(a) * reach;
-    const big = Array.isArray(k.size) ? k.size[SMOOTH ? 0 : 1] : k.size;
+    const big = Array.isArray(k.size) ? k.size[full ? 0 : 1] : k.size;
     const size = big * (0.45 + 0.55 * wide) * (0.75 + rand() * 0.45);
-    clump(pads, rand, { x, y, z, size, count, points, notch: k.notch, flat: k.flat, height: t - 0.4 }, near);
+    clump(pads, rand, { x, y, z, size, count, points, notch, flat: k.flat, height: t - 0.4 }, near);
     // A young pine's boughs show between its tufts.
     if (near && k.h < 5) twig(near.fine, new THREE.Vector3(lx, y - reach * 0.35, lz), new THREE.Vector3(x, y, z), 0.022, TWIG);
     if (!far && k.h > 5) solid.push(bough(new THREE.Vector3(lx, y - 0.25 - reach * 0.3, lz), new THREE.Vector3(x, y - size * 0.1, z), 0.075 * (1 - t * 0.5), rand));
   }
   const [lx, lz] = lean(k.h);
-  const top = Array.isArray(k.size) ? k.size[SMOOTH ? 0 : 1] : k.size;
-  clump(pads, rand, { x: lx, y: k.h - top * 0.1, z: lz, size: top * 0.75, count, points, notch: k.notch, flat: 0.6, height: 0.6 }, near);
+  const top = Array.isArray(k.size) ? k.size[full ? 0 : 1] : k.size;
+  clump(pads, rand, { x: lx, y: k.h - top * 0.1, z: lz, size: top * 0.75, count, points, notch, flat: 0.6, height: 0.6 }, near);
 }
 
 // One pine geometry. `kind`: 'tall' (old pine), 'mid', 'young'.
@@ -205,8 +213,9 @@ export function pine(kind, seed, far = false) {
   const pads = [];
   const kx = (rand() - 0.5) * 0.3;
   const kz = (rand() - 0.5) * 0.3;
-  // The plain looks have few triangles to spend: needles only on the young pines, which stand at window height.
-  const near = far || (!SMOOTH && kind !== 'young') ? null : { fine: fineParts(), rand: rng(seed + 7000), most: SPRAY.most[kind], high: SMOOTH && kind !== 'young' };
+  // The plain looks have few triangles to spend: needles only on the young pines, which stand at window height. The middle
+  // forest has them on all three.
+  const near = far || (!SMOOTH && !MIDDLE && kind !== 'young') ? null : { fine: fineParts(), rand: rng(seed + 7000), most: SPRAY.most[kind], high: (SMOOTH || MIDDLE) && kind !== 'young' };
   if (far) {
     const k = FAR[kind];
     const g = new THREE.CylinderGeometry(k.h * 0.004, k.h * 0.012, k.h, 5, 2, true).translate(0, k.h / 2, 0);
@@ -295,8 +304,8 @@ function run(geo, start, count) {
 // their own that are filled again every REFILL metres, so a chunk's far end costs nothing. The smooth look splits them
 // into the four quarters round the car, so that a view draws little of what is behind it.
 const REFILL = 3;
-const QUARTERS = SMOOTH ? 4 : 1;
-const FINE_ROOM = SMOOTH ? 120 : 240; // instances of one shape a quarter starts with room for
+const QUARTERS = SMOOTH || MIDDLE ? 4 : 1;
+const FINE_ROOM = SMOOTH || MIDDLE ? 120 : 240; // instances of one shape a quarter starts with room for
 
 // `list[i]` with room for one more instance. A mesh holds no more than it was made for, so one that is full is made
 // again, half as big again, with what it held: nothing that is planted is ever left out.
@@ -577,5 +586,8 @@ export function buildForest(scene, start = { near: 140, far: 360, plant: PLANT_R
     for (const o of [...chunks.map((c) => c.group), ...close()]) o.visible = on;
   }
 
-  return { scroll, bounds, show };
+  // For the tests: how many triangles of near parts the first shape of each kind close to the road has.
+  const needles = () => Object.fromEntries(kinds.map((k, i) => [k, drawnTriangles(geos.near[i][0]) - geos.near[i][0].userData.lean / 3]));
+
+  return { scroll, bounds, show, needles };
 }

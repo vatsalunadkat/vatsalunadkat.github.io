@@ -43,6 +43,33 @@ def placeholder_pdf(doc):
     doc.set_metadata({'title': 'CV placeholder'})
 
 
+def blocks(page):
+    """The page's text as blocks, [kind, text] or [kind, text, aside], for a reader that sets it to a phone's width: h1 (the name),
+    h2 (a section), title (bold), sub (italic), li (a bullet) and p. The aside is what stands at the right of the same line (a date)."""
+    lines = [l for b in page.get_text('dict')['blocks'] for l in b.get('lines', []) if ''.join(s['text'] for s in l['spans']).strip()]
+    out, last = [], None  # last: (left edge, baseline bottom, height) of the line before
+    for line in lines:
+        spans = line['spans']
+        text = ' '.join(''.join(s['text'] for s in spans).split())
+        x0, _, _, y1 = line['bbox']
+        size, font = spans[0]['size'], spans[0]['font']
+        bold = all(s['flags'] & 16 for s in spans)
+        italic = all(s['flags'] & 2 for s in spans)
+        if last and abs(y1 - last[1]) < 2 and x0 > page.rect.width / 2:
+            out[-1].append(text)
+            continue
+        kind = 'h1' if size > 16 else 'h2' if size > 11.5 else 'title' if bold else 'sub' if italic else 'p'
+        if text.startswith('\u2022'):
+            out.append(['li', text[1:].strip()])
+        elif out and last and kind == 'p' and y1 - last[1] < size * 1.35 and (
+                (out[-1][0] == 'li' and x0 > last[0] - 1) or (out[-1][0] == 'p' and abs(x0 - last[0]) < 2 and len(out[-1]) == 2)):
+            out[-1][1] += ' ' + text
+        else:
+            out.append([kind, text])
+        last = (x0, y1, font)
+    return out
+
+
 def main(argv):
     placeholder = argv[:1] == ['--placeholder']
     args = argv[1:] if placeholder else argv
@@ -76,7 +103,7 @@ def main(argv):
         for l in page.get_links():
             if l.get('kind') == pymupdf.LINK_URI and not LINK_OK.match(l['uri']):
                 print(f"page {i}: left out a link that is not a web or mail address: {l['uri'][:40]}", file=sys.stderr)
-        pages.append({'src': f'cv/page-{i}.webp', 'w': img.width, 'h': img.height, 'text': text, 'links': links})
+        pages.append({'src': f'cv/page-{i}.webp', 'w': img.width, 'h': img.height, 'text': text, 'blocks': blocks(page), 'links': links})
     written = {PDF_NAME, *(f'page-{i}.webp' for i in range(1, len(pages) + 1))}
     stale = sorted(f.name for f in out.iterdir() if f.name not in written and f.name != '.DS_Store') if out.is_dir() else []
     if stale:

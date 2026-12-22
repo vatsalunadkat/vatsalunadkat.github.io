@@ -1,4 +1,5 @@
 import { ABOUT, TIMELINE, ABOUT_APPROVED, SITE, agentPrompt } from './content.js';
+import { COARSE } from './quality.js';
 
 // The pages that open from the car: "About" and "Timeline", on one sheet that his glasses seem to project.
 // This file builds the sheet's content from src/content.js, runs its tabs, its focus and its light beam; src/look.js decides when it opens.
@@ -8,6 +9,7 @@ const TL_PPY = 150; // px per year on the road, at the least: a sheet too narrow
 const TL_GUT = 36; // px left of the first year, for the side labels
 const SIGN_W = 190; // px: a sign's width (a chip needs 16 more)
 const NARROW = matchMedia('(max-width:899px), (max-aspect-ratio:5/4)'); // the same query as the CSS: a bottom sheet, no beam
+const SHORT = matchMedia('(pointer:coarse) and (max-height:520px) and (min-aspect-ratio:5/4)'); // a phone on its side: a side sheet, no beam
 
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -133,7 +135,8 @@ function fillTimeline(pane) {
     ...Object.values(parts), ...years, finish, ...items.flatMap((c) => [...c.bars, c.post]), ...items.map((c) => c.sign), drive, nowPill);
   const scroll = h('div', { class: 'tl-scroll', role: 'region', 'aria-label': 'Timeline of work and study, scrolls sideways', tabindex: '0' }, chart);
   const hint = h('p', { class: 'tl-hint', id: 'tl-hint', hidden: '' }, 'Drag sideways to see the earlier years');
-  pane.append(h('div', { class: 'tl' }, scroll, hint));
+  const box = h('div', { class: 'tl' }, scroll, hint);
+  pane.append(box);
   // The hint says "drag": a mouse drag scrolls the road, as a finger already does.
   let drag = null;
   const drop = () => { drag = null; scroll.classList.remove('drag'); };
@@ -166,6 +169,15 @@ function fillTimeline(pane) {
     const avail = scroll.clientWidth;
     if (!avail) return; // not shown
     const span = TIMELINE.to - TIMELINE.from;
+    // A phone or a tablet with no room for the whole road gets the stops as a list, newest first: nothing to scroll sideways.
+    const list = COARSE && TL_GUT + span * TL_PPY + 8 > box.clientWidth;
+    box.classList.toggle('list', list);
+    if (list) {
+      for (const e of [chart, ...items.map((c) => c.sign)]) e.removeAttribute('style');
+      hint.hidden = true;
+      scroll.removeAttribute('data-scrolls');
+      return;
+    }
     const ppy = Math.max(TL_PPY, Math.floor((avail - TL_GUT - 8) / span));
     const x = (t) => TL_GUT + (Math.max(t, TIMELINE.from) - TIMELINE.from) * ppy;
     const W = TL_GUT + span * ppy;
@@ -307,9 +319,9 @@ export function buildScreens({ root, project, onClose, onTab }) {
   function update() {
     if (!shown) return;
     const p = project();
-    const wide = !NARROW.matches && sheet.dataset.tab === 'timeline';
+    const wide = !COARSE && !NARROW.matches && sheet.dataset.tab === 'timeline';
     sheet.toggleAttribute('data-wide', wide);
-    if (!p || NARROW.matches) { poly.setAttribute('points', ''); sheet.style.maxHeight = ''; return; }
+    if (!p || NARROW.matches || SHORT.matches) { poly.setAttribute('points', ''); sheet.style.maxHeight = ''; return; }
     if (wide) {
       const room = `${Math.max(220, Math.floor(p[1] - 16 - sheet.offsetTop))}px`;
       if (sheet.style.maxHeight !== room) sheet.style.maxHeight = room;
@@ -323,5 +335,15 @@ export function buildScreens({ root, project, onClose, onTab }) {
       poly.setAttribute('points', `${f(p[0])},${f(p[1])} ${f(r.left)},${f(r.top + 10)} ${f(r.left)},${f(r.bottom - 10)}`);
     }
   }
-  return { open, close, update, isOpen: () => shown, narrow: () => NARROW.matches, tab: () => tabs.find((t) => t.tabIndex === 0)?.id.replace('tab-', '') };
+  // Where his face has room beside or above the sheet, in px of the window (src/look.js fits the view to it on a phone). The
+  // same shapes as the CSS draws.
+  function room() {
+    const probe = getComputedStyle(document.documentElement);
+    const inset = (side) => parseFloat(probe.getPropertyValue(`--sa${side}`)) || 0;
+    const all = { left: inset('l') + 8, top: inset('t') + 8, right: innerWidth - inset('r') - 8, bottom: innerHeight - inset('b') - 8 };
+    if (SHORT.matches) return { ...all, right: innerWidth * 0.42 - 8 };
+    if (NARROW.matches) return { ...all, bottom: innerHeight * 0.36 - 8 };
+    return { ...all, right: innerWidth * 0.444 - 8 };
+  }
+  return { open, close, update, room, isOpen: () => shown, narrow: () => NARROW.matches, tab: () => tabs.find((t) => t.tabIndex === 0)?.id.replace('tab-', '') };
 }

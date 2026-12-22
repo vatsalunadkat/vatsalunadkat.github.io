@@ -1,4 +1,5 @@
 import { PROJECTS } from './projects.js';
+import { COARSE } from './quality.js';
 
 // The shelf of project books that opens when the passenger lifts the pile in her lap, and the open book (a README on the left
 // page, pictures and links on the right). This file builds both from src/projects.js and runs their keys, focus and arrows;
@@ -66,6 +67,16 @@ export function buildShelf({ root, onClose }) {
   const prev = root.querySelector('#sh-prev');
   const next = root.querySelector('#sh-next');
   const bookEl = root.querySelector('#sh-book');
+  if (COARSE) root.querySelector('.on-shelf').firstChild.textContent = 'Tap a book to open it'; // and the keys after it are hidden (screens.css)
+  // A swipe across the shelf moves along it, as the arrows do.
+  let swipe = null;
+  root.addEventListener('pointerdown', (e) => { swipe = e.pointerType === 'mouse' || opened !== null ? null : { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  root.addEventListener('pointerup', (e) => {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dx = e.clientX - swipe.x;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(e.clientY - swipe.y)) move(dx < 0 ? 1 : -1);
+    swipe = null;
+  });
   prev.innerHTML = ARROW.prev;
   next.innerHTML = ARROW.next;
   let cur = 0;

@@ -15,6 +15,8 @@ import { LINKS } from './links.js';
 import { bakeStatic, STYLE } from './util.js';
 import { buildPost } from './post.js';
 import { buildLoader, paint } from './loader.js';
+import { QUALITY, COARSE } from './quality.js';
+import { buildTouch } from './touch.js';
 
 const patches = { shadowFade: patchShadowFade(), radialFog: patchRadialFog() };
 
@@ -22,6 +24,10 @@ const $ = (id) => document.getElementById(id);
 const ui = { card: $('card'), dot: $('dot'), go: $('go'), cam: $('cam'), fps: $('fps'), tip: $('tip'), tipText: $('tip-text'), tipKey: $('tip-key'), text: $('card-p'), hint: $('card-hint') };
 const canvas = $('c');
 const loading = buildLoader(ui);
+if (COARSE) { // no mouse, no Esc and no C key to name
+  ui.text.textContent = 'Drag to look around, then tap the rings you find. Vatsal is driving, on your left.';
+  ui.hint.textContent = 'The button in the corner takes you behind the car.';
+}
 
 // The card is drawn first, then the heavy work starts: a build that is one long task would keep the page blank until it
 // was done. pp:build and pp:ready mark the two ends in the browser's performance timeline.
@@ -98,7 +104,7 @@ function glossMap(r) {
 }
 
 async function run(renderer) {
-  const DPR_CAP = Math.min(window.devicePixelRatio || 1, 1.5);
+  const DPR_CAP = Math.min(window.devicePixelRatio || 1, QUALITY.pixelRatio);
   let pixelRatio = DPR_CAP;
   renderer.setPixelRatio(pixelRatio);
   renderer.shadowMap.enabled = true;
@@ -161,6 +167,7 @@ async function run(renderer) {
   const shelf = buildShelf({ root: document.getElementById('shelf'), onClose: (o) => look.closePage(o) });
   const cv = buildCv({ root: document.getElementById('cv'), onClose: (o) => look.closePage(o) });
   look.attach(screens, shelf, cv);
+  const touch = buildTouch({ canvas, look, pages: { about: screens, projects: shelf, cv }, rings: document.getElementById('spots'), ready: loading.ready });
   const baked = bakeStatic(car.body);
   const post = buildPost(renderer, scene, STYLE, look.eyes, car.root);
   const drive = buildDrive(SPEED);
@@ -234,6 +241,8 @@ async function run(renderer) {
     frameCalls = renderer.info.render.calls;
     viewCalls = frameCalls - before;
     viewTris = renderer.info.render.triangles - trisBefore - (shadowTris - shadowBefore); // the view alone: no mirrors, no shadow map
+    drawn++;
+    touch.update();
   }
   const corner = new THREE.Vector3();
   function onScreen(glass) {
@@ -252,6 +261,7 @@ async function run(renderer) {
   let debugCam = null;
   let viewCalls = 0;
   let viewTris = 0;
+  let drawn = 0; // frames drawn since the page opened
 
   // ---- Frame rate: a 2 s average, a readout on F, and the pixel-ratio step-down.
   const times = [];
@@ -293,8 +303,18 @@ async function run(renderer) {
     if (!frozen) simulate(dt);
     render();
     measure(now);
-    requestAnimationFrame(frame);
+    pending = requestAnimationFrame(frame);
   }
+  // A tab nobody is looking at draws nothing, and the time it was away is not made up for.
+  let pending = 0;
+  document.addEventListener('visibilitychange', () => {
+    cancelAnimationFrame(pending);
+    if (document.hidden) return;
+    last = performance.now();
+    times.length = 0;
+    slowSince = null;
+    pending = requestAnimationFrame(frame);
+  });
   // The first frame is drawn behind the loader, where the shaders are compiled, so that the scene is there when the
   // button turns on. The compile runs off the main thread, and the bar moves on before the frame that finishes it.
   await loading.step('Getting ready', 0.6);
@@ -305,7 +325,7 @@ async function run(renderer) {
   }
   await loading.step('Getting ready', 0.9);
   render();
-  requestAnimationFrame(frame);
+  pending = requestAnimationFrame(frame);
 
   // ---- Debug hooks for the tests.
   const shadowCoord = new THREE.Vector3();
@@ -471,6 +491,40 @@ async function run(renderer) {
     },
     // What a machine too slow for its frame rate does: one step down of the pixel ratio (false when it is at the lowest).
     stepDown: () => (pixelRatio > 1 ? (stepDown(), true) : false),
+    // The box round his head and hair on the screen (px: left, top, right, bottom), and what a tap can reach now with the place of each ring.
+    headBox: () => {
+      const cam = debugCam || look.camera();
+      cam.updateMatrixWorld(true);
+      const { min, max } = driver.headBox();
+      const xs = [];
+      const ys = [];
+      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+        const q = new THREE.Vector3(x, y, z).project(cam);
+        xs.push((q.x + 1) / 2 * innerWidth);
+        ys.push((1 - q.y) / 2 * innerHeight);
+      }
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
+    },
+    spots: () => look.spots().map((m) => ({ part: m.part, x: Math.round(m.x), y: Math.round(m.y) })),
+    frames: () => drawn,
+    needles: () => forest.needles(), // the triangles of needles and twigs on each kind of pine near the car
+    // The box round the lettering on the cover of the top book in her lap, on the screen (px: left, top, right, bottom).
+    coverTitle: () => {
+      const cam = look.camera();
+      cam.updateMatrixWorld(true);
+      let plaque = null;
+      passenger.book.traverse((o) => { if (o.name.startsWith('cover-title:')) plaque = o; });
+      if (!plaque) return null;
+      plaque.updateWorldMatrix(true, false);
+      plaque.geometry.computeBoundingBox();
+      const { min, max } = plaque.geometry.boundingBox;
+      const pts = [[min.x, min.y], [max.x, min.y], [min.x, max.y], [max.x, max.y]].map(([x, y]) => new THREE.Vector3(x, y, 0).applyMatrix4(plaque.matrixWorld).project(cam));
+      const xs = pts.map((q) => (q.x + 1) / 2 * innerWidth);
+      const ys = pts.map((q) => (1 - q.y) / 2 * innerHeight);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
+    },
+    words: () => interior.words, // on the passenger's sun visor
+    quality: () => ({ ...QUALITY, coarse: COARSE }),
     // The box round the two rims of his glasses on the screen (px: left, top, right, bottom), seen by the camera in use.
     glassesBox: () => {
       const cam = debugCam || look.camera();
