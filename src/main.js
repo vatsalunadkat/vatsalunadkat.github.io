@@ -377,6 +377,7 @@ async function run(renderer) {
     }
     return changed;
   }
+  const plainShadow = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshDepthMaterial({ side: THREE.BackSide, map: new THREE.Texture() }));
   // The shaders of what is in `holder`, compiled off the main thread before it is first drawn: for a buffer, as the
   // mirrors and the screen effects draw, and for the screen.
   async function compiled(holder) {
@@ -398,9 +399,9 @@ async function run(renderer) {
         o.material = o.customDepthMaterial;
         o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
       }
-      // Those meshes alone: that pass draws nothing else, and without the fog every other material would be compiled a second time for nothing.
+      // Those meshes, and one for all the others, which share three's own depth material: that pass draws nothing else, and without the fog every other material would be compiled a second time for nothing.
       scene.fog = null;
-      const worn = { traverse: (visit) => casting.forEach(([o]) => visit(o)), traverseVisible() {} };
+      const worn = { traverse: (visit) => [...casting.map(([o]) => o), plainShadow].forEach(visit), traverseVisible() {} };
       waits.push(renderer.compileAsync(worn, look.camera(), scene));
     } catch {
       // the first frame compiles what is left
@@ -412,16 +413,32 @@ async function run(renderer) {
     }
     await Promise.allSettled(waits);
   }
-  // The same for what the occlusion draws with (src/post.js).
+  // The same for what the screen effects draw with (src/post.js).
   function compiledSteps() {
     if (!post) return null;
     const sheet = new THREE.PlaneGeometry().deleteAttribute('normal'); // as three's own full-screen sheet: a shader is made for the attributes it gets
-    const steps = new THREE.Group();
-    for (const m of post.steps()) steps.add(new THREE.Mesh(sheet, m));
-    const car = new THREE.Group();
-    if (post.normals()) car.add(new THREE.Mesh(new THREE.PlaneGeometry(), post.normals()));
-    renderer.setRenderTarget(interior.mirrors.rear.rt);
-    const waits = [renderer.compileAsync(steps, look.camera()), renderer.compileAsync(car, look.camera(), scene)];
+    const group = (meshes) => new THREE.Group().add(...meshes);
+    const waits = [];
+    const prepare = (meshes, target, lit) => {
+      if (!meshes.length) return;
+      renderer.setRenderTarget(target);
+      waits.push(renderer.compileAsync(group(meshes), look.camera(), lit));
+    };
+    prepare(post.steps().map((m) => new THREE.Mesh(sheet, m)), interior.mirrors.rear.rt);
+    prepare([new THREE.Mesh(sheet, post.last())], null);
+    const worn = post.normals();
+    if (worn) {
+      // One mesh of each kind the occlusion's own drawing of the scene has: single, in many copies, and in copies with a colour each.
+      const plane = new THREE.PlaneGeometry();
+      const kinds = new Map([['single', new THREE.Mesh(plane, worn)]]);
+      scene.traverse((o) => {
+        if (!o.isInstancedMesh || o.userData.band) return;
+        const copy = new THREE.InstancedMesh(plane, worn, 1);
+        if (o.instanceColor) copy.setColorAt(0, new THREE.Color());
+        kinds.set(o.instanceColor ? 'coloured' : 'copies', copy);
+      });
+      prepare([...kinds.values()], interior.mirrors.rear.rt, scene);
+    }
     renderer.setRenderTarget(null);
     return Promise.all(waits);
   }

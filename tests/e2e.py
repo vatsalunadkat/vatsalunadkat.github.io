@@ -1650,11 +1650,19 @@ def flakes(pg, roof=1.66):
     return worst
 
 
-# Notes the page's last loading step and every shader program linked, by the time it happened.
+# Notes the page's loading steps, and every shader program linked: when, and how often it has drawn.
 LINKS = """(() => {
   window.__links = []; window.__steps = [];
-  const link = WebGL2RenderingContext.prototype.linkProgram;
-  WebGL2RenderingContext.prototype.linkProgram = function (p) { __links.push(performance.now()); return link.call(this, p); };
+  const gl = WebGL2RenderingContext.prototype;
+  const { linkProgram, useProgram } = gl;
+  const notes = new WeakMap();
+  let current = null;
+  gl.linkProgram = function (p) { const note = { at: performance.now(), draws: 0 }; notes.set(p, note); __links.push(note); return linkProgram.call(this, p); };
+  gl.useProgram = function (p) { current = p && notes.get(p); return useProgram.call(this, p); };
+  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const draw = gl[name];
+    gl[name] = function (...args) { if (current) current.draws++; return draw.apply(this, args); };
+  }
   document.addEventListener('DOMContentLoaded', () => {
     const go = document.getElementById('go');
     new MutationObserver(() => __steps.push([go.textContent, performance.now()])).observe(go, { childList: true, characterData: true, subtree: true });
@@ -1663,21 +1671,21 @@ LINKS = """(() => {
 
 
 def load_checks(browser):
-    """A first visit waits for the graphics driver to build every shader. They are built together, off the main thread, before the first frame; one
-    the first frame still has to build holds the page up, and so does one that nothing draws with."""
+    """A first visit waits for the graphics driver to build every shader. They are built together, off the main thread, before the first frame: one
+    the first frame still has to build holds the page up, and so does one prepared in a form that nothing draws with."""
     got = {}
-    for name in ('day', 'winter', 'sakura'):
-        ctx, pg, logs = open_page(browser, init=LINKS, url=scene_url(name))
+    for label, name, extra in (('day', 'day', ''), ('winter', 'winter', ''), ('sakura', 'sakura', ''), ('toon', 'day', 'style=toon'), ('paint', 'day', 'style=paint')):
+        ctx, pg, logs = open_page(browser, init=LINKS, url=scene_url(name, extra))
         pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
-        got[name] = pg.evaluate("""() => {
+        pg.wait_for_timeout(700)
+        got[label] = pg.evaluate("""() => {
           const start = __steps.filter(([t]) => t === 'Getting ready').pop()[1];
-          const ready = performance.getEntriesByName('pp:ready')[0].startTime;
-          return [__links.filter((t) => t < start).length, __links.filter((t) => t >= start && t <= ready).length];
+          return { early: __links.filter((l) => l.at < start).length, late: __links.filter((l) => l.at >= start).length, idle: __links.filter((l) => !l.draws).length };
         }""")
         ctx.close()
-    check('T28 almost every shader is ready before the first frame: it builds at most 8 itself (5 seen; 34 to 43 when they were prepared for the wrong buffers)',
-          all(early >= 20 and late <= 8 for early, late in got.values()), str(got))
-    check('T28 and none is built for nothing: at most 60 for a page (51 seen; 70 to 86 with every material built twice)', all(sum(v) <= 60 for v in got.values()), str(got))
+    check('T28 every shader is ready before the first frame, which builds none itself (34 to 43 when they were prepared for the wrong buffers)',
+          all(v['early'] >= 20 and v['late'] == 0 for v in got.values()), str(got))
+    check('T28 and none is built for nothing: at most 3 have not drawn yet (those of things that show later)', all(v['idle'] <= 3 for v in got.values()), str(got))
 
 
 def scene_checks(browser):
@@ -2837,8 +2845,8 @@ def run(p):
 
         # The top cover is a picture, not a plain colour: from her seat the red car on its road shows between her fingers.
         def seat_car(page, at, tag):
-            """Pixels of the car's red (#e84a5f, lit) in the window below the title, as she sees it from her seat. The sky's bands are
-            further from it: r under 200, b over 125, so this filter takes none of them."""
+            """Pixels of the car's red (#e84a5f, lit) in the window below the title, as she sees it from her seat. The sky's
+            orange band is as red on paper, but not as lit in this look: the same cover without the car gives none."""
             page.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
             for _ in range(3):
                 page.evaluate(f"(() => {{ const a = __pp.aimAt({at[0]:.4f}, {at[1] - 0.02:.4f}, {at[2] + 0.05:.4f}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
