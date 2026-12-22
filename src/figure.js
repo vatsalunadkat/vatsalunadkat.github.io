@@ -784,6 +784,7 @@ function lockSoup(plan, pts, widths, facing) {
 }
 
 function glasses(soup, plan) {
+  const rims = []; // points round the two rims, for the tests
   const hex = plan.colours.frame;
   const z = -sample(plan.head, 'y', 0.1).zf - 0.012;
   const y = 0.101;
@@ -805,12 +806,13 @@ function glasses(soup, plan) {
     const rim = [[-0.022, 0.008], [-0.016, 0.016], [0.015, 0.016], [0.023, 0.008], [0.022, -0.009], [0.014, -0.016], [-0.015, -0.016], [-0.022, -0.009]]
       .map(([x, dy]) => V(s * (0.034 + x), y + dy, z + Math.max(0, x) * 0.12));
     tube(rim, 0.0027, true);
+    rims.push(...rim);
     const w = sample(plan.head, 'y', 0.1).w;
     tube([V(s * 0.056, y + 0.007, z + 0.003), V(s * (w + 0.004), y + 0.008, z + 0.035), V(s * (w + 0.016), y + 0.006, 0.014), V(s * (w + 0.012), y - 0.018, 0.036)], 0.0024);
   }
   tube([V(-0.013, y + 0.009, z), V(0, y + 0.015, z - 0.003), V(0.013, y + 0.009, z)], 0.0024);
   // The top outer corner of the lens on his left (the viewer's right when he faces you), in head space: where the page's light leaves.
-  return V(-0.053, y + 0.016, z + 0.002);
+  return { corner: V(-0.053, y + 0.016, z + 0.002), rims };
 }
 
 // Cat-eye sunglasses with no frame: only the two dark lenses, each a thin plate that follows the face, LENS_GAP off the skin, the outer top
@@ -925,7 +927,7 @@ export function buildFigure(plan, pose) {
   face(skullSoup, plan);
   skullSoup.lift(0.35);
   hairCap(skullSoup, plan);
-  const corner = plan.glasses ? glasses(skullSoup, plan) : null;
+  const { corner, rims } = plan.glasses ? glasses(skullSoup, plan) : {};
   const lensRings = plan.sunglasses ? sunglasses(skullSoup, plan) : null;
   skullSoup.mesh(head, ATLAS).receiveShadow = false;
   let lensMarks = null; // a marker on each point of each lens's outline, on the head, for the tests
@@ -946,6 +948,12 @@ export function buildFigure(plan, pose) {
     glassesPoint.position.subVectors(corner, ATLAS);
     head.add(glassesPoint);
   }
+  const rimMarks = (rims ?? []).map((pt) => {
+    const o = new THREE.Object3D();
+    o.position.subVectors(pt, ATLAS);
+    head.add(o);
+    return o;
+  });
   // Locks hang from their first point, so they can sway about it.
   const locks = plan.hair.locks.map(([pts, widths, facing]) => {
     const root0 = V(...pts[0]);
@@ -967,7 +975,7 @@ export function buildFigure(plan, pose) {
     head.quaternion.copy(qNeck).invert().multiply(qTurn).multiply(q0);
   }
 
-  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint, lensMarks };
+  return { root, neck, head, locks, arms, setArm, turnHead, glassesPoint, rimMarks, lensMarks };
 }
 
 // ---- The two people. -----------------------------------------------------------------

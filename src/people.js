@@ -429,16 +429,15 @@ export function buildPassenger(body) {
     );
     return V(0, coverTop, 0).applyMatrix4(m);
   }
-  // Raise the pile (true) or lay it back on her lap (false); `now` skips the movement (reduced motion).
-  function lift(on, now = false) {
+  // Raise the pile (true) or lay it back on her lap (false). It moves with reduced motion too: at once would be a jump in front of her.
+  function lift(on) {
     liftTo = on ? 1 : 0;
-    if (now && lifted !== liftTo) liftBy(liftTo);
   }
 
   let amp = 0;
   function update(t, dt, yaw, pitch, windowOpen) {
     if (lifted !== liftTo) {
-      const next = damp(lifted, liftTo, 5, dt);
+      const next = damp(lifted, liftTo, 5, Math.min(dt, 1 / 30)); // after a slow frame it takes longer instead of jumping ahead
       liftBy(Math.abs(next - liftTo) < 0.002 ? liftTo : next);
     }
     p.turnHead(-yaw, pitch, 0.45);

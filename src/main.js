@@ -260,6 +260,11 @@ async function run(renderer) {
     if (times.length < 2) return 0;
     return ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]);
   }
+  function stepDown() {
+    pixelRatio = pixelRatio > 1.25 ? 1.25 : 1;
+    renderer.setPixelRatio(pixelRatio);
+    resize();
+  }
   function measure(now) {
     times.push(now);
     while (times.length && now - times[0] > 2000) times.shift();
@@ -271,9 +276,7 @@ async function run(renderer) {
     if (f && f < 45 && now - times[0] > 1500) {
       slowSince ??= now;
       if (now - slowSince > 3000 && pixelRatio > 1) {
-        pixelRatio = pixelRatio > 1.25 ? 1.25 : 1;
-        renderer.setPixelRatio(pixelRatio);
-        resize();
+        stepDown();
         slowSince = null;
         times.length = 0;
       }
@@ -464,6 +467,18 @@ async function run(renderer) {
       cam.updateWorldMatrix(true, false);
       const inv = car.body.getWorldQuaternion(new THREE.Quaternion()).invert();
       return { pos: car.body.worldToLocal(cam.getWorldPosition(new THREE.Vector3())).toArray(), dir: cam.getWorldDirection(new THREE.Vector3()).applyQuaternion(inv).toArray(), fov: cam.fov };
+    },
+    // What a machine too slow for its frame rate does: one step down of the pixel ratio (false when it is at the lowest).
+    stepDown: () => (pixelRatio > 1 ? (stepDown(), true) : false),
+    // The box round the two rims of his glasses on the screen (px: left, top, right, bottom), seen by the camera in use.
+    glassesBox: () => {
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const pts = driver.person.rimMarks.map((o) => o.getWorldPosition(new THREE.Vector3()).project(cam));
+      const xs = pts.map((q) => (q.x + 1) / 2 * innerWidth);
+      const ys = pts.map((q) => (1 - q.y) / 2 * innerHeight);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
     },
     // Where the corner of his glasses is on the screen (px).
     glasses: () => glassesPx()?.map(Math.round) ?? null,
