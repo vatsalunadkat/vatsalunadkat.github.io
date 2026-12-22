@@ -192,7 +192,7 @@ body.screen-open #cam,body.screen-open #dot,body.screen-open #tip{display:none}
 @media (pointer:coarse) and (max-height:520px){.pill.keys{left:max(12px,var(--sal));top:max(12px,var(--sat))}}
 @media (pointer:coarse) and (max-width:899px),(pointer:coarse) and (max-aspect-ratio:5/4){
   #sh-prev{left:max(8px,var(--sal))}#sh-next{right:max(8px,var(--sar))}
-  .open{left:max(8px,var(--sal));right:max(8px,var(--sar));top:calc(var(--sat) + 64px);bottom:max(8px,var(--sab))}
+  .open{width:auto;left:max(8px,var(--sal));right:max(8px,var(--sar));top:calc(var(--sat) + 64px);bottom:max(8px,var(--sab))}
   .is-open .arrow,.is-open #sh-status{top:max(8px,var(--sat))}
   .is-open #sh-prev{left:max(8px,var(--sal))}.is-open #sh-next{left:calc(max(8px,var(--sal)) + 56px);right:auto}
   .is-open #sh-status{left:calc(var(--sal) + 120px);right:calc(var(--sar) + 64px)}

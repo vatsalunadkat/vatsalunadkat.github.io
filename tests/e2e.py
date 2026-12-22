@@ -798,6 +798,10 @@ def phone_checks(browser):
         pg.tap('.book[aria-current="true"]')
         pg.wait_for_timeout(800)
         fits('open book')
+        # Set to the screen's width under 900 px or upright; on anything wider and lower it leaves room for an arrow at each side.
+        gaps = pg.evaluate("(() => { const r = document.querySelector('#shelf .open').getBoundingClientRect(); return [Math.round(r.left), Math.round(innerWidth - r.right)]; })()")
+        most = 8 if w < 900 or w / h <= 1.25 else 130
+        check(f'T26 {tag} open book: it fills the width there is', gaps[0] == gaps[1] and gaps[0] <= most, str(gaps))
         pg.tap('#sh-close')  # back to the shelf
         pg.wait_for_timeout(900)
         shut('#sh-close')
