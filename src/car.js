@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { std, mesh, box, limb, placeLimb, wobble, seg, rng } from './util.js';
 import { surfaces, boxUVs, PLAIN, TILE } from './surfaces.js';
 import { UNIT, PARTS, FRONT_WHEEL, REAR_WHEEL } from './car-model.js';
+import { unpack } from './pack.js';
 import { rearFrame } from './rear.js';
 import { doorMirror } from './doormirror.js';
 
@@ -17,17 +18,11 @@ const TRACK = 0.825; // the wheels' middle, either side of the centre line
 const BELT = 0.915; // the bottom edge of the side windows
 const BELT_X = 0.89; // and how far out it is
 
-function decode(text, Type) {
-  const s = atob(text);
-  const bytes = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
-  return new Type(bytes.buffer);
-}
-
-function geometry([positions, normals]) {
+function geometry(part) {
+  const { positions, normals } = unpack(part);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(decode(positions, Int16Array), (v) => v * UNIT), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(decode(normals, Int8Array), (v) => v / 127), 3));
+  g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(positions, (v) => v * UNIT), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(normals, (v) => v / 127), 3));
   return g;
 }
 

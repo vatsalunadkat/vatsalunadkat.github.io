@@ -184,6 +184,10 @@ export function buildPost(renderer, scene, style, camera, car) {
       lone = true;
       composer.renderTarget1.setSize(1, 1);
     },
+    // What the occlusion draws with, to be compiled before the first frame (src/main.js): its full-screen steps, and the
+    // material the car wears in it.
+    steps: () => (ao ? [ao.gtaoMaterial, ao.pdMaterial, ao.copyMaterial, ao.blendMaterial] : []),
+    normals: () => ao?.normalMaterial ?? null,
     samples: () => [composer.renderTarget2.samples, composer.renderTarget1.samples],
     buffers: () => [composer.renderTarget2, composer.renderTarget1].map((t) => [t.width, t.height]),
     render(camera) {

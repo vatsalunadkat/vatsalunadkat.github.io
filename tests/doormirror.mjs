@@ -8,9 +8,9 @@
 // full: a bezel is a centimetre wide, a pod a hand across.
 import './look.mjs'; // first: it sets the look that src/util.js reads when it loads
 import assert from 'node:assert/strict';
-import { Buffer } from 'node:buffer';
 import * as THREE from 'three';
 import { PARTS, UNIT } from '../src/car-model.js';
+import { unpack } from '../src/pack.js';
 import { GLASS, LENGTH, doorMirror, glassOutline, profile, rearOutline } from '../src/doormirror.js';
 
 let checks = 0;
@@ -155,10 +155,9 @@ test('the far mirror shows the rear quarter on its own side: backward, not forwa
 
 test('the pod is a hand across and stands clear of the car\'s skin, beside the windscreen pillar', () => {
   const skin = [];
-  for (const [key, [pos]] of Object.entries(PARTS)) {
+  for (const [key, part] of Object.entries(PARTS)) {
     if (key === 'rearWindow') continue;
-    const bytes = Buffer.from(pos, 'base64');
-    const a = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2), (v) => v * UNIT);
+    const a = Float32Array.from(unpack(part).positions, (v) => v * UNIT);
     for (let i = 0; i < a.length; i += 3) skin.push(new THREE.Vector3(a[i], a[i + 1], a[i + 2]));
   }
   for (const side of [1, -1]) {

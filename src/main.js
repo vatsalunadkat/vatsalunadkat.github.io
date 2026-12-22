@@ -135,6 +135,8 @@ async function run(renderer) {
   interior.knob.set(NAMES.indexOf(sceneName), true);
   const post = buildPost(renderer, scene, STYLE, look.eyes, car.root);
   const drive = buildDrive(SPEED);
+  // The mirrors draw into the same kind of buffer as the view: the graphics card builds every shader again for each kind.
+  if (post) for (const m of [...Object.values(interior.mirrors), ...Object.values(car.doorMirrors)]) m.rt.texture.type = THREE.HalfFloatType;
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const sharpen = () => scene.traverse((o) => {
@@ -396,8 +398,10 @@ async function run(renderer) {
         o.material = o.customDepthMaterial;
         o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
       }
+      // Those meshes alone: that pass draws nothing else, and without the fog every other material would be compiled a second time for nothing.
       scene.fog = null;
-      waits.push(renderer.compileAsync(holder, look.camera(), scene));
+      const worn = { traverse: (visit) => casting.forEach(([o]) => visit(o)), traverseVisible() {} };
+      waits.push(renderer.compileAsync(worn, look.camera(), scene));
     } catch {
       // the first frame compiles what is left
     } finally {
@@ -407,6 +411,19 @@ async function run(renderer) {
       renderer.setRenderTarget(null);
     }
     await Promise.allSettled(waits);
+  }
+  // The same for what the occlusion draws with (src/post.js).
+  function compiledSteps() {
+    if (!post) return null;
+    const sheet = new THREE.PlaneGeometry().deleteAttribute('normal'); // as three's own full-screen sheet: a shader is made for the attributes it gets
+    const steps = new THREE.Group();
+    for (const m of post.steps()) steps.add(new THREE.Mesh(sheet, m));
+    const car = new THREE.Group();
+    if (post.normals()) car.add(new THREE.Mesh(new THREE.PlaneGeometry(), post.normals()));
+    renderer.setRenderTarget(interior.mirrors.rear.rt);
+    const waits = [renderer.compileAsync(steps, look.camera()), renderer.compileAsync(car, look.camera(), scene)];
+    renderer.setRenderTarget(null);
+    return Promise.all(waits);
   }
   // The other forest is built beside the one on screen, in one go: one long frame (34 ms of building on an Apple M6, 126 ms
   // with its processor slowed four times). Its shaders are compiled while the drive goes on, and then it takes the old one's
@@ -475,7 +492,7 @@ async function run(renderer) {
   // button turns on. The compile runs off the main thread, and the bar moves on before the frame that finishes it.
   await loading.step('Getting ready', 0.6);
   try {
-    await renderer.compileAsync(scene, look.camera());
+    await Promise.all([compiled(scene), compiledSteps()]);
   } catch {
     // the first frame compiles what is left
   }

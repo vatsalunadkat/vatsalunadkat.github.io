@@ -378,11 +378,11 @@ def turn_to(pg, yaw, pitch):
 def title_ink(png, d, fov):
     """The gold lettering on the top book, in a picture taken straight down at it from `d` metres: how much gold there is, whether the
     letters stand the right way up (the P is taller than the s; the j's descender is below the line and its dot is lighter than its hook),
-    and how many skin-coloured pixels lie inside the lettering's frame."""
+    and how many skin-coloured pixels lie in the strip the lettering stands in."""
     img = Image.open(io.BytesIO(png)).convert('RGB')
     per_m = 450 / (d * math.tan(math.radians(fov / 2)))
-    # The letters reach 0.0133 m from the middle up and down; the frame's inner line is 0.0203 m out, and the picture is turned a few degrees (the camera keeps the world's up), so the crop stops at 0.0155 m.
-    crop = (int(720 - 0.052 * per_m), int(450 - 0.0155 * per_m), int(720 + 0.052 * per_m), int(450 + 0.0155 * per_m))
+    # The letters reach 0.0151 m from the middle up and down and 0.055 m to either side, and the picture is turned a few degrees (the camera keeps the world's up).
+    crop = (int(720 - 0.059 * per_m), int(450 - 0.0203 * per_m), int(720 + 0.059 * per_m), int(450 + 0.0203 * per_m))
     c = img.crop(crop)
     w, h = c.size
     px = c.load()
@@ -401,7 +401,7 @@ def title_ink(png, d, fov):
         hook = sum(ink[y][x] for y in range(y1 - cut + 1, y1 + 1) for x in jx)
         low_x = max((y, x) for y in range(h) for x in range(x0, x1 + 1) if ink[y][x])[1]
         upright = height(0, 0.15) - height(0.85, 1) >= 15 and 0.35 <= (low_x - x0) / span <= 0.55 and dot < hook
-    f = img.crop((int(720 - 0.0553 * per_m), int(450 - 0.0203 * per_m), int(720 + 0.0553 * per_m), int(450 + 0.0203 * per_m))).tobytes()
+    f = img.crop((int(720 - 0.059 * per_m), int(450 - 0.0203 * per_m), int(720 + 0.059 * per_m), int(450 + 0.0203 * per_m))).tobytes()
     skin = sum(1 for i in range(0, len(f), 3) if f[i] > 190 and 150 < f[i + 1] < 215 and 160 < f[i + 2] < 225 and f[i] - f[i + 1] > 15 and f[i + 2] > f[i + 1] - 5)
     return {'gold': gold, 'upright': upright, 'skin': skin}
 
@@ -410,7 +410,7 @@ def gold_light(lit_png, other_png, d, fov):
     """The mean brightness (0-255) of the gold lettering, in the picture taken straight down at it from `d` metres and in a second
     picture from the same place: the pixels that are gold in the first are read in both."""
     per_m = 450 / (d * math.tan(math.radians(fov / 2)))
-    box = (int(720 - 0.052 * per_m), int(450 - 0.0155 * per_m), int(720 + 0.052 * per_m), int(450 + 0.0155 * per_m))
+    box = (int(720 - 0.059 * per_m), int(450 - 0.0203 * per_m), int(720 + 0.059 * per_m), int(450 + 0.0203 * per_m))
     a = Image.open(io.BytesIO(lit_png)).convert('RGB').crop(box).tobytes()
     b = Image.open(io.BytesIO(other_png)).convert('RGB').crop(box).tobytes()
     luma = lambda f, i: 0.3 * f[i] + 0.59 * f[i + 1] + 0.11 * f[i + 2]
@@ -1650,6 +1650,36 @@ def flakes(pg, roof=1.66):
     return worst
 
 
+# Notes the page's last loading step and every shader program linked, by the time it happened.
+LINKS = """(() => {
+  window.__links = []; window.__steps = [];
+  const link = WebGL2RenderingContext.prototype.linkProgram;
+  WebGL2RenderingContext.prototype.linkProgram = function (p) { __links.push(performance.now()); return link.call(this, p); };
+  document.addEventListener('DOMContentLoaded', () => {
+    const go = document.getElementById('go');
+    new MutationObserver(() => __steps.push([go.textContent, performance.now()])).observe(go, { childList: true, characterData: true, subtree: true });
+  });
+})();"""
+
+
+def load_checks(browser):
+    """A first visit waits for the graphics driver to build every shader. They are built together, off the main thread, before the first frame; one
+    the first frame still has to build holds the page up, and so does one that nothing draws with."""
+    got = {}
+    for name in ('day', 'winter', 'sakura'):
+        ctx, pg, logs = open_page(browser, init=LINKS, url=scene_url(name))
+        pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
+        got[name] = pg.evaluate("""() => {
+          const start = __steps.filter(([t]) => t === 'Getting ready').pop()[1];
+          const ready = performance.getEntriesByName('pp:ready')[0].startTime;
+          return [__links.filter((t) => t < start).length, __links.filter((t) => t >= start && t <= ready).length];
+        }""")
+        ctx.close()
+    check('T28 almost every shader is ready before the first frame: it builds at most 8 itself (5 seen; 34 to 43 when they were prepared for the wrong buffers)',
+          all(early >= 20 and late <= 8 for early, late in got.values()), str(got))
+    check('T28 and none is built for nothing: at most 60 for a page (51 seen; 70 to 86 with every material built twice)', all(sum(v) <= 60 for v in got.values()), str(got))
+
+
 def scene_checks(browser):
     still = NO_LOCK + 'window.__ppQuality = { ao: false };'  # the occlusion's own noise would move pixels between two pictures of one still frame
 
@@ -2805,9 +2835,9 @@ def run(p):
 
         seat, reach, sixths = seat_title(pg, view['at'], '') if view else (0, 0, [0] * 6)
 
-        # The top cover is a picture, not a plain colour: from her seat the red rally car on its plate shows between her fingers.
+        # The top cover is a picture, not a plain colour: from her seat the red car on its road shows between her fingers.
         def seat_car(page, at, tag):
-            """Pixels of the car's red (#e84a5f, lit) in the window below the title, as she sees it from her seat. The rose of the frame and bands is
+            """Pixels of the car's red (#e84a5f, lit) in the window below the title, as she sees it from her seat. The sky's bands are
             further from it: r under 200, b over 125, so this filter takes none of them."""
             page.evaluate("document.getElementById('dot').style.visibility = 'hidden'; __pp.mode('fp'); __pp.cam()")
             for _ in range(3):
@@ -2819,16 +2849,16 @@ def run(p):
             return sum(1 for i in range(0, len(win), 3) if win[i] > 205 and win[i + 1] < 100 and 50 < win[i + 2] < 125)
 
         car_px = seat_car(pg, view['at'], '') if view else 0
-        check('T13 the top book has a picture on its cover, not a plain colour: the red rally car shows from her seat (at least 300 of its red pixels, 729 seen; none without the car)', car_px >= 300, f'{car_px} red pixels')
+        check('T13 the top book has a picture on its cover, not a plain colour: the red rally car shows from her seat (at least 300 of its red pixels, 421 seen; none without the car)', car_px >= 300, f'{car_px} red pixels')
         art = view['art'] if view else None
         ratio = [art['board'][i] / art['image'][i] for i in (0, 1)] if art else [1, 0]
         check('T13 and the picture is not stretched: a pixel of it is as long across the board as along it (within 1 %)', abs(ratio[0] / ratio[1] - 1) < 0.01, f'{ratio}')
-        check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,695 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
+        check('T13 the top book reads "Projects" from her seat too, the whole word: at least 1,500 gold pixels (1,619 seen), reaching 170 or more pixels across, and at least 150 in each sixth of that reach (so no part of it is hidden)',
               seat >= 1500 and reach >= 170 and min(sixths) >= 150, f'{seat} gold pixels, {reach} across, sixths {sixths}')
         check('T13 the top book reads "Projects" in gold (at least 20,000 gold pixels in the lettering, seen straight on)', bool(view) and view['text'] == 'Projects' and ink['gold'] >= 20000, f"{view and view['text']!r}, {ink['gold']} gold pixels")
         check('T13 and the lettering is upright: the P is taller than the s, the j hangs below the line, its dot is lighter than its hook', ink['upright'], str(ink))
         check('T13 and the lettering takes shadow like the cover under it (a shadow across the book darkens the gold by a fifth or more)', light[0] > 100 and light[1] <= 0.8 * light[0], f'lit {light[0]:.1f}, in shade {light[1]:.1f} of 255')
-        check('T13 and her fingers stop short of the title (under 100 skin-coloured pixels inside its frame)', bool(view) and ink['skin'] < 100, f"{ink['skin']} skin pixels")
+        check('T13 and her fingers stop short of the title (under 100 skin-coloured pixels in the strip it stands in)', bool(view) and ink['skin'] < 100, f"{ink['skin']} skin pixels")
         # The look's own materials: in the toon look the lettering is cel-shaded like the rest of the book (the default look is not).
         tctx, tpg, tlogs = open_page(browser, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
         tpg.evaluate("document.getElementById('card').hidden = true; __pp.freeze(true); __pp.step(2)")
@@ -4623,6 +4653,7 @@ def run(p):
         laptop_more(browser)
 
     if wants('T28'):
+        load_checks(browser)
         scene_checks(browser)
         scene_faults(browser)
 
