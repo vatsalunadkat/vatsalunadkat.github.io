@@ -12,7 +12,8 @@ import { buildCv } from './cv.js';
 import { buildScreens } from './screens.js';
 import { buildShelf } from './shelf.js';
 import { LINKS } from './links.js';
-import { bakeStatic, STYLE } from './util.js';
+import { bakeStatic, STYLE, FORCED, setForest } from './util.js';
+import { createJudge, nextStep } from './fallback.js';
 import { buildPost } from './post.js';
 import { buildLoader, paint } from './loader.js';
 import { QUALITY, COARSE } from './quality.js';
@@ -121,12 +122,14 @@ async function run(renderer) {
   };
 
   const scene = new THREE.Scene();
+  // render() brings the matrices up to date once a frame; three would otherwise do it again for every mirror and pass.
+  scene.matrixWorldAutoUpdate = false;
   await loading.step('Painting the sky', 0);
   const env = envMap(renderer);
   await loading.step('Laying the road', 0.04);
   const world = buildWorld(scene);
   await loading.step('Planting the forest', 0.15);
-  const forest = buildForest(scene);
+  let forest = buildForest(scene);
   await loading.step('Building the car', 0.17);
   const car = buildCar(env, glossMap(renderer));
   scene.add(car.root);
@@ -215,6 +218,36 @@ async function run(renderer) {
   const frustum = new THREE.Frustum();
   const pv = new THREE.Matrix4();
   const eye = new THREE.Vector3();
+  // A mirror a few pixels across (all of them, from behind the car) is redrawn every third frame, each in its own turn: what
+  // it shows cannot be made out, and each drawing of one is much of the forest again.
+  const TINY = 40; // CSS px across
+  const list = Object.entries(mirrors);
+  const drawnAt = list.map(() => -Infinity);
+  const wanted = [];
+  function drawMirrors(cam) {
+    wanted.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      const [name, m] = list[i];
+      const st = mirrorState[name];
+      st.facing = m.faces(eye);
+      st.inView = frustum.intersectsObject(m.mesh);
+      const open = name !== 'makeup' || look.visorOpen() > 0.1;
+      if (!open || !st.facing || !st.inView) continue;
+      if (m.renders && m.across(cam, eye, innerHeight) < TINY && (drawn + i) % 3) continue;
+      wanted.push(i);
+    }
+    // On a slow machine (src/fallback.js) they take turns: one a frame at most, the one that has waited longest, and none
+    // twice running.
+    if (mirrorTurns && wanted.length) {
+      const next = wanted.reduce((a, b) => (drawnAt[b] < drawnAt[a] ? b : a));
+      wanted.length = 0;
+      if (drawn - drawnAt[next] > 1) wanted.push(next);
+    }
+    for (const i of wanted) {
+      list[i][1].render(renderer, scene, eye);
+      drawnAt[i] = drawn;
+    }
+  }
   let frameCalls = 0;
   renderer.info.autoReset = false;
   function render() {
@@ -226,13 +259,7 @@ async function run(renderer) {
     cam.updateWorldMatrix(true, false);
     eye.setFromMatrixPosition(cam.matrixWorld);
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-    for (const [name, m] of Object.entries(mirrors)) {
-      const st = mirrorState[name];
-      st.facing = m.faces(eye);
-      st.inView = frustum.intersectsObject(m.mesh);
-      const open = name !== 'makeup' || look.visorOpen() > 0.1;
-      if (open && st.facing && st.inView) m.render(renderer, scene, eye);
-    }
+    drawMirrors(cam);
     const before = renderer.info.render.calls;
     const trisBefore = renderer.info.render.triangles;
     const shadowBefore = shadowTris;
@@ -263,35 +290,95 @@ async function run(renderer) {
   let viewTris = 0;
   let drawn = 0; // frames drawn since the page opened
 
-  // ---- Frame rate: a 2 s average, a readout on F, and the pixel-ratio step-down.
+  // ---- Frame rate: a 2 s average and a readout on F.
   const times = [];
-  let slowSince = null;
   let readoutAt = 0;
   function fps() {
     if (times.length < 2) return 0;
     return ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]);
   }
-  function stepDown() {
-    pixelRatio = pixelRatio > 1.25 ? 1.25 : 1;
-    renderer.setPixelRatio(pixelRatio);
-    resize();
-  }
   function measure(now) {
     times.push(now);
     while (times.length && now - times[0] > 2000) times.shift();
-    const f = fps();
     if (look.state.fps && now - readoutAt > 500) {
-      ui.fps.textContent = `${Math.round(f)} fps`;
+      ui.fps.textContent = `${Math.round(fps())} fps`;
       readoutAt = now;
     }
-    if (f && f < 45 && now - times[0] > 1500) {
-      slowSince ??= now;
-      if (now - slowSince > 3000 && pixelRatio > 1) {
-        stepDown();
-        slowSince = null;
-        times.length = 0;
-      }
-    } else slowSince = null;
+  }
+
+  // ---- A machine still too slow: one step down at a time (src/fallback.js). Everything here can be changed while driving.
+  const sun = world.sun;
+  let mirrorTurns = false;
+  let ao = !!post && STYLE === 'smooth';
+  let trees = QUALITY.forest;
+  let shadowMap = QUALITY.shadowMap;
+  let rebuilding = false;
+  const drawnNow = () => ({ ao, mirrorTurns, pixelRatio, forest: trees, shadowMap });
+  function setPixelRatio(to) {
+    pixelRatio = to;
+    renderer.setPixelRatio(pixelRatio);
+    resize();
+  }
+  function fallBack() {
+    const step = rebuilding ? null : nextStep(drawnNow(), FORCED);
+    if (!step) return null;
+    const { set } = step;
+    if ('ao' in set) {
+      post.occlusionOff();
+      ao = false;
+    }
+    if ('mirrorTurns' in set) mirrorTurns = true;
+    if ('pixelRatio' in set) setPixelRatio(set.pixelRatio);
+    if ('shadowMap' in set) {
+      shadowMap = set.shadowMap;
+      sun.shadow.mapSize.set(shadowMap, shadowMap);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null; // made again at the new size by the next frame
+    }
+    if ('forest' in set) replant(set.forest);
+    return step.name;
+  }
+  // The other forest is built beside the one on screen (a fifth of a second or less), its shaders are compiled while the
+  // drive goes on, and then it takes the old one's place: the same trunks where they stood.
+  async function replant(kind) {
+    rebuilding = true;
+    trees = kind;
+    setForest(kind);
+    const holder = new THREE.Group();
+    const at = metres;
+    const next = buildForest(holder, undefined, forest.state());
+    try {
+      renderer.setRenderTarget(interior.mirrors.rear.rt); // compiled for a buffer, as the scene is drawn into one
+      const compiled = renderer.compileAsync(holder, look.camera(), scene);
+      renderer.setRenderTarget(null);
+      await compiled;
+    } catch {
+      // the first frame compiles what is left
+    }
+    next.scroll(metres - at);
+    forest.dispose();
+    forest = next;
+    for (const o of [...holder.children]) scene.add(o);
+    rebuilding = false;
+    judge.reset();
+  }
+  // The judge asks for a frame to be timed: read a pixel back, which waits for the graphics card to finish, then let the
+  // rest of this frame's work run, and take the time from the frame's start.
+  const judge = createJudge();
+  const gl = renderer.getContext();
+  const pixel = new Uint8Array(4);
+  const timer = new MessageChannel();
+  let frameStart = 0;
+  let watching = false; // not until the scene is up
+  timer.port1.onmessage = () => {
+    const now = performance.now();
+    if (judge.cost(now, now - frameStart)) fallBack();
+  };
+  function watch(now) {
+    if (!watching || rebuilding || !judge.tick(now) || !nextStep(drawnNow(), FORCED)) return;
+    frameStart = now;
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    timer.port2.postMessage(0);
   }
 
   // ---- The loop.
@@ -303,6 +390,7 @@ async function run(renderer) {
     if (!frozen) simulate(dt);
     render();
     measure(now);
+    watch(now);
     pending = requestAnimationFrame(frame);
   }
   let pending = 0;
@@ -324,7 +412,7 @@ async function run(renderer) {
     if (document.hidden) return;
     last = performance.now();
     times.length = 0;
-    slowSince = null;
+    judge.reset();
     pending = requestAnimationFrame(frame);
   });
 
@@ -490,8 +578,16 @@ async function run(renderer) {
       const inv = car.body.getWorldQuaternion(new THREE.Quaternion()).invert();
       return { pos: car.body.worldToLocal(cam.getWorldPosition(new THREE.Vector3())).toArray(), dir: cam.getWorldDirection(new THREE.Vector3()).applyQuaternion(inv).toArray(), fov: cam.fov };
     },
-    // What a machine too slow for its frame rate does: one step down of the pixel ratio (false when it is at the lowest).
-    stepDown: () => (pixelRatio > 1 ? (stepDown(), true) : false),
+    // One step down of the pixel ratio alone (false when it is at the lowest).
+    stepDown: () => (pixelRatio > 1 ? (setPixelRatio(pixelRatio > 1.25 ? 1.25 : 1), true) : false),
+    // The fallback for a slow machine: take the next step now (its name, or null when there is none), what is drawn since,
+    // and its two deciders on their own, for frames with made-up times.
+    fallBack,
+    level: () => ({ ...drawnNow(), busy: rebuilding }),
+    judge: createJudge,
+    nextStep,
+    work: () => ({ samples: post?.samples() ?? null }),
+    trunks: () => forest.trunks(),
     // The box round his head and hair on the screen (px: left, top, right, bottom), and what a tap can reach now with the place of each ring.
     headBox: () => {
       const cam = debugCam || look.camera();
@@ -657,4 +753,5 @@ async function run(renderer) {
     },
   };
   loading.finish();
+  watching = true;
 }

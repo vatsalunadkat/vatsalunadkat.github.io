@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T26, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T27, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -1059,6 +1059,134 @@ def phone_checks(browser):
     part('a finger on a laptop, a mouse on a tablet', mixed)
     part('the links of the CV', cv_links)
     part('a tab left while it loads', hidden_early)
+
+
+# ---- Laptops: work that nobody sees, and the fallback for a machine that is still too slow. --------
+
+# Frames with made-up times, fed to the page's own judge (src/fallback.js), so that no decision depends on this machine. `every` is how far apart the frames are
+# shown, `cost` what one takes to draw (both ms). `slow` makes one frame late by that much at `at` seconds; `hide` puts the tab away for that long at `at`.
+# The answer is when it asked for a step down (s), and how often it timed a frame.
+JUDGE = """(o) => {
+  const judge = __pp.judge();
+  const steps = [];
+  let probes = 0, now = 1000, slowed = false, hidden = false;
+  while (now < 1000 + o.seconds * 1000) {
+    now += o.every;
+    const t = (now - 1000) / 1000;
+    if (o.slow && !slowed && t >= o.at) { now += o.slow; slowed = true; }
+    if (o.hide && !hidden && t >= o.at) { now += o.hide; judge.reset(); hidden = true; }
+    if (judge.tick(now)) {
+      probes++;
+      if (judge.cost(now, o.cost)) steps.push(Math.round((now - 1000) / 100) / 10);
+      if (o.stall) now += o.stall;
+    }
+  }
+  return { steps, probes };
+}"""
+
+
+def laptop_checks(browser):
+    ctx, pg, logs = fresh(browser, 1440, 900)
+    has = pg.evaluate("typeof __pp.judge === 'function'")
+    judge = lambda **o: pg.evaluate(JUDGE, {'seconds': 60, **o}) if has else {'steps': None, 'probes': None}
+    j = judge(every=1000 / 60, cost=9)
+    check('T27 at 60 frames a second nothing is timed and nothing steps down', j == {'steps': [], 'probes': 0}, str(j))
+    j = judge(every=40, cost=38)
+    check('T27 a slow machine steps down, not within the first 4 s, and again while it stays slow',
+          bool(j['steps']) and j['steps'][0] >= 4 and j['steps'][0] <= 8 and len(j['steps']) >= 5 and min(b - a for a, b in zip(j['steps'], j['steps'][1:])) >= 4, str(j['steps'] and j['steps'][:6]))
+    j = judge(every=1000 / 30, cost=8)
+    check('T27 a browser that shows 30 a second of frames that are drawn quickly is not slow', j['steps'] == [] and 0 < j['probes'] <= 40, str(j))
+    j = judge(every=1000 / 60, cost=9, slow=2000, at=10)
+    check('T27 one very slow frame steps nothing down', j['steps'] == [], str(j))
+    j = judge(every=1000 / 60, cost=9, hide=120000, at=10, seconds=200)
+    check('T27 time spent in a hidden tab steps nothing down', j['steps'] == [], str(j))
+    j = judge(every=900, cost=850)
+    check('T27 a machine that draws a frame a second still steps down', bool(j['steps']) and j['steps'][0] <= 15, str(j['steps'] and j['steps'][:3]))
+    # Timing a frame waits for every frame still queued behind it, which on the slowest machines is longer than any absence.
+    j = judge(every=4300, cost=17000, stall=13000, seconds=300)
+    check('T27 a machine so slow that timing a frame holds the next one up for seconds still steps down', bool(j['steps']) and j['steps'][0] <= 120, str(j))
+
+    # What is stepped down, and in what order: walked from the profile of a laptop, of a phone, and with a look forced by ?style=.
+    walk = """(o) => { const out = []; let now = o.now; for (let step = __pp.nextStep(now, o.forced); step; step = __pp.nextStep(now, o.forced)) { out.push(step.name); now = { ...now, ...step.set }; if (out.length > 9) break; } return { order: out, end: now }; }"""
+    desk = {'ao': True, 'mirrorTurns': False, 'pixelRatio': 1.5, 'forest': 'full', 'shadowMap': 4096}
+    phone = {'ao': False, 'mirrorTurns': False, 'pixelRatio': 1.5, 'forest': 'middle', 'shadowMap': 2048}
+    can = pg.evaluate("typeof __pp.nextStep === 'function'")
+    w = (lambda now, forced=False: pg.evaluate(walk, {'now': now, 'forced': forced})) if can else (lambda now, forced=False: {'order': None, 'end': None})
+    a, b, c = w(desk), w(phone), w(desk, True)
+    one = w({**desk, 'pixelRatio': 1})
+    check('T27 a laptop gives up ambient occlusion, then mirror frames, then some sharpness, then the dense forest, then the rest of the sharpness',
+          a['order'] == ['ao', 'mirrors', 'pixels', 'forest', 'last'] and a['end'] == {'ao': False, 'mirrorTurns': True, 'pixelRatio': 1, 'forest': 'middle', 'shadowMap': 2048}, str(a))
+    check('T27 a phone takes only the steps that change something for it', b['order'] == ['mirrors', 'pixels', 'last'], str(b))
+    check('T27 a screen with one pixel to a point is never drawn below that', one['order'] == ['ao', 'mirrors', 'forest', 'last'] and one['end']['pixelRatio'] == 1, str(one))
+    check('T27 with a look forced by ?style= only the sharpness steps down', c['order'] == ['pixels', 'last'] and c['end'] == {**desk, 'pixelRatio': 1}, str(c))
+
+    # Work that nobody sees. The occlusion's own output needs no smoothing of edges: it is one sheet drawn over the whole picture.
+    seen = pg.evaluate("__pp.work ? __pp.work() : {}")
+    check('T27 only the buffer the scene is drawn into smooths edges, not the one the occlusion writes', seen.get('samples') == [4, 0], str(seen.get('samples')))
+    # Behind the car the mirrors are a few pixels across: each is redrawn every third frame. From her seat a mirror looked at is redrawn every frame.
+    count = "(n) => { const before = __pp.info().mirrors; for (let i = 0; i < n; i++) __pp.step(1/60); const after = __pp.info().mirrors; return Object.fromEntries(Object.keys(after).map((k) => [k, after[k].renders - before[k].renders])); }"
+    pg.evaluate("__pp.freeze(true); __pp.mode('chase'); __pp.step(3)")
+    d = pg.evaluate(count, 30)
+    check('T27 behind the car the mirrors, a few pixels across there, are redrawn every third frame', [d[k] for k in ('rear', 'doorL', 'doorR')] == [10, 10, 10], str(d))
+    pg.evaluate("__pp.mode('fp'); __pp.look(-22, 18); __pp.step(3)")
+    d = pg.evaluate(count, 30)
+    check('T27 from her seat the rear-view mirror is redrawn at every frame', d['rear'] == 30, str(d))
+
+    # Every step taken in the running page: each does what it says, the drive goes on, and the forest keeps its trees where they stand.
+    pg.evaluate("__pp.freeze(true); __pp.skip(1234); __pp.look(0, -4); __pp.step(1)")
+    state = "({ level: __pp.level ? __pp.level() : null, info: __pp.info(), polys: __pp.polys(), at: __pp.trunks ? __pp.trunks() : null })"
+    first = pg.evaluate(state)
+    took = []
+    for _ in range(7):
+        name = pg.evaluate("__pp.fallBack ? __pp.fallBack() : null")
+        if not name:
+            break
+        pg.wait_for_function("!__pp.level().busy", timeout=60000)
+        pg.evaluate('__pp.step(1/60)')
+        took.append((name, pg.evaluate(state)))
+        pg.screenshot(path=os.path.join(SHOTS, f't27-{len(took)}-{name}.png'))
+    names = [n for n, _ in took]
+    check('T27 on this screen (device scale 1) the running page takes its four steps', names == ['ao', 'mirrors', 'forest', 'last'], str(names))
+    if names == ['ao', 'mirrors', 'forest', 'last']:
+        by = dict(took)
+        check('T27 without the occlusion the frame draws fewer calls', by['ao']['info']['calls'] < first['info']['calls'] - 50, f"{first['info']['calls']} to {by['ao']['info']['calls']}")
+        check('T27 the lighter forest has under half the triangles, and the same trunks in the same places',
+              by['forest']['polys']['forest'] < 0.5 * by['mirrors']['polys']['forest'] and by['forest']['info']['trees'] == by['mirrors']['info']['trees'] and by['forest']['at'] == by['mirrors']['at'],
+              f"{by['mirrors']['polys']['forest'] / 1e6:.0f} to {by['forest']['polys']['forest'] / 1e6:.0f} million; trees {by['mirrors']['info']['trees']} and {by['forest']['info']['trees']}")
+        pg.evaluate("__pp.look(-22, 18); __pp.step(3)")
+        d = pg.evaluate(count, 30)
+        check('T27 with the mirrors taking turns, the rear-view mirror is redrawn every other frame', d['rear'] == 15, str(d))
+        pg.evaluate("__pp.freeze(false)")
+        a = pg.evaluate('[__pp.frames(), __pp.info().metres]')
+        pg.wait_for_timeout(1000)
+        z = pg.evaluate('[__pp.frames(), __pp.info().metres]')
+        check('T27 after all the steps the drive goes on', z[0] > a[0] + 20 and z[1] > a[1] + 10, f'{a} to {z}')
+    check('T27 no console errors or warnings', not logs, '; '.join(logs[:3]))
+    ctx.close()
+
+    ctx, pg, logs = fresh(browser, 1440, 900, url=URL + ('&' if '?' in URL else '?') + 'style=toon')
+    names = []
+    for _ in range(4):
+        name = pg.evaluate("__pp.fallBack ? __pp.fallBack() : null")
+        if not name:
+            break
+        names.append(name)
+    check('T27 ?style= keeps its look whatever the machine', names == [] and pg.evaluate("__pp.style") == 'toon' and pg.evaluate("__pp.level ? __pp.level().forest : null") == 'full', str(names))
+    ctx.close()
+
+    # And the real thing: every frame takes 60 ms longer, from the start card on, until the page has given up its occlusion.
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page()
+    pg.goto(URL)
+    pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+    pg.evaluate("(() => { const slow = () => { const t = performance.now(); while (performance.now() - t < 60); requestAnimationFrame(slow); }; requestAnimationFrame(slow); })()")
+    try:
+        pg.wait_for_function('__pp.level && !__pp.level().ao', timeout=30000)
+        stepped = True
+    except PlaywrightTimeout:
+        stepped = False
+    check('T27 a page whose frames really are slow steps down by itself, behind the start card', stepped and pg.is_visible('#card'), str(pg.evaluate('__pp.level ? __pp.level() : null')))
+    ctx.close()
 
 
 def run(p):
@@ -3583,6 +3711,9 @@ def run(p):
 
     if wants('T26'):
         phone_checks(browser)
+
+    if wants('T27'):
+        laptop_checks(browser)
 
     browser.close()
 

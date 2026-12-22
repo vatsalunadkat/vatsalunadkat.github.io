@@ -163,12 +163,18 @@ export function twig(f, from, to, r, colour) {
 // How far from the car (m, along the ground) each shape takes over: the pads grow over `pad`, then the near parts shrink
 // over `near`, so the two overlap and the crown is never thin in between. `plant` is the same for the undergrowth.
 // The middle forest's needles reach further than the plain one's: past them only the pads are seen, too small to read as leaves.
-export const SWAP = SMOOTH
-  ? { tree: { pad: [16, 23], near: [20, 28] }, plant: { pad: [11, 17], near: [14, 21] } }
-  : { tree: MIDDLE ? { pad: [17, 24], near: [21, 29] } : { pad: [14, 21], near: [18, 25] }, plant: { pad: [11, 17], near: [14, 21] } };
+export let SWAP;
 
 // A needle (and a twig) is drawn wider the further off it is, `away` m from the car along the ground.
-export const WIDEN = SMOOTH || MIDDLE ? { per: 6, min: 1.2, max: 3 } : { per: 9, min: 0.7, max: 2.4 };
+export let WIDEN;
+// Both follow the forest that is being built (src/util.js): called again when it changes.
+export function tune() {
+  SWAP = SMOOTH
+    ? { tree: { pad: [16, 23], near: [20, 28] }, plant: { pad: [11, 17], near: [14, 21] } }
+    : { tree: MIDDLE ? { pad: [17, 24], near: [21, 29] } : { pad: [14, 21], near: [18, 25] }, plant: { pad: [11, 17], near: [14, 21] } };
+  WIDEN = SMOOTH || MIDDLE ? { per: 6, min: 1.2, max: 3 } : { per: 9, min: 0.7, max: 2.4 };
+}
+tune();
 export const widening = (away) => THREE.MathUtils.clamp(away / WIDEN.per, WIDEN.min, WIDEN.max);
 
 // The vertex shader's part of the swap, to follow <begin_vertex>. `shade` is for drawing into the shadow map, where the

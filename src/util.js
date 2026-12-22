@@ -7,16 +7,20 @@ import { QUALITY } from './quality.js';
 // smooth: rounder shapes with several times the polygons, smooth shading, ambient occlusion
 // (the default, the owner's choice; src/quality.js names it for each kind of machine). low: flat-shaded low poly. toon: cel shading with
 // outlines. paint: an oil-paint filter over the low-poly scene.
-export const STYLE = (() => {
-  const s = new URLSearchParams(globalThis.location?.search ?? '').get('style'); // no page in the node tests
-  return ['low', 'smooth', 'toon', 'paint'].includes(s) ? s : QUALITY.style;
-})();
+const asked = new URLSearchParams(globalThis.location?.search ?? '').get('style'); // no page in the node tests
+export const FORCED = ['low', 'smooth', 'toon', 'paint'].includes(asked);
+export const STYLE = FORCED ? asked : QUALITY.style;
 export const SMOOTH = STYLE === 'smooth';
 export const TOON = STYLE === 'toon';
 // The smooth look's forest has six times the triangles of the plain one. `full` is that forest. `middle` is the plain one's
 // shapes with needles and twigs on the trees near the car, for a machine that cannot draw the full one (src/quality.js).
-export const DENSE = SMOOTH && QUALITY.forest === 'full';
-export const MIDDLE = SMOOTH && QUALITY.forest === 'middle';
+// Both change when a slow machine gives up the full forest (src/fallback.js), and the forest is then built again.
+export let DENSE = SMOOTH && QUALITY.forest === 'full';
+export let MIDDLE = SMOOTH && QUALITY.forest === 'middle';
+export function setForest(kind) {
+  DENSE = SMOOTH && kind === 'full';
+  MIDDLE = SMOOTH && kind === 'middle';
+}
 // Flat facets in low poly and under the paint filter; smooth normals otherwise.
 export const FLAT = STYLE === 'low' || STYLE === 'paint';
 // A segment count, raised for the smooth look.

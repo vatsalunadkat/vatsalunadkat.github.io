@@ -152,15 +152,28 @@ export function buildPost(renderer, scene, style, camera, car) {
     ao.blendIntensity = 0.5;
     shadeOnlyTheCar(ao, scene, car);
     composer.addPass(ao);
+    // The occlusion writes one sheet over the whole picture, which has no edge inside it to smooth: smoothing that buffer
+    // too cost 1 to 3 ms a frame for the same pixels. The scene's own buffer (the composer's second) keeps its smoothing.
+    composer.renderTarget1.samples = 0;
   } else if (style === 'toon') {
     outline = new FilterPass(OUTLINE, { cameraNear: { value: 0.05 }, cameraFar: { value: 1200 }, width: { value: 3 }, faint: { value: FAINT } });
     composer.addPass(outline);
   } else if (style === 'paint') {
     composer.addPass(new FilterPass(PAINT, {}));
   }
-  composer.addPass(new OutputPass());
+  const output = new OutputPass();
+  composer.addPass(output);
 
   return {
+    // For a machine too slow for it (src/fallback.js): the scene goes on through the same buffers, with no occlusion over it.
+    occlusionOff() {
+      if (!ao) return;
+      ao.enabled = false;
+      // The composer swaps its two buffers after each pass that asks to: with the occlusion gone that would be once a frame,
+      // and every other frame would draw the scene into the buffer that does not smooth.
+      output.needsSwap = false;
+    },
+    samples: () => [composer.renderTarget2.samples, composer.renderTarget1.samples],
     render(camera) {
       scenePass.camera = camera;
       if (ao) ao.camera = camera;
