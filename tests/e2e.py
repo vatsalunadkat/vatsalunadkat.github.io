@@ -9,6 +9,7 @@ import math
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 from urllib.parse import urljoin
@@ -2052,38 +2053,47 @@ def scene_faults(browser):
 
 
 def speed_checks(p):
-    """Winter and sunrise against day, in turn: the time between frames, unbound from the screen's refresh, in two views, and the time to ready. About a
-    minute. The aim is within 10 percent of day; the check fails above 15, the rest being this machine's noise."""
+    """Winter and sunrise against day, in turn: the time between frames, unbound from the screen's refresh, in every desktop view, and the time to ready.
+    Neither may be more than 10 percent above day. When one is, all are measured as many times again and the middle of every reading, old and new, decides:
+    a busy moment of this machine then does not count as a slow scene. About a minute and a half, twice that when measured again."""
     browser = p.chromium.launch(channel='chrome', headless=not HEADED,
                                 args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'])
     got = {}
-    for turn in range(3):
-        for name in (('day', 'winter', 'sakura') if turn % 2 == 0 else ('sakura', 'winter', 'day')):
-            ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
-            ctx.add_init_script(NO_LOCK + 'window.__ppQuality = {};')  # the whole quality for the whole run: no step down on the way
-            pg = ctx.new_page()
-            pg.goto(scene_url(name))
-            pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
-            got.setdefault((name, 'ready'), []).append(pg.evaluate("performance.getEntriesByName('pp:ready')[0].startTime"))
-            pg.click('#go')
-            pg.wait_for_timeout(500)
-            for view in ('ahead', 'roof'):
-                yaw, pitch = FOREST_VIEWS[view]
-                pg.evaluate(f'__pp.look({yaw}, {pitch})')
-                pg.wait_for_timeout(700)
-                got.setdefault((name, view), []).append(pg.evaluate("""new Promise((done) => { let n = 0, first = 0;
-                    const tick = (t) => { first ||= t; n++; if (t - first < 1800) requestAnimationFrame(tick); else done((t - first) / (n - 1)); };
-                    requestAnimationFrame(tick); })"""))
-            ctx.close()
+
+    def measure():
+        for turn in range(3):
+            for name in (('day', 'winter', 'sakura') if turn % 2 == 0 else ('sakura', 'winter', 'day')):
+                ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+                ctx.add_init_script(NO_LOCK + 'window.__ppQuality = {};')  # the whole quality for the whole run: no step down on the way
+                pg = ctx.new_page()
+                pg.goto(scene_url(name))
+                pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
+                got.setdefault((name, 'ready'), []).append(pg.evaluate("performance.getEntriesByName('pp:ready')[0].startTime"))
+                pg.click('#go')
+                pg.wait_for_timeout(500)
+                for view, (yaw, pitch) in FOREST_VIEWS.items():
+                    pg.evaluate(f'__pp.look({yaw}, {pitch})')
+                    pg.wait_for_timeout(700)
+                    got.setdefault((name, view), []).append(pg.evaluate("""new Promise((done) => { let n = 0, first = 0;
+                        const tick = (t) => { first ||= t; n++; if (t - first < 1500) requestAnimationFrame(tick); else done((t - first) / (n - 1)); };
+                        requestAnimationFrame(tick); })"""))
+                ctx.close()
+
+    def results():
+        middle = {k: statistics.median(v) for k, v in got.items()}
+        return [(name, what, middle[name, what], middle['day', what], (middle[name, what] / middle['day', what] - 1) * 100)
+                for what in (*FOREST_VIEWS, 'ready') for name in ('winter', 'sakura')]
+
+    measure()
+    if any(r[-1] > 10 for r in results()):
+        print('     T9 above 10%, measured again: ' + '; '.join(f'{r[0]} {r[1]} {r[-1]:+.1f}%' for r in results() if r[-1] > 10), flush=True)
+        measure()
     browser.close()
-    middle = {k: sorted(v)[len(v) // 2] for k, v in got.items()}
-    for what in ('ahead', 'roof', 'ready'):
-        for name in ('winter', 'sakura'):
-            over = (middle[name, what] / middle['day', what] - 1) * 100
-            figures = f"{middle[name, what]:.1f} ms against day's {middle['day', what]:.1f} ms, {over:+.1f}%"
-            label = 'time to ready' if what == 'ready' else f'frame time, {what}'
-            print(f'     T9 {name} {label}: {figures}', flush=True)
-            check(f'T9 {name}: {label} at most 15% above day', over <= 15, figures)
+    for name, what, ms, day, over in results():
+        figures = f"{ms:.1f} ms against day's {day:.1f} ms, {over:+.1f}%"
+        label = 'time to ready' if what == 'ready' else f'frame time, {what}'
+        print(f'     T9 {name} {label}: {figures}', flush=True)
+        check(f'T9 {name}: {label} at most 10% above day', over <= 10, figures)
 
 
 def run(p):
