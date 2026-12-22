@@ -351,28 +351,31 @@ async function run(renderer) {
     const holder = new THREE.Group();
     const at = metres;
     const next = buildForest(holder, undefined, forest.state());
+    const casting = [];
+    holder.traverse((o) => { if (o.customDepthMaterial) casting.push([o, o.material]); });
+    const { fog } = scene;
+    const compiled = [];
     try {
       renderer.setRenderTarget(interior.mirrors.rear.rt); // compiled for a buffer, as the scene is drawn into one
-      const compiled = [renderer.compileAsync(holder, look.camera(), scene)];
+      compiled.push(renderer.compileAsync(holder, look.camera(), scene));
       // The shadow pass draws with a mesh's customDepthMaterial, which compile() does not look at: so the meshes wear it
       // while it is compiled, as that pass will draw them (the other side of the leaf, no fog).
-      const casting = [];
-      holder.traverse((o) => { if (o.customDepthMaterial) casting.push([o, o.material]); });
       for (const [o, material] of casting) {
         o.material = o.customDepthMaterial;
         o.material.side = material.shadowSide ?? { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }[material.side];
       }
-      const { fog } = scene;
       scene.fog = null;
       compiled.push(renderer.compileAsync(holder, look.camera(), scene));
+    } catch {
+      // the first frame compiles what is left
+    } finally {
+      // Before any frame is drawn, whatever happened: what was only for compiling is put back.
       scene.fog = fog;
       for (const [o, material] of casting) o.material = material;
       renderer.setRenderTarget(null);
-      await Promise.all(compiled);
-      planted = newestProgram();
-    } catch {
-      // the first frame compiles what is left
     }
+    await Promise.allSettled(compiled);
+    planted = newestProgram();
     next.scroll(metres - at);
     forest.dispose();
     forest = next;
@@ -606,6 +609,20 @@ async function run(renderer) {
     nextStep,
     work: () => ({ samples: post?.samples() ?? null, buffers: post?.buffers() ?? null, newest: newestProgram(), planted, ...renderer.info.memory }),
     trunks: () => forest.trunks(),
+    // The second compile of a replanting throws, as a lost context might; and whether the scene is dressed as it should be.
+    failCompile: () => {
+      const real = renderer.compileAsync;
+      let calls = 0;
+      renderer.compileAsync = (...args) => {
+        if (++calls === 2) throw new Error('compile');
+        return real.apply(renderer, args);
+      };
+    },
+    dressed: () => {
+      let depth = 0;
+      scene.traverse((o) => { if (o.material?.isMeshDepthMaterial) depth++; });
+      return { fog: !!scene.fog, depth };
+    },
     // The box round his head and hair on the screen (px: left, top, right, bottom), and what a tap can reach now with the place of each ring.
     headBox: () => {
       const cam = debugCam || look.camera();

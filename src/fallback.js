@@ -9,7 +9,7 @@ const SLOW_RATE = 1000 / 45; // ms between frames, on average: shown fewer than 
 const SLOW_COST = 17; // ms
 const SETTLE = 2000; // ms after the start, a return or a step before anything is judged: shaders compile, buffers fill
 const WINDOW = 3000; // ms of frames the rate is taken over
-const PATIENCE = 8000; // ms of slow frames before the first step, so that a passing stall costs nothing
+const PATIENCE = 8000; // ms the rate must stay low before the first step, so that a passing stall costs nothing
 const SOONER = 5000; // ms before a later step, on a machine already found slow
 const PROBES = 5; // frames timed before a step, spread over that time
 const REST = 10000; // ms before timing again, once frames turned out to be quick to draw
@@ -26,7 +26,6 @@ export function createJudge() {
   let next = 0; // when the next one is due
   let timed = false; // the frame before this one was timed, so that drawing explains however long this one took to come
   let found = false; // a step has been taken
-  let rested = false; // timed in this slow spell, and found quick to draw
   function forget() {
     since = null;
     costs = [];
@@ -37,7 +36,6 @@ export function createJudge() {
     gaps = [];
     span = 0;
     quiet = 0;
-    rested = false;
     forget();
   }
   return {
@@ -61,13 +59,10 @@ export function createJudge() {
       // The average: with the middle gap, a screen that shows a frame or two late in every five would pass for quick.
       if (span / gaps.length <= SLOW_RATE) {
         forget(); // what was timed belongs to a spell that is over
-        rested = false;
         return false;
       }
       if (now < quiet) return false;
-      // The spell began at the first slow frame still in the window. After a rest it is counted afresh, or a passing stall
-      // on a slow-to-show machine would be timed in five frames in a row.
-      since ??= rested ? now : now - gaps.slice(gaps.findIndex((g) => g > SLOW_RATE)).reduce((a, b) => a + b, 0);
+      since ??= now; // never set back: the window before it may hold quick frames too
       return now >= next;
     },
     // What the frame asked for took (ms). True: take one step down.
@@ -83,7 +78,6 @@ export function createJudge() {
       if (costs.slice().sort((a, b) => a - b)[PROBES >> 1] <= SLOW_COST) {
         forget();
         quiet = now + REST;
-        rested = true;
         return false;
       }
       // Slow to draw at both ends of the time they are spread over, not only in the middle: a stall covers one end at most.

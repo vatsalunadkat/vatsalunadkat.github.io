@@ -364,9 +364,9 @@ def wants(t):
 NO_LOCK = "HTMLCanvasElement.prototype.requestPointerLock = function () { return Promise.reject(new Error('no')); };"
 
 
-def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference', url=None):
+def fresh(browser, w, h, init=None, scheme='light', reduced='no-preference', url=None, scale=1):
     """A page at the given size and colour setting, past the loader and the start card, looking. `url`: another build than dist/index.html."""
-    ctx = browser.new_context(viewport={'width': w, 'height': h}, color_scheme=scheme, reduced_motion=reduced)
+    ctx = browser.new_context(viewport={'width': w, 'height': h}, color_scheme=scheme, reduced_motion=reduced, device_scale_factor=scale)
     if init:
         ctx.add_init_script(init)
     pg = ctx.new_page()
@@ -1220,7 +1220,8 @@ def laptop_more(browser):
     # A step with the driver's page open, and one with the visor open: nothing on screen moves.
     stay = "({ view: __pp.view(), metres: __pp.info().metres, page: __pp.page().shown, screen: __pp.page().screen, visor: __pp.info().visor })"
     for label, opening in (("the driver's page open", None), ('the visor open', '__pp.visorTo(1); __pp.look(20, 22)')):
-        ctx, pg, logs = fresh(browser, 1440, 900)
+        # Two pixels to a point, so that the pixel step is taken: it sizes the page anew, and with it the camera.
+        ctx, pg, logs = fresh(browser, 1440, 900, scale=2)
         if opening is None:
             ask_driver(pg, 1440, 900)
             pg.wait_for_function('__pp.page().shown', timeout=10000)
@@ -1231,10 +1232,13 @@ def laptop_more(browser):
         a = pg.evaluate(stay)
         names = take_steps(pg)
         z = pg.evaluate(stay)
+        pg.evaluate('__pp.step(2)')  # a camera sent elsewhere is on its way there only once time goes on
+        later = pg.evaluate('__pp.view()')
         same = a['metres'] == z['metres'] and a['page'] == z['page'] and a['screen'] == z['screen'] and a['visor'] == z['visor'] and abs(a['view']['fov'] - z['view']['fov']) < 0.01 \
-            and max(abs(i - j) for k in ('pos', 'dir') for i, j in zip(a['view'][k], z['view'][k])) < 0.002
+            and max(abs(i - j) for k in ('pos', 'dir') for i, j in zip(a['view'][k], z['view'][k])) < 0.002 \
+            and abs(a['view']['fov'] - later['fov']) < 0.05 and max(abs(i - j) for k in ('pos', 'dir') for i, j in zip(a['view'][k], later[k])) < 0.01
         there = bool(z['page']) if opening is None else z['visor'] > 0.9
-        check(f'T27 with {label}, every step leaves the view and the place on the road as they were', len(names) == 4 and there and same and not logs, f'{names} {a} {z} {logs[:2]}')
+        check(f'T27 with {label}, every step leaves the view and the place on the road as they were', len(names) == 5 and there and same and not logs, f'{names} {a} {z} {later} {logs[:2]}')
         ctx.close()
 
     # A phone, stepped live to the end.
@@ -1257,6 +1261,16 @@ def laptop_more(browser):
     z = pg.evaluate('__pp.info().metres')
     wide = pg.evaluate("document.getElementById('c').width")
     check('T27 a phone page steps to the end while it drives', names == ['mirrors', 'pixels', 'last'] and not torn and z > a + 5 and wide == 390 and not logs, f'{names}, torn {torn}, {a} to {z}, {wide} wide, {logs[:2]}')
+    ctx.close()
+
+    # Compiling ahead that fails half-way leaves nothing behind: the forest still changes, in its own colours and in the haze.
+    ctx, pg, logs = fresh(browser, 1440, 900)
+    pg.evaluate('__pp.freeze(true); __pp.look(0, -4); __pp.step(1)')
+    before = pg.screenshot()
+    pg.evaluate('__pp.failCompile?.()')
+    names = take_steps(pg)
+    ok = pg.evaluate('__pp.dressed?.() ?? null')
+    check('T27 a forest whose shaders cannot be compiled ahead is still planted whole, with the haze', names == ['ao', 'mirrors', 'forest', 'last'] and ok == {'fog': True, 'depth': 0} and whole(before, pg.screenshot()), f'{names} {ok}')
     ctx.close()
 
     # A tab put away for a few seconds, in the middle of a slow spell: what came before it does not count after.
@@ -1288,7 +1302,7 @@ def laptop_checks(browser):
     j = judge(every=40, cost=38)
     gaps = [b - a for a, b in zip(j['steps'] or [], (j['steps'] or [])[1:])]
     check('T27 a slow machine takes its first step 8 to 12 s after the 2 s of settling, and later ones sooner',
-          len(gaps) >= 4 and 10 <= j['steps'][0] <= 14 and 6 <= min(gaps) and max(gaps) <= 9.5, str(j['steps'] and j['steps'][:6]))
+          len(gaps) >= 4 and 10 <= j['steps'][0] <= 14 and 6 <= min(gaps) and max(gaps) <= 10.5, str(j['steps'] and j['steps'][:6]))
     run = (lambda *ph: pg.evaluate(PHASES, list(ph))) if has else (lambda *ph: {'steps': None, 'probes': None})
     fast, slow = [16.7, 40], [40, 38]
     a, b = run([60, [16.7] * 3 + [33.3] * 2, 25]), run([60, [16.7] * 4 + [33.3], 25])
@@ -1296,10 +1310,18 @@ def laptop_checks(browser):
     for every, cost in ((40, 38), (500, 480)):
         got = {s: run([10, 16.7, 9], [s, every, cost], [60, 16.7, 9])['steps'] for s in (2, 4, 6)}
         check(f'T27 slow frames ({every} ms) for 2, 4 or 6 s and then quick ones again step nothing down', all(v == [] for v in got.values()), str(got))
+    # One late frame, or a few quick seconds, just before a stall is not part of it; nor does a stall count for more once a step has been taken.
+    late = [33.3] + [16.7] * 110
+    got = {s: run([10, 16.7, 9], [1.85, late, 9], [s, 40, 38], [60, 16.7, 9])['steps'] for s in (4, 6, 8)}
+    check('T27 a late frame shortly before a stall does not make the stall longer', all(v == [] for v in got.values()), str(got))
+    got = {s: run([16, 40, 38], [30, 16.7, 9], [1.85, late, 9], [s, 40, 38], [60, 16.7, 9])['steps'] for s in (2, 3, 4, 5)}
+    check('T27 once a step has been taken, a stall of up to 5 s still steps nothing down', all(v is not None and len(v) == 1 for v in got.values()), str(got))
+    got = {t: run([t, 50, 40], [60, 1000 / 30, 9])['steps'] for t in (4, 6, 8)}
+    check('T27 at 30 a second and quick to draw, a stall in the first seconds of a visit steps nothing down', all(v == [] for v in got.values()), str(got))
     j = run([10, 16.7, 9], [7, 40, 38], [120, 16.7, 9], [60, 1000 / 30, 9])
     check('T27 what was timed in a slow spell is forgotten: minutes later a 30 a second limit steps nothing down', j['steps'] == [], str(j))
     for t in (4, 6):
-        got = {o: run([o, 1000 / 30, 9], [t, 50, 40], [60, 1000 / 30, 9])['steps'] for o in range(10, 28, 1)}
+        got = {o: run([o, 1000 / 30, 9], [t, 50, 40], [60, 1000 / 30, 9])['steps'] for o in range(2, 28)}
         check(f'T27 at 30 a second and quick to draw, a passing stall of {t} s steps nothing down, whenever it comes', all(v == [] for v in got.values()), str({k: v for k, v in got.items() if v}))
     a, b = run([60, 1000 / 30, 18]), run([60, 1000 / 30, 15])
     check('T27 a frame of 18 ms shown 30 times a second steps down, one of 15 ms does not', bool(a['steps']) and b['steps'] == [], f'{a["steps"][:3]} and {b}')
@@ -1310,7 +1332,7 @@ def laptop_checks(browser):
     j = judge(every=1000 / 60, cost=9, hide=120000, at=10, seconds=200)
     check('T27 time spent in a hidden tab steps nothing down', j['steps'] == [], str(j))
     j = judge(every=900, cost=850)
-    check('T27 a machine that draws a frame a second still steps down', bool(j['steps']) and j['steps'][0] <= 15, str(j['steps'] and j['steps'][:3]))
+    check('T27 a machine that draws a frame a second still steps down', bool(j['steps']) and j['steps'][0] <= 16, str(j['steps'] and j['steps'][:3]))
     # Timing a frame waits for every frame still queued behind it, which on the slowest machines is longer than any absence.
     j = judge(every=4300, cost=17000, stall=13000, seconds=300)
     check('T27 a machine so slow that timing a frame holds the next one up for seconds still steps down', bool(j['steps']) and j['steps'][0] <= 120, str(j))
