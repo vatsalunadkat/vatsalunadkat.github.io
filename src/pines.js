@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, lam, DENSE as SMOOTH, MIDDLE, FLAT, TOON } from './util.js'; // SMOOTH here: the forest of the smooth look
+import { rng, lam, DENSE as SMOOTH, MIDDLE, FLAT, TOON, allOrNothing, fault } from './util.js'; // SMOOTH here: the forest of the smooth look
 import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader, drawnTriangles, tune } from './foliage.js';
 import { PLANTS, plant } from './undergrowth.js';
 import { ROAD_X, ROAD_W, GRAVEL } from './world.js';
@@ -352,6 +352,10 @@ export const PINES = {
 // `start` is how many instances each kind of mesh starts with room for. `from`, from another forest's state(), stands the
 // chunks where that one's stand, so that one forest can take the other's place.
 export function buildForest(scene, start, from, species = PINES) {
+  return allOrNothing(scene, () => plantForest(scene, start, from, species));
+}
+
+function plantForest(scene, start, from, species) {
   shape();
   start ??= { near: 140, far: 360, plant: PLANT_ROOM, fine: FINE_ROOM };
   // In the plain looks a pad is one layer (foliage.js), so it must cast its shade whichever way it faces.
@@ -653,5 +657,15 @@ export function buildForest(scene, start, from, species = PINES) {
     for (const m of materials) m.dispose();
   }
 
-  return { scroll, bounds, show, needles, state, trunks, thin, dispose, species: species.id, materials: { tree: mat, plant: plantMat } };
+  // For the tests: where every chunk stands and its trunks in it, by the chunk's number.
+  const stand = () => chunks.map((c) => ({ index: c.index, z: c.group.position.z, trunks: c.meshes.flatMap((m) => Array.from({ length: m.count }, (_, i) => {
+    const e = m.instanceMatrix.array;
+    return `${m.userData.band} ${m.userData.kind} ${Math.round(e[i * 16 + 12] * 100)} ${Math.round(e[i * 16 + 14] * 100)}`;
+  })).sort() }));
+
+  // For the tests: the share of the undergrowth that stands out, and the names of its shaders, which say what it wears.
+  const coat = () => ({ share: kept, tree: mat.customProgramCacheKey(), plant: plantMat.customProgramCacheKey() });
+
+  fault('forest');
+  return { scroll, bounds, show, needles, state, trunks, stand, coat, thin, dispose, species: species.id, materials: { tree: mat, plant: plantMat } };
 }

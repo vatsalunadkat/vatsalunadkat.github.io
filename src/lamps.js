@@ -149,6 +149,10 @@ float dustAt(vec3 q, float up) {
 // every varying costs, the forest being drawn over itself many times.
 export const FOREST_VARYING = '#ifndef PP_FOREST\n#define PP_FOREST\nvarying vec2 vForest;\n#endif\n';
 
+// Whether a material takes light, and so the lamps: every kind but those drawn as they are painted.
+export const takesLight = (m) => !(m.isMeshBasicMaterial || m.isShaderMaterial || m.isLineBasicMaterial || m.isPointsMaterial || m.isSpriteMaterial
+  || m.isShadowMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial || m.isMeshNormalMaterial || m.isMeshMatcapMaterial);
+
 // Give `material` the lamps of `kind` ('world' or 'cabin'; `dust` lays snow on it too). Returns the function that takes
 // them away again; a material that is thrown away with its scene needs no such thing.
 export function lit(material, kind = 'world', dust = false, shade = 1) {

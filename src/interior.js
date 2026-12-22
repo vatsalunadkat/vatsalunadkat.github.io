@@ -846,7 +846,7 @@ export function buildInterior(car, env) {
   // `tall` times their natural height and look right from the seat.
   let visorLabel = null;
   if (COARSE) {
-    const LABEL = { text: 'Drag to look around, tap the rings', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#ada695', glow: '#969083' };
+    const LABEL = { text: 'Drag to look around, tap the rings', w: 0.222, h: 0.032, tall: 1.7, px: 2048, color: '#b8b19f', glow: '#a09a8c' };
     const thread = canvasTexture(LABEL.px, Math.round(LABEL.px * LABEL.h / LABEL.w), (g, w, h) => {
       g.fillStyle = '#000';
       g.fillRect(0, 0, w, h);
@@ -887,6 +887,7 @@ export function buildInterior(car, env) {
     });
     visorLabel = mesh(new THREE.PlaneGeometry(LABEL.w, LABEL.h), labelMat, 0, -0.0113, 0.042, visors.passenger);
     visorLabel.rotation.x = Math.PI / 2;
+    visorLabel.userData.text = LABEL.text;
     visorLabel.castShadow = false;
     labelMat.userData.hoverGlow = dyed('#dcd4c0'); // pointed at: more light of its own, warm, so the words keep their step from the lit cloth (src/look.js)
     visorMats.label = labelMat;
@@ -1209,7 +1210,7 @@ export function buildInterior(car, env) {
 
   return {
     lamps: { dial: dialMat, needle: needleMat }, knob, knobMats, sceneHit, sceneLabel: sceneLabel.boundingBox.clone(),
-    words: esc ? esc.text : 'Drag to look around, tap the rings', esc,
+    words: esc ? esc.text : visorLabel.userData.text, esc, // as built, on the glove box or the visor
     wheel: steer, wheelRadius: WHEEL_R, needles, setSpeed, pedals: { ...PEDALS, face: padFace }, seats, crank, crankMats, crankHit, switchMats, switchHit,
     visors, visorMats, visorHit, visorLabel, visorSlab, mirrors: { makeup, rear },
     glove, gloveHit, gloveMats, cvHit, cvMats, pod, arcade,

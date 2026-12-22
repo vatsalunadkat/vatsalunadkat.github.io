@@ -1,6 +1,6 @@
 import { QUALITY } from './quality.js';
 import * as THREE from 'three';
-import { canvasTexture, rng, lam, seg, FLAT } from './util.js';
+import { canvasTexture, rng, lam, seg, FLAT, allOrNothing, fault } from './util.js';
 import { wrapped } from './tile.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -64,6 +64,10 @@ export function patchShadowFade() {
 // The road, the ground, the sky, the light, the hills and the far tree line of one scene (src/scenes/): the day's colours
 // are the ones above, and another scene's definition says what is different about its own.
 export function buildWorld(scene, def = {}) {
+  return allOrNothing(scene, () => layWorld(scene, def));
+}
+
+function layWorld(scene, def) {
   const rand = rng(7);
   const paint = { road: drawRoad, grain: drawGrain, tone: drawTone, gravel: drawGravel, moss: drawMoss, patches: drawPatches, edge: drawEdge, ...def.paint };
   const horizon = def.fog ? new THREE.Color(def.fog.color) : HORIZON;
@@ -340,6 +344,7 @@ export function buildWorld(scene, def = {}) {
   // For the parts of a scene that take the car's lamps (src/scenes/dress.js).
   const surfaces = [roadMat, gravelMats[1], gravelMats[-1], groundMat, ...(extras?.lit ?? [])];
 
+  fault('world');
   return { sun, shadowMost: key.shadowMap ?? Infinity, hemi, sky, scroll, dispose, surfaces, extras, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, grain.offset.y, tone.offset.y, gravelTex.offset.y, gravelTexL.offset.y, mossTex.offset.y, patchTex.offset.y, edgeTex?.offset.y ?? 0] };
 }
 

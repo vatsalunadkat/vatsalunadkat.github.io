@@ -2,8 +2,8 @@
 // again: what the glass and the paint reflect, the lamps, the snow and what falls. The world itself (src/world.js) is built
 // and thrown away whole; the car and the forest are not rebuilt, so every trunk stands where it stood.
 import * as THREE from 'three';
-import { canvasTexture, rng } from '../util.js';
-import { lit, FOREST_VARYING, uniforms as lamps, place, HEAD_Y, HEAD_Z, TAIL_Y, TAIL_Z } from '../lamps.js';
+import { canvasTexture, rng, fault } from '../util.js';
+import { lit, FOREST_VARYING, uniforms as lamps, place, HEAD_Y, HEAD_Z, TAIL_Y, TAIL_Z, takesLight } from '../lamps.js';
 import { buildFalling } from '../falling.js';
 
 // ---- What glossy things reflect: a small sky-and-ground scene, and the same with a few bright strips for the paint.
@@ -321,7 +321,7 @@ export function buildDresser({ renderer, scene }) {
   const cabinMaterials = () => {
     const found = new Set();
     car.root.traverse((o) => {
-      for (const m of [o.material ?? []].flat()) if (m.isMeshStandardMaterial || m.isMeshLambertMaterial) found.add(m);
+      for (const m of [o.material ?? []].flat()) if (takesLight(m)) found.add(m);
     });
     return [...found];
   };
@@ -341,13 +341,28 @@ export function buildDresser({ renderer, scene }) {
   }
 
   // Dresses the car for `def`, with `world` built for it and `forest` standing. What it returns updates the scene each frame.
+  // Puts scene `def` on what is built. Its off() takes all of it away again, once: called again it finds nothing to do.
+  // A dressing that throws half way is taken off before the error goes on.
   function dress(def, world, forest) {
     const undo = [];
+    const planted = []; // what the forest wears, apart: another forest may take its place
+    const off = () => {
+      while (planted.length) planted.pop()();
+      while (undo.length) undo.pop()();
+    };
+    try {
+      return { ...put(def, world, forest, undo, planted), off };
+    } catch (error) {
+      off();
+      throw error;
+    }
+  }
+  function put(def, world, forest, undo, planted) {
     const night = def.night;
-    let planted = [];
     const plant = (f) => {
-      planted = [];
+      planted.length = 0; // the old forest's materials were thrown away with it
       f.thin(def.snow?.floor ?? 1);
+      planted.push(() => f.thin(1));
       if (def.snow) planted.push(snowy(f.materials.tree, def.snow, false), snowy(f.materials.plant, def.snow, true));
       if (night) planted.push(lit(f.materials.tree, 'far'), lit(f.materials.plant, 'far'));
     };
@@ -453,6 +468,7 @@ export function buildDresser({ renderer, scene }) {
       });
     }
 
+    fault('dress');
     const at = new THREE.Vector3();
     return {
       falling,
@@ -469,11 +485,6 @@ export function buildDresser({ renderer, scene }) {
       // Another forest has taken the old one's place (src/main.js): its materials are new, and take the same. The old
       // ones were thrown away with it.
       replanted: plant,
-      // For a new forest's materials, before they are first compiled.
-      off() {
-        for (const u of planted.reverse()) u();
-        for (const u of undo.reverse()) u();
-      },
     };
   }
 

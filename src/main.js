@@ -12,7 +12,7 @@ import { buildCv } from './cv.js';
 import { buildScreens } from './screens.js';
 import { buildShelf } from './shelf.js';
 import { LINKS } from './links.js';
-import { bakeStatic, STYLE, FORCED, setForest } from './util.js';
+import { bakeStatic, STYLE, FORCED, setForest, faults } from './util.js';
 import { createJudge, nextStep } from './fallback.js';
 import { buildPost } from './post.js';
 import { buildLoader, paint } from './loader.js';
@@ -280,13 +280,15 @@ async function run(renderer) {
   let planted = null; // the newest shader when a replanted forest had been compiled, for the tests
   const newestProgram = () => Math.max(...renderer.info.programs.map((p) => p.id));
   const drawnNow = () => ({ ao, mirrorTurns, pixelRatio, forest: trees, shadowMap });
+  const unplantable = {}; // a forest that could not be built counts as had, so that it is not tried over and over
+  const toStep = () => nextStep({ ...drawnNow(), ...unplantable }, FORCED);
   function setPixelRatio(to) {
     pixelRatio = to;
     renderer.setPixelRatio(pixelRatio);
     resize();
   }
   function fallBack() {
-    const step = rebuilding || changing ? null : nextStep(drawnNow(), FORCED);
+    const step = rebuilding || changing ? null : toStep();
     if (!step) return null;
     const { set } = step;
     if ('ao' in set) {
@@ -316,9 +318,36 @@ async function run(renderer) {
   let changing = false;
   let hidden = false; // the veil is over everything: nothing is drawn until the new shaders are ready
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const builds = []; // for the tests: each scene put up, and how thick the veil was over it then
+  // Takes down what is up and puts scene `to` in its place, in one go, so that no frame finds half a scene. Also the way
+  // back to the old scene when the new one cannot be built.
+  function putUp(to) {
+    wear.off();
+    world.dispose();
+    sceneName = to;
+    interior.knob.set(NAMES.indexOf(to));
+    globalThis.__ppPaint?.(to);
+    const def = SCENES[to];
+    builds.push({ scene: to, veil: Number(getComputedStyle(veil).opacity) });
+    dresser.reflectIn(def);
+    world = buildWorld(scene, def.world);
+    world.scroll(metres, 0);
+    sizeShadows();
+    // A scene with other trees has the forest planted anew, its chunks standing where the old one's did.
+    if (forest.species !== treesOf(to).id) {
+      const next = buildForest(scene, undefined, forest.state(), treesOf(to));
+      forest.dispose();
+      forest = next;
+    }
+    wear = dresser.dress(def, world, forest);
+    sharpen();
+  }
+  // False if the scene was not changed: asked for while one is changing, or it failed and the old one is up again.
   async function changeScene(to = after(sceneName)) {
     if (changing || !watching || !SCENES[to] || to === sceneName) return false;
     changing = true;
+    const was = sceneName;
+    let changed = false;
     interior.knob.set(NAMES.indexOf(to));
     globalThis.__ppPaint?.(to, true); // the veil takes the new scene's colours
     veil.classList.add('on');
@@ -326,32 +355,25 @@ async function run(renderer) {
       await pause(VEIL_IN);
       while (rebuilding) await pause(50);
       hidden = true;
-      wear.off();
-      world.dispose();
-      sceneName = to;
-      const def = SCENES[to];
-      dresser.reflectIn(def);
-      world = buildWorld(scene, def.world);
-      world.scroll(metres, 0);
-      sizeShadows();
-      // A scene with other trees has the forest planted anew, its chunks standing where the old one's did.
-      if (forest.species !== treesOf(to).id) {
-        const next = buildForest(scene, undefined, forest.state(), treesOf(to));
-        forest.dispose();
-        forest = next;
+      try {
+        putUp(to);
+        changed = true;
+      } catch (error) {
+        console.error(error);
+        putUp(was);
       }
-      wear = dresser.dress(def, world, forest);
-      sharpen();
-      globalThis.__ppPaint?.(to);
       await compiled(scene);
+    } catch (error) {
+      console.error(error);
+      location.reload(); // neither scene can be put up
     } finally {
       hidden = false;
-      changing = false;
-      await pause(60); // a frame of the new scene is up before the veil lifts
+      await pause(60); // a frame of the scene is up before the veil lifts
       veil.classList.remove('on');
+      changing = false; // only now: a press before the veil has started to lift would lift it under the next scene
       judge.reset();
     }
-    return true;
+    return changed;
   }
   // The shaders of what is in `holder`, compiled off the main thread before it is first drawn: for a buffer, as the
   // mirrors and the screen effects draw, and for the screen.
@@ -391,20 +413,31 @@ async function run(renderer) {
   // place: the same trunks where they stood.
   async function replant(kind) {
     rebuilding = true;
-    trees = kind;
-    setForest(kind);
-    const holder = new THREE.Group();
-    const at = metres;
-    const next = buildForest(holder, undefined, forest.state(), treesOf(sceneName));
-    wear.replanted(next);
-    await compiled(holder);
-    planted = newestProgram();
-    next.scroll(metres - at);
-    forest.dispose();
-    forest = next;
-    for (const o of [...holder.children]) scene.add(o);
-    rebuilding = false;
-    judge.reset();
+    const was = trees;
+    let next;
+    try {
+      trees = kind;
+      setForest(kind);
+      const holder = new THREE.Group();
+      const at = metres;
+      next = buildForest(holder, undefined, forest.state(), treesOf(sceneName));
+      wear.replanted(next);
+      await compiled(holder);
+      planted = newestProgram();
+      next.scroll(metres - at);
+      forest.dispose();
+      forest = next;
+      for (const o of [...holder.children]) scene.add(o);
+    } catch (error) {
+      console.error(error); // the old forest stays
+      trees = was;
+      setForest(was);
+      if (next && next !== forest) next.dispose();
+      unplantable.forest = kind;
+    } finally {
+      rebuilding = false;
+      judge.reset();
+    }
   }
   // The judge asks for a frame to be timed: read a pixel back, which waits for the graphics card to finish, then let the
   // rest of this frame's work run, and take the time from the frame's start.
@@ -419,7 +452,7 @@ async function run(renderer) {
     if (judge.cost(now, now - frameStart)) fallBack();
   };
   function watch(now) {
-    if (!watching || rebuilding || changing || !judge.tick(now) || !nextStep(drawnNow(), FORCED)) return;
+    if (!watching || rebuilding || changing || !judge.tick(now) || !toStep()) return;
     frameStart = now;
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     timer.port2.postMessage(0);
@@ -678,6 +711,21 @@ async function run(renderer) {
     nextStep,
     work: () => ({ samples: post?.samples() ?? null, buffers: post?.buffers() ?? null, newest: newestProgram(), planted, programs: renderer.info.programs.length, ...renderer.info.memory }),
     trunks: () => forest.trunks(),
+    stand: () => forest.stand(),
+    coat: () => forest.coat(),
+    // The materials in the car that take light and have no cabin lamps, or no dusting (the night scenes).
+    unlit: () => {
+      const found = new Set();
+      car.root.traverse((o) => {
+        for (const m of [o.material ?? []].flat()) {
+          const takesLight = !(m.isMeshBasicMaterial || m.isShaderMaterial || m.isLineBasicMaterial || m.isPointsMaterial || m.isSpriteMaterial || m.isShadowMaterial);
+          if (takesLight && !/lamps-(cabin|world)-dust/.test(m.customProgramCacheKey())) found.add(m);
+        }
+      });
+      return [...found].map((m) => `${m.type} ${m.color?.getHexString()}`);
+    },
+    builds: () => builds,
+    fail: (where, times = 1) => { faults[where] = times; },
     // The second compile of a replanting throws, as a lost context might; and whether the scene is dressed as it should be.
     failCompile: () => {
       const real = renderer.compileAsync;

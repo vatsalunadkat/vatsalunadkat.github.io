@@ -60,6 +60,38 @@ export function rng(seed) {
   return next;
 }
 
+// For the tests: a build can be made to fail half way (`__pp.fail`), to see that the page recovers. `faults[where]`: how
+// many more builds of that part throw.
+export const faults = {};
+export function fault(where) {
+  if (!(faults[where] > 0)) return;
+  faults[where]--;
+  throw new Error(`made to fail: ${where}`);
+}
+
+// Runs `build`, which adds to `parent`. If it throws half way, what it added is taken out again and given back, so that
+// nothing half built is left.
+export function allOrNothing(parent, build) {
+  const had = new Set(parent.children);
+  try {
+    return build();
+  } catch (error) {
+    for (const added of parent.children.filter((c) => !had.has(c))) {
+      added.traverse((o) => {
+        o.geometry?.dispose();
+        for (const m of [o.material ?? [], o.customDepthMaterial ?? []].flat()) {
+          for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+          m.dispose();
+        }
+        o.shadow?.dispose();
+        if (o.isInstancedMesh) o.dispose();
+      });
+      added.removeFromParent();
+    }
+    throw error;
+  }
+}
+
 export const deg = (d) => (d * Math.PI) / 180;
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const lerp = (a, b, t) => a + (b - a) * t;

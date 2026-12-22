@@ -14,7 +14,7 @@ import sys
 from urllib.parse import urljoin
 from urllib.request import urlopen
 
-from PIL import Image, ImageFont, ImageChops
+from PIL import Image, ImageFont, ImageChops, ImageStat
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
@@ -166,6 +166,60 @@ def esc_ink(png, corners):
 
 ESC_TEXT = 'Press Esc to free your cursor'
 ESC = '__pp.escWords?.() ?? null'
+
+
+def visor_ink(png, corners, text):
+    """The words `text` on the passenger's sun visor, read off a picture inside the rectangle `corners` (top left, top right, bottom left, bottom right, in px) that the
+    page says they fill: whether there are letters at all (lighter than the cloth by 25 levels or more), the contrast ratio of the letters against the cloth, whether they
+    stand the right way up (the line has more letters that reach up than hang down, so more ink lies above the small letters than below them) and read left to right (the
+    gaps between the words fall where the text puts them: found from the lengths of the words, which every typeface keeps within a few percent)."""
+    img = Image.open(io.BytesIO(png)).convert('RGB')
+    x0, y0 = max(0, min(c[0] for c in corners) + 2), max(0, min(c[1] for c in corners) + 2)
+    x1, y1 = min(img.width, max(c[0] for c in corners) - 2), min(img.height, max(c[1] for c in corners) - 2)
+    out = {'letters': False, 'contrast': 0.0, 'upright': False, 'words': False}
+    if x1 - x0 < 20 or y1 - y0 < 6:
+        return out
+    crop = img.crop((x0, y0, x1, y1))
+    w, h = crop.size
+    px = crop.load()
+    light = [[0.2126 * px[x, y][0] + 0.7152 * px[x, y][1] + 0.0722 * px[x, y][2] for x in range(w)] for y in range(h)]
+    flat = sorted(v for row in light for v in row)
+    cloth, top = flat[len(flat) // 2], flat[int(len(flat) * 0.97)]
+    if top - cloth < 25:
+        return out
+    ink = [[1 if light[y][x] > cloth + 0.5 * (top - cloth) else 0 for x in range(w)] for y in range(h)]
+    cols = [sum(ink[y][x] for y in range(h)) for x in range(w)]
+    rows = [sum(r) for r in ink]
+    xs = [x for x in range(w) if cols[x]]
+    if not xs:
+        return out
+    a, b = xs[0], xs[-1]
+    mean = lambda l: tuple(sum(p[i] for p in l) / len(l) for i in range(3))
+    li = lum(mean([px[x, y] for y in range(h) for x in range(w) if light[y][x] >= cloth + 0.8 * (top - cloth)]))  # the heart of the letters
+    lg = lum(mean([px[x, y] for y in range(h) for x in range(w) if light[y][x] <= cloth + 6]))
+    out.update(letters=True, contrast=round((max(li, lg) + 0.05) / (min(li, lg) + 0.05), 2))
+    # The rows of the small letters are the full ones; what reaches above them is weighed against what hangs below.
+    full = [y for y in range(h) if rows[y] >= 0.5 * max(rows)]
+    above, below = sum(rows[:full[0]]), sum(rows[full[-1] + 1:])
+    out['upright'], out['reach'] = above > 1.3 * below, [above, below]
+    wide = max(2, int((b - a + 1) * 0.012))
+    gaps, run = [], 0
+    for x in range(a, b + 1):
+        if cols[x] == 0:
+            run += 1
+        else:
+            if run >= wide:
+                gaps.append((x - run / 2 - a) / (b - a + 1))
+            run = 0
+    font = ImageFont.load_default(100)
+    total = font.getlength(text)
+    want, k = [], 0
+    for word in text.split(' ')[:-1]:
+        k += len(word) + 1
+        want.append((font.getlength(text[:k - 1]) + font.getlength(' ') / 2) / total)
+    out['words'] = len(gaps) <= len(want) + 2 and all(any(abs(g - e) < 0.03 for g in gaps) for e in want)
+    out['gaps'], out['want'] = [round(g, 3) for g in gaps], [round(e, 3) for e in want]
+    return out
 
 
 def visor_bare(pg):
@@ -666,6 +720,35 @@ def phone_checks(browser):
         except Exception as e:  # a build with no touch at all: the check fails, the rest still run
             check(f'T26 {name}', False, str(e).splitlines()[0][:140])
 
+    def stitched():
+        # The words on the visor are read off the picture, by day and by night; the glove box lid, where a desk has its words, has none. The rings are taken
+        # off the pictures, and they are taken at the phone's own pixels, where the letters are a few pixels thick.
+        for name in ('day', 'winter'):
+            ctx, pg, logs = handheld(browser, 390, 844, url=scene_url(name))
+            pg.evaluate("__pp.freeze(true); document.getElementById('spots').style.visibility = 'hidden'")
+            text = pg.evaluate('__pp.words()')
+            pg.evaluate("(() => { for (let i = 0; i < 3; i++) { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); __pp.step(1/60); } })()")
+            pg.wait_for_timeout(1200)
+            lab = pg.evaluate('__pp.visorLabel()')
+            c, words_box, cloth = lab['corners'], lab['words'], lab['cloth']
+            check(f'T26 {name}: the words face her on the underside of the visor, on screen, inside its edges, left to right and top to bottom',
+                  lab['open'] == 0 and lab['facing'] and all(0 <= q[0] <= 390 and 0 <= q[1] <= 844 for q in c)
+                  and c[0][0] < c[1][0] and c[2][0] < c[3][0] and c[0][1] < c[2][1] and c[1][1] < c[3][1]
+                  and all(words_box['min'][i] >= cloth['min'][i] + 0.01 and words_box['max'][i] <= cloth['max'][i] - 0.01 for i in (0, 2))
+                  and words_box['max'][1] < cloth['min'][1], str(lab))
+            png = pg.screenshot()
+            Image.open(io.BytesIO(png)).save(os.path.join(SHOTS, f't26-visor-{name}.png'))
+            ink = visor_ink(png, [[v * 3 for v in q] for q in c], text)
+            check(f'T26 {name}: read off the picture, the letters are there, upright, the words where they belong, and clear of the cloth (contrast 4.5 or more)',
+                  ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 4.5, str(ink))
+            pg.evaluate("(() => { for (let i = 0; i < 3; i++) { const a = __pp.aimAt(0.38, 0.73, -0.215); __pp.look(a[0], a[1]); __pp.step(1/60); } })()")
+            pg.wait_for_timeout(1200)
+            lid = sorted(shot(pg).convert('L').crop((390 // 2 - 90, 844 // 2 - 4, 390 // 2 + 90, 844 // 2 + 10)).getdata())  # under the handle, above the lid's lower ridge
+            spread = lid[int(len(lid) * 0.97)] - lid[len(lid) // 2]
+            check(f'T26 {name}: the glove box lid has no words on a phone', pg.evaluate(ESC) is None and spread < 40, f'{pg.evaluate(ESC) is not None}, {spread} of 255')
+            check(f'T26 {name}: no console errors or warnings with the visor', not logs, '; '.join(logs[:3]))
+            ctx.close()
+
     def looking():
         ctx, pg, logs = handheld(browser, 390, 844)
         cdp = ctx.new_cdp_session(pg)
@@ -1048,6 +1131,7 @@ def phone_checks(browser):
         check('T26 at a desk: no rings, and the words are the Esc ones, on the glove box, with the visor plain', rings == 0 and words == ESC_TEXT and pg.evaluate(ESC) is not None and pg.evaluate('__pp.visorLabel()') is None, f'{rings}, {words}')
         ctx.close()
 
+    part('the words on the visor', stitched)
     part('looking about', looking)
     part('reaching every part', reaching)
     part('Back', back)
@@ -1644,6 +1728,7 @@ def scene_checks(browser):
     hover = pg.evaluate('__pp.info().hovered')
     check('T28 the switch is found under the mouse', hover == 'scene', str(hover))
     before = pg.evaluate('[__pp.info(), __pp.knob(), __pp.frames()]')
+    planted = pg.evaluate('[__pp.stand(), __pp.info().metres]')  # the day's forest, before any change
     press(pg)
     pg.wait_for_timeout(250)
     mid = pg.evaluate('[__pp.changing(), __pp.dress().veil]')
@@ -1663,9 +1748,13 @@ def scene_checks(browser):
         round_.append(pg.evaluate('[__pp.scene(), __pp.dress().trees]'))
         turns.append(pg.evaluate('__pp.knob()'))
     check('T28 and on to sakura and round to the day, the switch always turning onward', round_ == [['sakura', 'cherry'], ['day', 'pine']] and pg.evaluate('__pp.dress().falling') == 0 and turns[0] < turns[1] < turns[2], f'{round_} {turns}')
-    trunks = pg.evaluate('__pp.trunks()')
-    kept = pg.evaluate('__pp.info().metres')
-    check('T28 back by day the pines stand where the day planted them', pg.evaluate('(() => { __pp.freeze(true); return __pp.trunks().flat().every((t) => /^(near|far) (tall|mid|young) /.test(t)); })()') and bool(trunks) and kept > before[0]['metres'], f'{kept:.0f} m')
+    stands = pg.evaluate('[__pp.stand(), __pp.info().metres]')
+    driven = stands[1] - planted[1]
+    then = {c['index']: c for c in planted[0]}
+    same = [(then[c['index']], c) for c in stands[0] if c['index'] in then]
+    moved = [c['trunks'] != t['trunks'] or abs(c['z'] - t['z'] - driven) > 0.2 for t, c in same]
+    check('T28 back by day the pines stand where the day planted them', len(same) >= 8 and not any(moved) and driven > 20,
+          f'{sum(moved)} of {len(same)} chunks not where they stood, {driven:.0f} m driven; first {[(round(c["z"] - t["z"], 1), c["trunks"] == t["trunks"]) for t, c in same[:2]]}')
     pg.evaluate('__pp.freeze(false)')
 
     # Twenty changes leave nothing behind.
@@ -1753,6 +1842,10 @@ def scene_checks(browser):
     img = shot(pg)
     corner = img.getpixel((20, 20))
     check('T28 the page is dark before a night scene is built', max(corner) < 110, str(corner))
+    # The card itself too, with the system asking for light: its ground is dark, not a bright panel on a dark page.
+    b = pg.evaluate("(() => { const r = document.getElementById('card').getBoundingClientRect(); return [r.left + 8, r.top + 8, r.right - 8, r.bottom - 8].map(Math.round); })()")
+    card = sorted(img.crop(tuple(b)).convert('L').getdata())
+    check('T28 and the start card of a night is dark while it loads, in its own colours', card[len(card) // 2] < 90 and card[int(len(card) * 0.75)] < 110, f'{card[len(card) // 2]} and {card[int(len(card) * 0.75)]} of 255')
     pg.screenshot(path=os.path.join(SHOTS, 't28-winter-loading.png'))
     ctx.close()
     ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
@@ -1769,6 +1862,228 @@ def scene_checks(browser):
     full = pg.evaluate('__pp.dress().falling')
     ctx.close()
     check('T28 with less motion asked for, at most half the snow falls', 0 < less <= full / 2 + 2, f'{less} of {full}')
+
+
+def error_free(logs):
+    """What the page logged, the failures the test itself asked for left out."""
+    return [l for l in logs if 'made to fail' not in l]
+
+
+# The parts of the first view that must be there: each a box of the 1440 by 900 picture.
+PARTS = {'sky': (560, 80, 720, 200), 'road': (520, 420, 800, 470), 'forest': (840, 150, 1040, 380), 'car': (360, 540, 1060, 760)}
+HIS_BOX = (600, 470, 710, 600)  # with the view turned to him
+
+
+def parts(pg):
+    """The mean colour of each part of the view and how much it varies (a part that is not drawn is one flat colour), the flakes hidden."""
+    def measure(img, box):
+        stat = ImageStat.Stat(img.crop(box))
+        return tuple(round(v, 1) for v in stat.mean), round(max(stat.stddev), 1)
+    pg.evaluate("__pp.mode('fp'); __pp.visorTo(0); __pp.look(0, -4); __pp.step(0); __pp.probeFalling({ show: false })")  # step(0): the road stays where it is
+    pg.wait_for_timeout(700)
+    img = shot(pg)
+    out = {name: measure(img, box) for name, box in PARTS.items()}
+    pg.evaluate(f'(() => {{ for (let i = 0; i < 3; i++) {{ const a = __pp.aimAt({HIS_FACE}); __pp.look(a[0], a[1]); __pp.step(0); }} }})()')
+    pg.evaluate('__pp.probeFalling({ show: false })')
+    pg.wait_for_timeout(700)
+    out['people'] = measure(shot(pg), HIS_BOX)
+    return out, img
+
+
+def change(pg, to=''):
+    """One change of scene, waited for: what it returned, or what it threw, or that it never came back."""
+    got = pg.evaluate("""(to) => Promise.race([__pp.changeScene(to || undefined).then((v) => v, (e) => 'rejected: ' + e.message),
+        new Promise((done) => setTimeout(done, 15000, 'hung'))])""", to)
+    pg.wait_for_timeout(700)
+    return got
+
+
+def picture_apart(pg, ref):
+    """The share of the first view's pixels that are not as in `ref`."""
+    pg.evaluate("__pp.mode('fp'); __pp.visorTo(0); __pp.look(0, -4); __pp.step(0); __pp.probeFalling({ show: false })")
+    pg.wait_for_timeout(700)
+    return pixels_apart(ref, shot(pg), by=24) / (ref.width * ref.height)
+
+
+def scene_faults(browser):
+    still = NO_LOCK + 'window.__ppQuality = { ao: false };'
+
+    # A change that fails half way puts the old scene back, whichever part of the build threw.
+    ctx, pg, logs = open_page(browser, init=still, url=scene_url('winter'))
+    pg.click('#go')
+    pg.wait_for_timeout(600)
+    pg.evaluate('__pp.freeze(true)')
+    for to in ('sakura', 'day', 'winter'):  # once round, so that what is made on first sight is made
+        change(pg, to)
+    for where in ('world', 'forest', 'dress'):
+        change(pg, 'day')
+        _, day = parts(pg)
+        day_work = pg.evaluate('__pp.work()')
+        change(pg, 'winter')
+        _, winter = parts(pg)
+        work = pg.evaluate('__pp.work()')
+        pg.evaluate(f"__pp.fail('{where}')")
+        got = change(pg, 'sakura')
+        state = pg.evaluate("[__pp.scene(), __pp.changing(), document.getElementById('veil').classList.contains('on')]")
+        apart = picture_apart(pg, winter)
+        after = pg.evaluate('__pp.work()')
+        check(f'T28 a change that fails while the {where} is built returns false and leaves winter up, with no veil', got is False and state == ['winter', False, False], f'{got} {state}')
+        check(f'T28 and after the failed {where} the picture is winter as it was: sky, road and trees drawn', apart < 0.01, f'{apart:.1%} of the pixels differ')
+        check(f'T28 and after the failed {where} geometries and textures are as before, and at most two programs more',
+              after['geometries'] == work['geometries'] and after['textures'] == work['textures'] and after['programs'] <= work['programs'] + 2, f'{work} to {after}')
+        nxt = change(pg, 'sakura')  # from winter, or from wherever the failure left it
+        there = pg.evaluate('__pp.scene()')
+        check(f'T28 and the next press works after the failed {where}', nxt is True and there == 'sakura', f'{nxt} {there}')
+        change(pg, 'day')  # the road has not moved, so the day must be the day read before the failure
+        apart = picture_apart(pg, day)
+        now = pg.evaluate('__pp.work()')
+        check(f'T28 and by day after the failed {where} no snow is left on the pines, and the picture is the day as it was', apart < 0.01, f'{apart:.1%} of the pixels differ')
+        check(f'T28 and by day geometries and textures are what they were', now['geometries'] == day_work['geometries'] and now['textures'] == day_work['textures'], f'{day_work} to {now}')
+        metres = pg.evaluate('(() => { __pp.freeze(false); return __pp.info().metres; })()')
+        pg.wait_for_timeout(500)
+        gone = pg.evaluate('(() => { __pp.freeze(true); return __pp.info().metres; })()') - metres
+        check(f'T28 and the drive goes on after the failed {where}', gone > 2, f'{gone:.1f} m in half a second')
+    said = [l for l in logs if 'made to fail' in l]
+    check('T28 each failed change is written to the console as an error, and nothing else is', len(said) == 3 and all(l.startswith('error:') for l in said) and not error_free(logs), '; '.join(logs[:4]))
+
+    # If the old scene cannot be put back either, the page is loaded again.
+    pg.evaluate("__pp.freeze(false); window.__mark = 1; __pp.fail('world', 2); setTimeout(() => __pp.changeScene('sakura').catch(() => {}))")
+    try:
+        pg.wait_for_function('!window.__mark && window.__pp', timeout=30000)
+        again = pg.evaluate('__pp.scene()')
+    except Exception:
+        again = None
+    check('T28 if the old scene cannot be put up again either, the page is loaded afresh', again == 'winter', str(again))
+    ctx.close()
+
+    # The forest's live swap that fails keeps the old forest, and scenes can still be changed.
+    ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url('winter'))
+    pg.click('#go')
+    pg.wait_for_timeout(600)
+    pg.evaluate('__pp.freeze(true)')
+    name, before = None, None
+    for _ in range(5):
+        before = pg.evaluate('[__pp.level(), __pp.work(), __pp.coat()]')
+        pg.evaluate("__pp.fail('forest')")
+        name = pg.evaluate('__pp.fallBack()')
+        pg.wait_for_timeout(1500)
+        if name in ('forest', None):
+            break
+    after = pg.evaluate('[__pp.level(), __pp.work(), __pp.coat()]')
+    check('T28 a forest swap that fails leaves the old forest and its level, nothing half built, and is not left busy',
+          name == 'forest' and after[0] == before[0] and after[2] == before[2] and after[1]['geometries'] == before[1]['geometries'], f'{name} {before[:2]} {after[:2]}')
+    onward = pg.evaluate('__pp.fallBack()')
+    check('T28 and the step after it is not held up by it', onward == 'last', str(onward))
+    pg.evaluate('__pp.fail(\'forest\', 0)')
+    got = change(pg, 'sakura')
+    check('T28 and a scene change works after a failed swap', got is True and pg.evaluate('[__pp.scene(), __pp.dress().trees]') == ['sakura', 'cherry'], str(got))
+    ctx.close()
+
+    # Pressed again and again, every 20 ms, to the end of a change and past it: no scene is ever built in sight.
+    ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url('day'))
+    pg.click('#go')
+    pg.wait_for_timeout(600)
+    pg.evaluate("new Promise((done) => { const t = setInterval(() => __pp.changeScene(), 20); setTimeout(() => { clearInterval(t); done(); }, 5000); })")
+    settled(pg)
+    pg.wait_for_timeout(800)
+    built = pg.evaluate('__pp.builds()')
+    veil = pg.evaluate("Number(getComputedStyle(document.getElementById('veil')).opacity)")
+    check('T28 pressed every 20 ms, no new scene is ever built without the veil over it', len(built) >= 3 and all(b['veil'] >= 0.99 for b in built),
+          f"{len(built)} built, the thinnest veil {min(b['veil'] for b in built):.2f}" if built else 'none built')
+    check('T28 and the veil is not left on', veil == 0, str(veil))
+    check('T28 no console errors or warnings from the presses', not logs, '; '.join(logs[:3]))
+    ctx.close()
+
+    # The toon look: its materials are another kind, and take the cabin's lamps at night like any other.
+    ctx, pg, logs = open_page(browser, init=still, url=scene_url('winter', 'style=toon'))
+    pg.click('#go')
+    pg.wait_for_timeout(600)
+    pg.evaluate('__pp.freeze(true)')
+    read, face = words(pg), his_face(pg)
+    pg.screenshot(path=os.path.join(SHOTS, 't28-toon-winter-him.png'))
+    low = {k: round(v, 1) for k, v in read.items() if v < 3}
+    check('T28 under ?style=toon the words in the car are read at night (contrast 3 or more)', not low, str({k: round(v, 1) for k, v in read.items()}))
+    check('T28 under ?style=toon his face is lit at night', face >= 80, f'{face:.0f} of 255')
+    plain = pg.evaluate('__pp.unlit()')
+    check('T28 under ?style=toon every material in the car that takes light has the cabin lamps and the dusting of snow', plain == [], f'{len(plain)} without: {sorted(set(plain))}')
+    ctx.close()
+    for look in ('smooth', 'low', 'toon', 'paint'):
+        for name in ('winter', 'sakura'):
+            ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url(name, f'style={look}'))
+            pg.click('#go')
+            pg.wait_for_timeout(1200)
+            img = shot(pg)
+            flat = [n for n, box in PARTS.items() if max(ImageStat.Stat(img.crop(box)).stddev) < 3]
+            check(f'T28 ?style={look} in {name}: a sound picture and no console message', not flat and not logs, f"flat: {flat}; {'; '.join(logs[:2])}")
+            ctx.close()
+
+    # Every step of the fallback, at night and at sunrise, with a look at the picture after each.
+    for name in ('winter', 'sakura'):
+        ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url(name))
+        pg.click('#go')
+        pg.wait_for_timeout(600)
+        pg.evaluate('__pp.freeze(true)')
+        was, _ = parts(pg)
+        coat = pg.evaluate('__pp.coat()')
+        took, bad = [], []
+        for _ in range(7):
+            step = pg.evaluate('__pp.fallBack()')
+            if not step:
+                break
+            pg.wait_for_function('!__pp.level().busy', timeout=60000)
+            pg.wait_for_timeout(500)
+            took.append(step)
+            now, img = parts(pg)
+            img.save(os.path.join(SHOTS, f't28-{name}-after-{step}.png'))
+            for part, (mean, spread) in now.items():
+                off = max(abs(a - b) for a, b in zip(mean, was[part][0]))
+                if spread < 3 or off > (30 if step == 'forest' and part == 'forest' else 16):
+                    bad.append(f'{step}: {part} {was[part]} to {(mean, spread)}')
+            was = now
+            if step == 'forest':
+                new = pg.evaluate('__pp.coat()')
+                wears = lambda c: (c['share'], 'snow-' in c['tree'], 'snow-' in c['plant'], 'lamps-far' in c['tree'], 'lamps-far' in c['plant'])
+                check(f'T28 in {name} the forest swapped in wears what the old one did: its snow, its lamps, its thinning', wears(new) == wears(coat) and (name != 'winter' or (wears(coat)[0] < 1 and all(wears(coat)[1:]))), f'{wears(coat)} to {wears(new)}')
+        check(f'T28 in {name} every fallback step is taken, with road, forest, car and people drawn after each', took[-2:] == ['forest', 'last'] and not bad, f'{took} {bad[:3]}')
+        got = [change(pg), pg.evaluate('__pp.scene()')]
+        check(f'T28 and the scene still changes after the steps in {name}', got[0] is True and got[1] != name, str(got))
+        check(f'T28 no console errors or warnings over the steps in {name}', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+
+def speed_checks(p):
+    """Winter and sunrise against day, in turn: the time between frames, unbound from the screen's refresh, in two views, and the time to ready. About a
+    minute. The aim is within 10 percent of day; the check fails above 15, the rest being this machine's noise."""
+    browser = p.chromium.launch(channel='chrome', headless=not HEADED,
+                                args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'])
+    got = {}
+    for turn in range(3):
+        for name in (('day', 'winter', 'sakura') if turn % 2 == 0 else ('sakura', 'winter', 'day')):
+            ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+            ctx.add_init_script(NO_LOCK + 'window.__ppQuality = {};')  # the whole quality for the whole run: no step down on the way
+            pg = ctx.new_page()
+            pg.goto(scene_url(name))
+            pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
+            got.setdefault((name, 'ready'), []).append(pg.evaluate("performance.getEntriesByName('pp:ready')[0].startTime"))
+            pg.click('#go')
+            pg.wait_for_timeout(500)
+            for view in ('ahead', 'roof'):
+                yaw, pitch = FOREST_VIEWS[view]
+                pg.evaluate(f'__pp.look({yaw}, {pitch})')
+                pg.wait_for_timeout(700)
+                got.setdefault((name, view), []).append(pg.evaluate("""new Promise((done) => { let n = 0, first = 0;
+                    const tick = (t) => { first ||= t; n++; if (t - first < 1800) requestAnimationFrame(tick); else done((t - first) / (n - 1)); };
+                    requestAnimationFrame(tick); })"""))
+            ctx.close()
+    browser.close()
+    middle = {k: sorted(v)[len(v) // 2] for k, v in got.items()}
+    for what in ('ahead', 'roof', 'ready'):
+        for name in ('winter', 'sakura'):
+            over = (middle[name, what] / middle['day', what] - 1) * 100
+            figures = f"{middle[name, what]:.1f} ms against day's {middle['day', what]:.1f} ms, {over:+.1f}%"
+            label = 'time to ready' if what == 'ready' else f'frame time, {what}'
+            print(f'     T9 {name} {label}: {figures}', flush=True)
+            check(f'T9 {name}: {label} at most 15% above day', over <= 15, figures)
 
 
 def run(p):
@@ -2238,6 +2553,9 @@ def run(p):
                       f"view {i['viewTriangles']} + shadow map {i['shadowTriangles']} against frame {i['frameTriangles']}")
 
             ctx.close()
+
+    if wants('T9'):
+        speed_checks(p)
 
     if wants('T12'):
         # The loader. The scene takes a moment to build (at 4 x slower than this machine, about a second), so the page
@@ -4296,6 +4614,7 @@ def run(p):
 
     if wants('T28'):
         scene_checks(browser)
+        scene_faults(browser)
 
     browser.close()
 
