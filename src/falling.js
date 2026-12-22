@@ -193,10 +193,10 @@ function layer({ count, box, size, opacity, wake = false }, set, seedNo) {
 }
 
 // `set`: { speed (the road's, m/s), fall (m/s), drift (m), shutter (s), tint, beamGlow, layers, wake }. With reduced
-// motion asked for, half as much falls, straight down, with no streaks and nothing whirled.
+// motion asked for, half as much falls, straight down and with nothing whirled; a flake has no streak then, while rain, which is nothing but its streak, keeps an upright one.
 export function buildFalling(parent, set) {
   const calm = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const s = calm ? { ...set, drift: 0, shutter: 0 } : set;
+  const s = calm ? { ...set, drift: 0, ...(set.rain ? { speed: 0 } : { shutter: 0 }) } : set;
   const list = [...s.layers, ...(calm || !s.wake ? [] : [{ ...s.wake, wake: true }])];
   const layers = list.map((l, i) => layer({ ...l, count: Math.round(l.count * (calm ? 0.5 : 1) * (COARSE ? PHONE : 1)) }, s, 4100 + i));
   for (const l of layers) parent.add(l.mesh);

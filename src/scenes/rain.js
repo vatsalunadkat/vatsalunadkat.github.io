@@ -39,7 +39,7 @@ float since(vec2 at) {
 vec3 drops(vec2 at, float cell, float many, float clear, float salt) {
   vec2 g = at / cell, i = floor(g);
   float own = hash(i + salt), late = hash(i + salt + 17.0);
-  if (own > many || clear < late * 0.85) return vec3(0.0);
+  if (own > many || clear < min(0.12 + late * 1.25, 0.99)) return vec3(0.0);
   vec2 d = fract(g) - 0.5 - (vec2(hash(i + salt + 5.0), hash(i + salt + 9.0)) - 0.5) * 0.5;
   float r = 0.1 + 0.14 * hash(i + salt + 3.0);
   float k = length(d) / r;

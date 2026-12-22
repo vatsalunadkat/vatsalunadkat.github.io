@@ -298,6 +298,7 @@ export const CHERRIES = {
   twins: 0.06,
   thickets: 1,
   // Along both sides of the road a loose row of the big ones, their long limbs out over it.
+  trunk: 0.75, // m: what a trunk's foot takes up
   avenue: { every: 14, from: 1.4, to: 3.2 },
   // Which way a tree by the road is turned: its long limb (+x) toward the road, a little either way.
   face: (side, d, rand) => (d < 9 ? (side > 0 ? Math.PI : 0) + (rand - 0.5) * 0.9 : null),

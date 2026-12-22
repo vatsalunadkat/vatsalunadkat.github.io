@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, rng } from '../util.js';
 import { wrapped } from '../tile.js';
 import { ROAD_X, SPEED, drawRoad } from '../world.js';
-import { EDGE, ALONG, painted, box, row } from './roadside.js';
+import { EDGE, ALONG, painted, box, row, keptOut } from './roadside.js';
 import { HEATH } from '../heath.js';
 import { uniforms as lamps, WET_ROUND } from '../lamps.js';
 
@@ -124,6 +124,14 @@ function hills(root) {
 
 // ---- Things that stand along the road.
 const WALL_RUN = 4; // m of wall in one piece
+const WALLS = [[-1, 6.5, 0], [1, 9, 0]];
+const FLOCK = (() => { const rand = rng(621); return Array.from({ length: 11 }, (_, i) => { const s = i % 3 ? -1 : 1, o = 12 + rand() * 11; return [s, o, 120 + i * 5 + rand() * 6, rand() * 6.28]; }); })();
+// What the heather, stones and thorns keep out of.
+const TAKEN = [
+  ...WALLS.map(([side, out]) => ({ side, out, across: 0.3 })),
+  { side: STREET.side, out: STREET.out, z: 0, period: STREET.gap, across: 0.2, along: 0.2 },
+  ...FLOCK.map(([side, out, z]) => ({ side, out, z, period: ROUND, across: 0.5, along: 0.5 })),
+];
 function wall() {
   const rand = rng(611);
   const parts = [box(0.42, 0.9, WALL_RUN, 0, 0.4, 0, '#3f4144')];
@@ -165,15 +173,14 @@ function things(root) {
   const set = (...row_) => { const made = row(...row_); group.add(made.mesh); return made; };
   const rand = rng(621);
   const { gap, side, out, high, arm } = STREET;
-  const homes = [[1, 46, 70, 0.25], [-1, 62, 190, Math.PI - 0.2], [1, 88, 285, -0.15]].map(([s, o, z, t]) => [s, o, z, t, rise(s, o, z) - 0.3]);
-  const flock = Array.from({ length: 11 }, (_, i) => { const s = i % 3 ? -1 : 1, o = 12 + rand() * 11; return [s, o, 120 + i * 5 + rand() * 6, rand() * 6.28]; });
+  const homes = [[1, 46, 70, 0.25], [-1, 62, 190, Math.PI - 0.2], [1, 88, 285, -0.15]].map(([s, o, z, t]) => [s, o, z, t, rise(s, o, z - ALONG) - 0.3]); // the hills' z runs from the car, a row's from its far end
   const sets = [
     set(lampPost(), matte, gap, [[side, out, 0, side > 0 ? 0 : Math.PI]]),
     set(new THREE.BoxGeometry(0.46, 0.05, 0.18).translate(-arm - 0.12, high + 0.05, 0), bulb, gap, [[side, out, 0, side > 0 ? 0 : Math.PI]]),
-    set(wall(), matte, WALL_RUN, [[-1, 6.5, 0], [1, 9, 0]]),
+    set(wall(), matte, WALL_RUN, WALLS),
     set(cottage(), matte, ROUND, homes),
     set(panes(), window_, ROUND, homes),
-    set(sheep(), matte, ROUND, flock),
+    set(sheep(), matte, ROUND, FLOCK),
   ];
   root.add(group);
   return { matte, sets };
@@ -246,7 +253,7 @@ function extras({ root }) {
 
 export const MOOR = {
   id: 'moor',
-  trees: HEATH,
+  trees: { ...HEATH, keep: keptOut(TAKEN) },
   world: {
     fog: { color: DEPTH, near: 18, far: 270 },
     sky,

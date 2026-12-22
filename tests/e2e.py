@@ -1670,6 +1670,15 @@ LINKS = """(() => {
 })();"""
 
 
+def edges(im, box, by=10):
+    """How many pixels in the box differ by more than `by` from the one to their right, and from the one under them."""
+    im = im.convert('L').crop(box)
+    w, h = im.size
+    px = im.load()
+    return (sum(abs(px[x, y] - px[x + 1, y]) > by for y in range(h - 1) for x in range(w - 1)),
+            sum(abs(px[x, y] - px[x, y + 1]) > by for y in range(h - 1) for x in range(w - 1)))
+
+
 def moor_looks(pg):
     """What only the moor has: rain kept out of the car, the street lamps' light on the road and in the cabin, and the wipers."""
     out = {}
@@ -1680,16 +1689,37 @@ def moor_looks(pg):
     for _ in range(40):
         pg.evaluate('__pp.step(1/20)')
         out['turns'].append(pg.evaluate('__pp.dress().wiped'))
+    # The drops over one round of the wipers, on a piece of glass that they sweep and on one of the same size over their reach.
+    pg.evaluate('__pp.look(0, 0); __pp.step(1)')
+    out['beads'] = []
+    for _ in range(15):
+        pg.evaluate('__pp.step(1/10); __pp.probeFalling({ show: false })')
+        pg.wait_for_timeout(120)
+        im = shot(pg)
+        out['beads'].append([edges(im, box, 14)[0] for box in ((600, 310, 700, 400), (440, 150, 540, 240))])
+    pg.evaluate('__pp.probeFalling({})')
     # The road ahead from behind the car, then her lap over one gap between two lamps: with the lamps, and without.
     without = "window.__street ??= __pp.lamps.streetColour.value.clone(); __pp.lamps.streetColour.value.setRGB(0, 0, 0);"
     back = "__pp.lamps.streetColour.value.copy(window.__street);"
     pg.evaluate("__pp.probeFalling({ show: false }); __pp.mode('chase'); __pp.step(3); __pp.probeFalling({ show: false })")
-    road = []
+    road, streak = [], []
     for js in ('', without):
         pg.evaluate(js + '__pp.step(0); __pp.probeFalling({ show: false })')
         pg.wait_for_timeout(300)
-        road.append(brightness(shot(pg), (560, 250, 880, 420)))
+        im = shot(pg)
+        # The lamps mirrored in the wet: a streak far brighter than the road they light.
+        streak.append(sum(v > 195 for v in im.convert('L').crop((690, 340, 780, 440)).getdata()))
+        # The road beside that streak without the car's own beam, at its brightest as one lamp's pool of light goes by.
+        pg.evaluate('window.__beam = __pp.lamps.lampBeam.value.clone(); __pp.lamps.lampBeam.value.setRGB(0, 0, 0)')
+        pools = []
+        for _ in range(10):
+            pg.evaluate(f'__pp.skip({36 / 22 / 10}); __pp.step(0); __pp.probeFalling({{ show: false }})')
+            pg.wait_for_timeout(120)
+            pools.append(brightness(shot(pg), (590, 370, 680, 430)))
+        road.append(max(pools))
+        pg.evaluate('__pp.lamps.lampBeam.value.copy(window.__beam)')
     out['road'] = road
+    out['streak'] = streak
     def laps():
         got = []
         for _ in range(12):
@@ -1799,7 +1829,9 @@ def scene_checks(browser):
     check('T28 the moor has its own open country, rain, drops on the five panes, his window up, and no frost, snow or petals', md['trees'] == 'heath' and md['falling'] > 2000 and md['drops'] == 5 and md['hisWindow'] and md['frost'] == 0 and md['litter'] == 0 and md['head'] != d['dress']['head'], str(md))
     check('T28 and no other scene has drops, a turned wiper or his window up', all(seen[n]['dress']['drops'] == 0 and seen[n]['dress']['wiped'] == 0 and not seen[n]['dress']['hisWindow'] for n in ('day', 'winter', 'sakura')), '')
     check('T28 no rain is ever inside the cabin, and that check sees it let through the roof', m['flakes'] == 0 and m['through'] > 50, f"{m['flakes']} and {m['through']} pixels")
-    check('T28 the street lamps light the road, and it mirrors them', m['road'][0] > m['road'][1] + 6 and m['road'][0] > m['road'][1] * 1.15, f"{m['road'][0]:.0f} lit, {m['road'][1]:.0f} with the lamps out")
+    check('T28 the wet road mirrors the street lamps in a streak, gone with the lamps', m['streak'][0] > 150 and m['streak'][1] == 0, f"{m['streak']} pixels")
+    check('T28 the wipers clear the drops off the windscreen', sorted(a for a, _ in m['beads'])[7] < sorted(b for _, b in m['beads'])[7] * 0.5, f"{m['beads']}")
+    check('T28 the street lamps light the road', m['road'][0] > m['road'][1] + 12 and m['road'][0] > m['road'][1] * 1.4, f"{m['road'][0]:.0f} lit, {m['road'][1]:.0f} with the lamps out")
     check('T28 their light sweeps through the cabin as each goes by', max(m['sweep']) - min(m['sweep']) > 4 and m['still'] < 1, f"lap {min(m['sweep']):.1f} to {max(m['sweep']):.1f}; {m['still']:.1f} with the lamps out")
     check('T28 the wipers go all the way up and back', min(m['turns']) < 0.1 and max(m['turns']) > 1.35, f"{min(m['turns']):.2f} to {max(m['turns']):.2f} radians")
     dim = {n: round(v, 1) for n, v in m['words'].items() if v < 3}
@@ -1951,6 +1983,23 @@ def scene_changes(browser):
     full = pg.evaluate('__pp.dress().falling')
     ctx.close()
     check('T29 with less motion asked for, at most half the snow falls', 0 < less <= full / 2 + 2, f'{less} of {full}')
+    rain = {}
+    for motion in ('reduce', 'no-preference'):
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('moor'), reduced=motion)
+        pg.evaluate("__pp.mode('chase')")
+        turns = []
+        for _ in range(200):
+            pg.evaluate('__pp.step(1/20)')
+            turns.append(pg.evaluate('__pp.dress().wiped'))
+        wipes = sum(a <= 0.7 < b for a, b in zip(turns, turns[1:]))
+        pg.evaluate("__pp.probeFalling({ colour: '#ffffff' })")
+        pg.wait_for_timeout(300)
+        across, down = edges(shot(pg), (100, 20, 500, 200), 25)
+        rain[motion] = {'falling': pg.evaluate('__pp.dress().falling'), 'wipes': wipes, 'across': across, 'down': down}
+        ctx.close()
+    calm, usual = rain['reduce'], rain['no-preference']
+    check('T29 with less motion asked for, half the rain falls and the wipers go slower', 0 < calm['falling'] <= usual['falling'] / 2 + 2 and 0 < calm['wipes'] <= usual['wipes'] / 2, str(rain))
+    check('T29 and that rain is drawn in upright streaks', calm['across'] > 150 and calm['across'] > calm['down'] * 2 and usual['across'] < usual['down'] * 2, str(rain))
 
 
 def error_free(logs):

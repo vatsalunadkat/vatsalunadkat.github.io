@@ -11,6 +11,7 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, 
 const { torii, streetLamp, SAKURA } = await import('../src/scenes/sakura.js');
 const { lampPost, MOOR, STREET, rise } = await import('../src/scenes/moor.js');
 const { row, EDGE, ALONG } = await import('../src/scenes/roadside.js');
+const { buildForest } = await import('../src/pines.js');
 const { ROAD_X, ROAD_W } = await import('../src/world.js');
 const { uniforms } = await import('../src/lamps.js');
 
@@ -60,12 +61,20 @@ for (const [name, def] of [['sakura', SAKURA], ['moor', MOOR]]) {
     }
   });
   test(`${name}: every row still covers the road ahead and behind, however far it has been driven`, () => {
+    const before = new Map();
     for (let k = 0; k < 40; k++) {
       made.scroll(37.3, 0.1);
       root.updateMatrixWorld(true);
       for (const mesh of found) {
         const z = boxes(mesh).map((b) => (b.min.z + b.max.z) / 2 + mesh.position.z).sort((a, b) => a - b);
         const gap = Math.max(...z.slice(1).map((v, i) => v - z[i]));
+        // What was in the middle of the road's length has moved by just as much as was driven: nothing jumps, comes or goes.
+        const was = before.get(mesh);
+        if (was) {
+          const moved = was.map((v) => v + 37.3).filter((v) => Math.abs(v) < 250), now = z.filter((v) => Math.abs(v) < 250);
+          assert.ok(Math.abs(moved.length - now.length) <= 1 && moved.slice(1, -1).every((v) => z.some((w) => Math.abs(v - w) < 0.01)), `${moved.length} then ${now.length}`);
+        }
+        before.set(mesh, z);
         assert.ok(z[0] < -ALONG + 360 && z.at(-1) > ALONG - 360 - 40, `${z[0]} to ${z.at(-1)}`);
         assert.ok(gap <= 360, `${gap}`);
       }
@@ -85,6 +94,9 @@ test('the moor\'s light comes from where its lamps stand, wherever the car is', 
   const { found, made, root } = rows(MOOR);
   const heads = found.find((m) => m.material.isMeshBasicMaterial && m.geometry.boundingBox?.min.y > 5 || (m.geometry.computeBoundingBox(), m.geometry.boundingBox.min.y > 5));
   assert.ok(heads, 'the lamps\' heads');
+  const along = boxes(heads).map((b) => b.min.z).sort((a, b) => a - b);
+  assert.ok(along.slice(1).every((z, i) => Math.abs(z - along[i] - STREET.gap) < 1e-3), 'one lamp every gap');
+  assert.ok(found.some((m) => { const b = boxes(m)[0]; const z = boxes(m).map((v) => v.min.z).sort((p, q) => p - q); return b.max.y < 1.4 && z.every((v, i) => !i || v - z[i - 1] < b.max.z - b.min.z + 0.01); }), 'the wall has no gap');
   for (let k = 0; k < 30; k++) {
     made.scroll(23.9, 0.1);
     root.updateMatrixWorld(true);
@@ -110,6 +122,105 @@ test('the street lamps have a foot on the ground and stand over six metres and t
     const y = points(g).map((v) => v.y);
     assert.ok(Math.abs(Math.min(...y)) < 0.02 && Math.max(...y) > tall, `${Math.min(...y)} to ${Math.max(...y)}`);
   }
+});
+
+test('the cottages stand in the hillside, none hanging over it', () => {
+  const { found, made, root } = rows(MOOR);
+  let ran = 0;
+  const m = new THREE.Matrix4();
+  for (const metres of [0, 211, 500]) {
+    made.scroll(metres, 0.1);
+    ran += metres;
+    root.updateMatrixWorld(true);
+    let homes = 0;
+    for (const mesh of found) for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      const [x, y, z] = [m.elements[12] - ROAD_X, m.elements[13], m.elements[14] + mesh.position.z];
+      if (Math.abs(x) < 30 + EDGE) continue;
+      homes++;
+      const ground = rise(Math.sign(x), Math.abs(x) - EDGE, z - ran);
+      assert.ok(y < ground && y > ground - 1, `${y} on ${ground}`);
+    }
+    assert.ok(homes >= 6, `${homes}`);
+  }
+});
+
+// The trees and plants of a scene's forest, as points in the world, with what stands along its road, after some driving.
+function planted(def, trees, metres) {
+  const { found, made, root } = rows(def);
+  made.scroll(metres, 0.1);
+  root.updateMatrixWorld(true);
+  const scene = new THREE.Scene();
+  const forest = buildForest(scene, undefined, undefined, trees);
+  forest.scroll(metres);
+  scene.updateMatrixWorld(true);
+  const stands = [];
+  const m = new THREE.Matrix4();
+  scene.traverse((o) => {
+    if (!o.isInstancedMesh || !['near', 'floor'].includes(o.userData.band)) return;
+    o.geometry.computeBoundingBox();
+    for (let i = 0; i < o.count; i++) {
+      const own = new THREE.Matrix4();
+      o.getMatrixAt(i, own);
+      own.premultiply(o.matrixWorld);
+      const box = o.geometry.boundingBox.clone().applyMatrix4(own);
+      if (box.min.x < ROAD_X + 16 && box.max.x > ROAD_X - 16) stands.push({ band: o.userData.band, box, at: () => points(o.geometry, own) });
+    }
+  });
+  // The foot of each thing, below a metre: one box for each side of the road.
+  const feet = [];
+  for (const mesh of found) {
+    if (mesh.material.isMeshBasicMaterial || mesh.material.isShaderMaterial) continue;
+    const low = points(mesh.geometry).filter((v) => v.y < 1);
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      m.premultiply(mesh.matrixWorld);
+      const at = low.map((v) => v.clone().applyMatrix4(m));
+      if (!at.length || Math.abs(at[0].x) > 25) continue;
+      for (const s of [-1, 1]) {
+        const half = at.filter((v) => Math.sign(v.x - ROAD_X) === s);
+        if (half.length) feet.push(new THREE.Box3().setFromPoints(half));
+      }
+    }
+  }
+  forest.dispose?.();
+  return { stands, feet, found };
+}
+const through = ({ stands, feet }, band) => {
+  let hits = 0;
+  for (const t of stands) {
+    if (t.band !== band) continue;
+    const near = feet.filter((f) => f.intersectsBox(t.box));
+    if (near.length && t.at().some((v) => near.some((f) => f.containsPoint(v)))) hits++;
+  }
+  return hits;
+};
+for (const [name, def] of [['sakura', SAKURA], ['moor', MOOR]]) {
+  test(`${name}: no tree, mound or stone grows through what stands along the road`, () => {
+    for (const metres of [0, 1337]) {
+      const seen = planted(def, def.trees, metres);
+      assert.ok(seen.feet.length > 20 && seen.stands.length > 200, `${seen.feet.length} feet, ${seen.stands.length} plants`);
+      assert.equal(through(seen, 'near'), 0);
+    }
+    assert.ok(through(planted(def, { ...def.trees, keep: undefined }, 0), 'near') > 0, 'the check sees them when nothing keeps them out');
+  });
+}
+test('no limb or blossom of a cherry tree reaches through a gate', () => {
+  const hits = (trees) => {
+    const { stands, found } = planted(SAKURA, trees, 700);
+    const gate = found.find((m) => (m.geometry.computeBoundingBox(), m.geometry.boundingBox.max.y > 6.5 && m.geometry.boundingBox.max.x > 5));
+    const m = new THREE.Matrix4();
+    const at = Array.from({ length: gate.count }, (_, i) => (gate.getMatrixAt(i, m), m.premultiply(gate.matrixWorld), m.elements[14]));
+    return stands.filter((t) => t.band === 'near' && at.some((z) => z > t.box.min.z - 1 && z < t.box.max.z + 1) && t.at().some((v) => v.y < 7.3 && Math.abs(v.x - ROAD_X) < EDGE + 2 && at.some((z) => Math.abs(v.z - z) < 0.35))).length;
+  };
+  assert.equal(hits(SAKURA.trees), 0);
+  assert.ok(hits({ ...SAKURA.trees, keep: undefined }) > 0, 'the check sees them when nothing keeps them out');
+});
+test('the heather and stones of the moor stay off the gravel, and all its thorns lean one way', () => {
+  const { stands } = planted(MOOR, MOOR.trees, 0);
+  for (const t of stands) if (t.box.min.x < ROAD_X + EDGE && t.box.max.x > ROAD_X - EDGE) for (const v of t.at()) if (v.y < 0.8) assert.ok(Math.abs(v.x - ROAD_X) > EDGE, `${v.x}`);
+  const turns = Array.from({ length: 20 }, (_, i) => MOOR.trees.face(i % 2 ? 1 : -1, 5, i / 20, 2));
+  assert.ok(Math.max(...turns) - Math.min(...turns) < 1, `${turns}`);
 });
 
 process.exit(failed ? 1 : 0);

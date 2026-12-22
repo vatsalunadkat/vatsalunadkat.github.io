@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { canvasTexture, rng } from '../util.js';
 import { wrapped } from '../tile.js';
 import { ROAD_X, drawRoad } from '../world.js';
-import { EDGE, painted, box, row } from './roadside.js';
+import { EDGE, painted, box, row, keptOut } from './roadside.js';
 import { CHERRIES } from '../cherry.js';
 
 const HORIZON = '#f2cfc4';
@@ -271,9 +271,9 @@ function streamers() {
   const pos = [];
   for (const x of [-2.4, -0.8, 0.8, 2.4]) {
     let [cx, cy] = [x, sag(x) - 0.06];
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 3; k++) {
       const side = k % 2 ? -1 : 1, w = 0.13, z = 0.03 * side;
-      const [nx, ny] = [cx + side * 0.13, cy - 0.24];
+      const [nx, ny] = [cx + side * 0.13, cy - 0.2];
       pos.push(cx - w, cy, z, nx - w, ny, z, nx + w, ny, z, cx - w, cy, z, nx + w, ny, z, cx + w, cy, z);
       [cx, cy] = [nx - side * 0.05, ny + 0.03];
     }
@@ -312,6 +312,19 @@ void main() {
 // from 30 to 42, the gates from 74 to 86.
 const ROUND = 88;
 export const LAMPS = [[1, 0.42, 20], [1, 0.42, 64], [-1, 0.42, 2, Math.PI], [-1, 0.42, 46, Math.PI]];
+const STONES = [[1, 0.75, 10], [-1, 0.85, ROUND + 10]];
+const FENCES = [[1, 0.5, 30], [1, 0.5, 30 + FENCE_RUN], [-1, 0.55, 30 + ROUND]];
+export const GATES = [[0, 0, 80], [0, 0, 2 * ROUND + 74], [0, 0, 2 * ROUND + 80], [0, 0, 2 * ROUND + 86]]; // one alone, and three in a row to pass through
+// What the cherry trees and the ferns keep out of. A gate has no tree beside it, whose limbs would reach through its beams.
+const TAKEN = [
+  ...LAMPS.map(([side, out, z]) => ({ side, out, z, period: ROUND, across: 0.2, along: 0.2 })),
+  ...STONES.map(([side, out, z]) => ({ side, out, z, period: 2 * ROUND, across: 0.4, along: 0.4 })),
+  ...FENCES.map(([side, out, z]) => ({ side, out, z: z + FENCE_RUN / 2, period: 2 * ROUND, across: 0.1, along: FENCE_RUN / 2 })),
+  ...GATES.flatMap(([, , z]) => [
+    { side: 0, out: 0, z, period: 3 * ROUND, across: 10, along: 6.5, bare: true },
+    { side: 0, out: GATE.half - EDGE, z, period: 3 * ROUND, across: 0.34, along: 0.34 },
+  ]),
+];
 function places(root) {
   const group = new THREE.Group();
   const stone = new THREE.MeshLambertMaterial({ color: '#a29a92' });
@@ -326,14 +339,13 @@ function places(root) {
     return made;
   };
   const flags = new THREE.MeshBasicMaterial({ color: '#f1e6e0', side: THREE.DoubleSide });
-  const gates = [[0, 0, 80], [0, 0, 2 * ROUND + 74], [0, 0, 2 * ROUND + 80], [0, 0, 2 * ROUND + 86]]; // one alone, and three in a row to pass through
   const sets = [
-    set(stoneLantern(), stone, 2 * ROUND, [[1, 0.75, 10], [-1, 0.85, ROUND + 10]]),
-    set(fence(), bamboo, 2 * ROUND, [[1, 0.5, 30], [1, 0.5, 30 + FENCE_RUN], [-1, 0.55, 30 + ROUND]]),
+    set(stoneLantern(), stone, 2 * ROUND, STONES),
+    set(fence(), bamboo, 2 * ROUND, FENCES),
     set(streetLamp(), wood, ROUND, LAMPS),
     set(paper(), lit, ROUND, LAMPS),
-    set(torii(), wood, 3 * ROUND, gates, true),
-    set(streamers(), flags, 3 * ROUND, gates),
+    set(torii(), wood, 3 * ROUND, GATES, true),
+    set(streamers(), flags, 3 * ROUND, GATES),
     glow(ROUND, LAMPS),
   ];
   group.add(sets.at(-1).mesh);
@@ -412,7 +424,7 @@ function extras({ root, sunDir }) {
 
 export const SAKURA = {
   id: 'sakura',
-  trees: CHERRIES,
+  trees: { ...CHERRIES, keep: keptOut(TAKEN) },
   world: {
     fog: { color: MIST, near: 30, far: 420 },
     sky,

@@ -106,6 +106,8 @@ export const HEATH = {
     () => repainted(plant('tussock', seed), (y, light, c) => c.copy(STRAW).multiplyScalar(0.35 + light * 1.5)),
   ][i](),
   // Open country, and nothing beyond the first forty metres: there the hills rise (src/scenes/moor.js).
+  low: true, // mounds and stones lie on the ground: each keeps clear of things by its whole width
+  face: (side, d, rand, kind) => (kind === 2 ? (rand - 0.5) * 0.6 : null), // one wind has bent all the thorns
   spacing: (d) => (d < 12 ? 7 : d < 21 ? 10 : 400),
   openings: 0.45,
   twins: 0.1,
