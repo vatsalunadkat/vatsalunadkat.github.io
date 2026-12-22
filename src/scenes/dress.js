@@ -34,7 +34,7 @@ function reflections(renderer, reflect) {
   sky.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
 
   const gloss = new THREE.Scene();
-  const { dome, floor, strips } = reflect.gloss;
+  const { dome, floor, strips, panels = [] } = reflect.gloss;
   gloss.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), flat(new THREE.Color(...dome))));
   const under = new THREE.Mesh(new THREE.CircleGeometry(9.5, 32), flat(new THREE.Color(...floor)));
   under.rotation.x = -Math.PI / 2;
@@ -43,6 +43,12 @@ function reflections(renderer, reflect) {
   for (const [w, h, x, y, z, v] of [[10, 1.6, 0, 7, -2, 5], [14, 0.5, -8, 1.4, 0, 4], [14, 0.5, 8, 1.4, 0, 3], [3, 3, -4, 4, -7, 6], [8, 0.7, 0, 2.2, 8, 3]]) {
     const b = v * strips;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), flat(new THREE.Color(b, b, b)));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0, 0);
+    gloss.add(m);
+  }
+  for (const [colour, w, h, x, y, z] of panels) { // broad soft colour in the paint: what stands round the road
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), flat(new THREE.Color(colour)));
     m.position.set(x, y, z);
     m.lookAt(0, 0, 0);
     gloss.add(m);
@@ -341,10 +347,19 @@ export function buildDresser({ renderer, scene }) {
     let planted = [];
     const plant = (f) => {
       planted = [];
+      f.thin(def.snow?.floor ?? 1);
       if (def.snow) planted.push(snowy(f.materials.tree, def.snow, false), snowy(f.materials.plant, def.snow, true));
       if (night) planted.push(lit(f.materials.tree, 'far'), lit(f.materials.plant, 'far'));
     };
     plant(forest);
+
+    if (def.coat) { // how this light takes the car's red
+      const m = car.parts.paint;
+      const was = [m.color.clone(), m.envMapIntensity];
+      m.color.set(def.coat.colour);
+      m.envMapIntensity = def.coat.gloss;
+      undo.push(() => { m.color.copy(was[0]); m.envMapIntensity = was[1]; });
+    }
 
     const local = []; // the cabin lamps in the body's own frame
     if (night) {

@@ -219,6 +219,7 @@ export function assemble(solid, pads, fine = fineParts()) {
   }
   const whole = parts.length === 1 ? parts[0] : mergeGeometries(parts);
   whole.userData.lean = lean;
+  whole.userData.wood = solid.length ? parts[0].index.count : 0; // how many of them, from the first, are the solid parts
   return whole;
 }
 

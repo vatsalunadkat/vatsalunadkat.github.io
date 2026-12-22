@@ -4,7 +4,7 @@
 // blossoms, swapped by distance as the pines' needles are (src/foliage.js). Under them grass, and the petals fallen in it.
 import * as THREE from 'three';
 import { rng, DENSE as SMOOTH, MIDDLE, FLAT } from './util.js'; // SMOOTH here: the forest of the smooth look
-import { colourFaces, pad, assemble, fineParts, corner, twig } from './foliage.js';
+import { colourFaces, pad, assemble, fineParts, corner } from './foliage.js';
 import { plant } from './undergrowth.js';
 
 const col = (hex) => new THREE.Color(hex);
@@ -15,6 +15,7 @@ const SHADE = col('#b2567f');
 const HEART = col('#c24a78');
 const BARK = col('#43302e');
 const BARK_BAND = col('#6e5250'); // the cherry's pale bands round its bark
+const WOOD = col('#7d5449'); // young wood: what is thin is warmer and lighter than the trunk
 const GOLDEN = 2.399963;
 
 function tone(rand) {
@@ -23,42 +24,110 @@ function tone(rand) {
   return TONES[0];
 }
 
-// A tapered length of limb from one point to another, banded as cherry bark is.
-const UP = new THREE.Vector3(0, 1, 0);
-function limb(from, to, r0, r1, sides, rand) {
-  const d = new THREE.Vector3().subVectors(to, from);
-  const len = d.length();
-  const g = new THREE.CylinderGeometry(r1, r0, len * 1.04, sides, Math.max(1, Math.round(len * (SMOOTH ? 2.2 : 1))), true).translate(0, len / 2, 0);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, d.normalize()));
-  g.translate(from.x, from.y, from.z);
-  return colourFaces(g, (v, c, r) => {
-    const band = Math.sin(v.y * 23 + v.x * 3) > 0.82 ? 1 : 0;
-    c.copy(BARK).lerp(BARK_BAND, band * 0.8).multiplyScalar(0.8 + r() * 0.4);
-  }, rand);
+// One piece of wood through `way` (points) with a radius at each, bent smoothly from one to the next: rings shared all
+// along it, so that no joint in it gapes. Banded as cherry bark is where it is thick.
+function stem(way, radii, sides, rand, rings = SMOOTH ? 2.2 : 1) {
+  const curve = new THREE.CatmullRomCurve3(way, false, 'centripetal');
+  const n = way.length - 1;
+  // So many rings between each two points, by the length between them.
+  const at = [0];
+  for (let i = 0; i < n; i++) {
+    const steps = Math.max(1, Math.round(way[i].distanceTo(way[i + 1]) * rings));
+    for (let k = 1; k <= steps; k++) at.push(i + k / steps);
+  }
+  const loop = [];
+  const colour = new THREE.Color();
+  let side = null;
+  for (const u of at) {
+    const i = Math.min(n - 1, Math.floor(u));
+    const r = radii[i] + (radii[i + 1] - radii[i]) * (u - i);
+    const centre = curve.getPoint(u / n);
+    const along = curve.getTangent(u / n);
+    // The ring's own across, carried on from the last so that the wood does not twist.
+    side ??= new THREE.Vector3(1, 0, 0.3).cross(along).cross(along).negate();
+    side.addScaledVector(along, -side.dot(along)).normalize();
+    const other = along.clone().cross(side);
+    loop.push(Array.from({ length: sides }, (_, k) => {
+      const a = (k / sides) * 6.2832;
+      const v = centre.clone().addScaledVector(side, Math.cos(a) * r).addScaledVector(other, Math.sin(a) * r);
+      const band = Math.sin(v.y * 23 + v.x * 3) > 0.82 ? 1 : 0;
+      colour.copy(BARK).lerp(BARK_BAND, band * 0.8).lerp(WOOD, 1 - THREE.MathUtils.smoothstep(r, 0.025, 0.11)).multiplyScalar(0.85 + rand() * 0.3);
+      return { v, c: [colour.r, colour.g, colour.b] };
+    }));
+  }
+  const pos = [], cols = [];
+  const put = (p) => { pos.push(p.v.x, p.v.y, p.v.z); cols.push(...p.c); };
+  for (let i = 0; i + 1 < loop.length; i++) {
+    for (let k = 0; k < sides; k++) {
+      const j = (k + 1) % sides;
+      const [a, b, c, d] = [loop[i][k], loop[i][j], loop[i + 1][k], loop[i + 1][j]];
+      for (const p of [a, b, c, b, d, c]) put(p);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  return g;
 }
 
-// A petal's points, as turns of its fifth and distances: two shoulders and the cleft to the next.
-const SHAPE = [[-0.29, 0.95], [0.29, 0.95], [0.5, 0.5]];
+// The way from one point to another with a gentle bend or two in it: a point or two put off the straight line, `by` of
+// its length. Gives the points after `from`.
+function bent(rand, from, to, by = 0.09, bends = 2) {
+  const len = from.distanceTo(to);
+  const off = new THREE.Vector3(rand() - 0.5, (rand() - 0.5) * 0.6, rand() - 0.5).cross(to.clone().sub(from)).normalize();
+  const out = [];
+  for (let i = 1; i <= bends; i++) out.push(from.clone().lerp(to, i / (bends + 1)).addScaledVector(off, (i % 2 ? 1 : -0.7) * len * by * (0.6 + rand() * 0.8)));
+  out.push(to);
+  return out;
+}
 
-// One blossom: five petals round a deeper heart, seen from both sides, shrinking to its own middle as the pads take over.
+// One blossom: five notched petals round a deeper heart, seen from the side it faces (the car's side: below), shrinking to
+// its own middle as the pads take over. A petal's points, as turns of its fifth and distances: a shoulder, the notch, a shoulder.
+const SHAPE = [[-0.43, 0.95], [0, 0.72], [0.43, 0.95]];
+
 function blossom(f, rand, at, r, colour, normal, facing) {
   const u = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).cross(facing).normalize();
   const v = facing.clone().cross(u).normalize();
   const heart = colour.clone().lerp(HEART, 0.6);
-  const add = (p, c) => corner(f, p, c, normal, at, p.clone().sub(at));
+  // It widens with distance by only a part of its own size (`side`), so that a clump stays a clump of small flowers.
+  const add = (p, c) => corner(f, p, c, normal, at, p.clone().sub(at).multiplyScalar(0.6));
   const middle = add(at.clone(), heart);
   const turn = rand() * 6.2832;
-  // Round each petal: its two shoulders, broad, and the cleft between it and the next.
-  const rim = [];
   for (let i = 0; i < 5; i++) {
-    for (const [off, d] of SHAPE) {
-      const a = turn + (i + off) * 1.2566;
-      rim.push(add(at.clone().addScaledVector(u, Math.cos(a) * r * d).addScaledVector(v, Math.sin(a) * r * d), colour));
-    }
+    const [a, b, c] = SHAPE.map(([off, d]) => {
+      const t = turn + (i + off) * 1.2566;
+      return add(at.clone().addScaledVector(u, Math.cos(t) * r * d).addScaledVector(v, Math.sin(t) * r * d), colour);
+    });
+    f.index.push(middle, a, b, middle, b, c);
   }
-  for (let i = 0; i < rim.length; i++) {
-    const [a, b] = [rim[i], rim[(i + 1) % rim.length]];
-    f.index.push(middle, a, b, middle, b, a);
+}
+
+// A tight bunch of `n` blossoms about `heart`, turned out along `out` (from what they grow round) and down, for whoever
+// sees them is under them. `shade`: how deep inside its crown it is, 0 to 1; `at` and `lift` shape how it takes the light.
+function posy(near, heart, out, n, own, shade, at, lift) {
+  const grow = SMOOTH ? 1 : 1.5;
+  const normal = new THREE.Vector3(), facing = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const p = heart.clone().add(new THREE.Vector3(near.rand() - 0.5, (near.rand() - 0.5) * 0.7, near.rand() - 0.5).multiplyScalar(0.24 * grow));
+    const colour = own.clone().lerp(SHADE, THREE.MathUtils.clamp(shade + (near.rand() - 0.5) * 0.3, 0, 1)).multiplyScalar(0.94 + near.rand() * 0.14);
+    normal.set(p.x - at.x, (p.y - at.y) * 1.4 + lift, p.z - at.z).normalize();
+    facing.set(out.x + (near.rand() - 0.5) * 1.4, out.y * 0.3 - 0.15 - near.rand() * 0.9, out.z + (near.rand() - 0.5) * 1.4).normalize();
+    blossom(near.fine, near.rand, p, (0.07 + near.rand() * 0.03) * grow, colour, normal.clone(), facing);
+  }
+}
+
+// Blossom growing close round a length of wood (`way`, its points), from `start` of it (0 to 1) to its end, so that a
+// bough seen from under it is a bough in bloom.
+function sleeve(near, way, start) {
+  const curve = new THREE.CatmullRomCurve3(way, false, 'centripetal');
+  const n = Math.round((curve.getLength() * (1 - start)) / (SMOOTH ? 0.24 : 0.42));
+  const out = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const at = curve.getPoint(start + ((i + near.rand()) / n) * (1 - start));
+    const a = near.rand() * 6.2832;
+    out.set(Math.cos(a), near.rand() * 1.4 - 0.8, Math.sin(a)).normalize();
+    const heart = at.clone().addScaledVector(out, 0.07 + near.rand() * 0.09);
+    posy(near, heart, out, SMOOTH ? 6 : 3, tone(near.rand), near.rand() * 0.25, at, 0.15);
   }
 }
 
@@ -86,20 +155,18 @@ function clump(pads, rand, { at, size, dim }, near, far) {
     }));
   }
   if (!near) return;
-  const n = Math.round((SMOOTH ? 32 : MIDDLE ? 7 : 9) * THREE.MathUtils.clamp(size * size, 0.45, 1.5));
-  const grow = SMOOTH ? 1 : MIDDLE ? 1.75 : 1.7;
-  const p = new THREE.Vector3(), out = new THREE.Vector3(), normal = new THREE.Vector3();
-  for (let i = 0; i < n; i++) {
-    // Spread through a squat ball, most of them toward its outside, so that sky shows between them.
+  // The blossoms grow in tight bunches, one over another, through a squat ball about the clump's middle, most of them
+  // toward its outside, so that sky shows between them.
+  const flowers = Math.round((SMOOTH ? 72 : MIDDLE ? 17 : 20) * THREE.MathUtils.clamp(size * size, 0.45, 1.5));
+  const bunches = Math.ceil(flowers / 6);
+  const out = new THREE.Vector3();
+  for (let b = 0; b < bunches; b++) {
     const y = near.rand() * 2 - 1, a = near.rand() * 6.2832, round = Math.sqrt(1 - y * y);
     out.set(Math.cos(a) * round, y, Math.sin(a) * round);
     const deep = near.rand() ** 0.55;
-    p.set(at.x + out.x * size * 1.05 * deep, at.y + out.y * size * 0.68 * deep, at.z + out.z * size * 1.05 * deep);
-    const colour = (near.rand() < 0.72 ? main : tone(near.rand)).clone().lerp(SHADE, Math.max(0, (1 - deep) * 0.7 + dim * 0.35 - out.y * 0.2)).multiplyScalar(0.94 + near.rand() * 0.14);
-    normal.set(p.x - at.x, (p.y - at.y) * 1.4 + size * 0.45, p.z - at.z).normalize();
-    out.x += (near.rand() - 0.5);
-    out.z += (near.rand() - 0.5);
-    blossom(near.fine, near.rand, p.clone(), (0.078 + near.rand() * 0.038) * grow, colour, normal.clone(), out.normalize());
+    const heart = new THREE.Vector3(at.x + out.x * size * deep, at.y + out.y * size * 0.62 * deep, at.z + out.z * size * deep);
+    const own = near.rand() < 0.72 ? main : tone(near.rand);
+    posy(near, heart, out, Math.round(((b + 1) * flowers) / bunches) - Math.round((b * flowers) / bunches), own, Math.max(0, (1 - deep) * 0.7 + dim * 0.35 - out.y * 0.2), at, size * 0.45);
   }
 }
 
@@ -123,8 +190,17 @@ export function cherry(kind, seed, far = false) {
   const lean = V(Math.cos(way) * over, 0, Math.sin(way) * over);
   const fork = V(lean.x, k.fork * (0.8 + rand() * 0.45), lean.z);
   const knee = V(lean.x * 0.25 + (rand() - 0.5) * 0.45, fork.y * 0.55, lean.z * 0.25 + (rand() - 0.5) * 0.45);
-  solid.push(limb(V(0, -0.05, 0), knee, k.trunk * 1.25, k.trunk * 0.9, far ? 5 : sides + 2, rand));
-  solid.push(limb(knee, fork, k.trunk * 0.9, k.trunk * 0.78, far ? 5 : sides + 2, rand));
+  // The trunk is one piece from the ground to a little over the fork, closed off there among the limbs that leave it.
+  const tip = fork.clone().addScaledVector(fork.clone().sub(knee).normalize(), k.trunk * 1.3);
+  solid.push(stem([V(0, -0.05, 0), knee, fork, tip], [k.trunk * 1.3, k.trunk * 0.92, k.trunk * 0.78, 0.01], far ? 5 : sides + 2, rand, far ? 0.5 : undefined));
+  // A limb starts inside the trunk, under the fork.
+  const root = fork.clone().lerp(knee, Math.min(0.5, (k.trunk * 0.7) / fork.distanceTo(knee)));
+  // A branch from `from` to `to`, with a bend or two, tapering from one radius to the other. Far off it is straight.
+  const branch = (from, to, r0, r1, n, bends = 2) => {
+    const way = [from, ...(far ? [to] : bent(rand, from, to, 0.085, bends))];
+    solid.push(stem(way, way.map((_, i) => r0 + (r1 - r0) * (i / (way.length - 1))), n, rand, far ? 0.01 : undefined));
+    if (near) sleeve(near, way, 0.3);
+  };
   const bunch = (at, size, dim) => clump(pads, rand, { at, size, dim }, near, far);
 
   const first = rand() * 6.2832;
@@ -135,23 +211,19 @@ export function cherry(kind, seed, far = false) {
     const end = V(fork.x + lean.x * 0.4 + Math.cos(a) * out, k.top[0] + rand() * (k.top[1] - k.top[0]), fork.z + lean.z * 0.4 + Math.sin(a) * out);
     const elbow = fork.clone().lerp(end, 0.4 + rand() * 0.2).add(V((rand() - 0.5) * 1.3, (end.y - fork.y) * 0.2 + (rand() - 0.5) * 0.7, (rand() - 0.5) * 1.3));
     const thick = 0.75 + rand() * 0.5; // no two limbs of a size
-    solid.push(limb(fork, elbow, k.trunk * 0.62 * thick, k.trunk * 0.34 * thick, sides, rand));
-    solid.push(limb(elbow, end, k.trunk * 0.34 * thick, 0.025, far ? 3 : SMOOTH ? 6 : 4, rand));
+    const [at0, at1] = [k.trunk * 0.62 * thick, k.trunk * 0.34 * thick];
+    const way = far ? [root, elbow, end] : [root, fork.clone().lerp(elbow, 0.12), ...bent(rand, fork.clone().lerp(elbow, 0.12), elbow, 0.09, 1), ...bent(rand, elbow, end, 0.08, 1)];
+    const wide = way.map((_, i) => (i < way.length / 2 ? at0 + (at1 - at0) * (i / (way.length / 2)) : at1 + (0.012 - at1) * ((i - way.length / 2) / (way.length / 2 - 1))));
+    solid.push(stem(way, wide, far ? 3 : sides, rand, far ? 0.01 : undefined));
+    if (near) sleeve(near, way, 0.45);
     ends.push({ elbow, end });
     bunch(end, k.size * (0.8 + rand() * 0.3), 0);
-    bunch(elbow.clone().lerp(end, 0.45 + rand() * 0.2).add(V(0, 0.35, 0)), k.size * (0.8 + rand() * 0.35), 0.15);
+    bunch(elbow.clone().lerp(end, 0.45 + rand() * 0.2).add(V(0, 0.15, 0)), k.size * (0.8 + rand() * 0.35), 0.15);
     // A side branch off the elbow, and its clump.
     const side = a + (rand() < 0.5 ? -1 : 1) * (0.8 + rand() * 0.5);
-    const tip = elbow.clone().add(V(Math.cos(side) * out * 0.45, 0.3 + rand() * 1.0, Math.sin(side) * out * 0.45));
-    if (!far) solid.push(limb(elbow, tip, k.trunk * 0.26, 0.02, 4, rand));
-    if (!far || i % 2) bunch(tip, k.size * (0.65 + rand() * 0.3), 0.1);
-    if (near) {
-      // A few short twigs out of the clump, dark among the blossom.
-      for (let t = 0; t < 2; t++) {
-        const to = end.clone().add(V((rand() - 0.5) * k.size * 1.3, rand() * k.size * 0.5, (rand() - 0.5) * k.size * 1.3));
-        twig(near.fine, end, to, 0.012, BARK);
-      }
-    }
+    const tip2 = elbow.clone().add(V(Math.cos(side) * out * 0.45, 0.3 + rand() * 1.0, Math.sin(side) * out * 0.45));
+    if (!far) branch(elbow, tip2, Math.min(k.trunk * 0.24, at1 * 0.9), 0.01, 4);
+    if (!far || i % 2) bunch(tip2, k.size * (0.65 + rand() * 0.3), 0.1);
   }
   // The crown's middle and what fills between the limbs: deeper in, so darker.
   for (let i = 0; i < (far ? Math.ceil(k.extra / 3) : k.extra); i++) {
@@ -164,9 +236,10 @@ export function cherry(kind, seed, far = false) {
     const a = V(fork.x + 2.2, 4.9 + rand() * 0.6, fork.z + (rand() - 0.5));
     const b = V(fork.x + 4.6, 5.5 + rand() * 0.5, fork.z + (rand() - 0.5) * 1.6);
     const c = V(fork.x + 6.6, 4.9 + rand() * 0.4, fork.z + (rand() - 0.5) * 2.2);
-    solid.push(limb(fork, a, k.trunk * 0.6, k.trunk * 0.4, sides, rand));
-    solid.push(limb(a, b, k.trunk * 0.4, k.trunk * 0.22, far ? 3 : 6, rand));
-    solid.push(limb(b, c, k.trunk * 0.22, 0.02, far ? 3 : 4, rand));
+    const way = far ? [root, a, b, c] : [root, ...bent(rand, root, a, 0.07, 1), ...bent(rand, a, b, 0.07, 1), ...bent(rand, b, c, 0.08, 1)];
+    const wide = far ? [0.6, 0.4, 0.22, 0.05] : [0.6, 0.5, 0.4, 0.31, 0.22, 0.13, 0.05];
+    solid.push(stem(way, wide.map((w) => w * k.trunk), far ? 3 : Math.min(sides, 6), rand, far ? 0.01 : undefined));
+    if (near) sleeve(near, way, 0.25);
     for (const [from, to, n] of [[a, b, 3], [b, c, 4]]) {
       for (let i = 0; i < (far ? 1 : n); i++) {
         const at = from.clone().lerp(to, (i + 0.3 + rand() * 0.5) / n).add(V((rand() - 0.5) * 0.5, 0.15 + (rand() - 0.4) * 0.7, (rand() - 0.5) * 1.7));

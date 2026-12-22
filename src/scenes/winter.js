@@ -372,7 +372,7 @@ export const WINTER = {
   world: {
     fog: { color: DEPTH, near: 26, far: 320 },
     sky,
-    sun: { color: '#bccbe8', intensity: 1.85, elevation: 24, azimuth: 7, shadowMap: 2048, disc: { radius: 19, color: '#ffffff', map: moonTexture } },
+    sun: { color: '#bccbe8', intensity: 1.85, elevation: 24, azimuth: 7, shadowMap: 1024, disc: { radius: 19, color: '#ffffff', map: moonTexture } },
     hemi: { sky: '#66789e', ground: '#1f2430', intensity: 1.15 },
     hills: '#1a2640',
     wall: '#090d16',
@@ -395,7 +395,7 @@ export const WINTER = {
   // much of its daytime shade the shell's lining keeps.
   night: {
     beam: [1.0, 0.79, 0.52, 2.5],
-    tail: [1.0, 0.025, 0.004, 0.85],
+    tail: [1.0, 0.025, 0.004, 0.13],
     trees: 2.6, // how much more of the headlights the boughs and trunks beside the road catch than their angle gives
     mirrors: 1.7, // the door and rear mirrors show a dark road: lifted a little
     cabin: [
@@ -413,8 +413,9 @@ export const WINTER = {
     needle: '#d8420c',
   },
   // `shade` and `keep`: how much of its light and of its green a needle keeps under the night. `dry`: the colour of what
-  // stands out of the snow on the ground, last summer's grass, with snow on its tips.
-  snow: { colour: '#c6d0e2', frost: '#4f5c7c', shade: 0.42, keep: 0.3, dry: '#b09258' },
+  // stands out of the snow on the ground, last summer's grass, with snow on its tips; `floor`: how many of the floor's
+  // plants stand out of it at all.
+  snow: { colour: '#c6d0e2', frost: '#4f5c7c', shade: 0.42, keep: 0.3, dry: '#b09258', floor: 0.3 },
   falling: {
     speed: 80 / 3.6, fall: 1.15, drift: 0.32, shutter: 0.0035, tint: '#a2adc8', beamGlow: 1.15,
     layers: [

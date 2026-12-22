@@ -6,6 +6,7 @@
 // whirled up again.
 import * as THREE from 'three';
 import { rng } from './util.js';
+import { COARSE } from './quality.js';
 import { uniforms as lamps, CAR_FRAME, BEAM, HEAD_Y } from './lamps.js';
 
 const VERT = /* glsl */ `
@@ -69,7 +70,8 @@ void main() {
   vec4 now = projectionMatrix * viewMatrix * vec4(p, 1.0);
   vec4 then = projectionMatrix * viewMatrix * vec4(p - v * shutter, 1.0);
   float dist = distance(cameraPosition, p);
-  if (now.w < 0.12) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // One behind the eye or well outside its view is dropped here, before anything more is worked out for it.
+  if (now.w < 0.12 || any(greaterThan(abs(now.xy), vec2(now.w * 1.2)))) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 half_ = res * 0.5;
   vec2 a = now.xy / now.w * half_;
   vec2 b = then.w > 0.12 ? then.xy / then.w * half_ : a;
@@ -142,6 +144,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+const PHONE = 0.7; // the share of it on a phone, whose screen holds fewer
 const QUAD = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]);
 
 // One layer. `box`: [x0, x1, y0, y1, z0, z1] in the world, round the car; `size`: a flake's radius (m).
@@ -191,7 +194,7 @@ export function buildFalling(parent, set) {
   const calm = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const s = calm ? { ...set, drift: 0, shutter: 0 } : set;
   const list = [...s.layers, ...(calm || !s.wake ? [] : [{ ...s.wake, wake: true }])];
-  const layers = list.map((l, i) => layer({ ...l, count: Math.round(l.count * (calm ? 0.5 : 1)) }, s, 4100 + i));
+  const layers = list.map((l, i) => layer({ ...l, count: Math.round(l.count * (calm ? 0.5 : 1) * (COARSE ? PHONE : 1)) }, s, 4100 + i));
   for (const l of layers) parent.add(l.mesh);
   let travel = 0;
   return {

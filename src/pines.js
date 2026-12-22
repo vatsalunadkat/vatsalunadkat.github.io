@@ -401,6 +401,7 @@ export function buildForest(scene, start, from, species = PINES) {
   const reachMost = Math.max(...close().map((m) => m.userData.reach));
 
   const chunks = [];
+  let kept = 1; // the share of the floor plants that are planted
   for (let i = 0; i < COUNT; i++) {
     const group = new THREE.Group();
     group.position.z = from ? from[i].z : BEHIND - i * CHUNK;
@@ -501,6 +502,13 @@ export function buildForest(scene, start, from, species = PINES) {
     undergrow(chunk);
   }
 
+  function thin(share) {
+    if (share === kept) return;
+    kept = share;
+    for (const chunk of chunks) undergrow(chunk);
+    refill();
+  }
+
   // Plant one chunk's undergrowth. It has a random stream of its own, so that the trees stand where they
   // stood before there was any undergrowth.
   function undergrow(chunk) {
@@ -520,7 +528,8 @@ export function buildForest(scene, start, from, species = PINES) {
       m.setMatrixAt(m.count, dummy.matrix);
       const light = 0.84 + rand() * 0.36, warm = rand() - 0.5;
       m.setColorAt(m.count, shade.setRGB(light * (1 + warm * 0.2), light, light * (1 - warm * 0.3)));
-      m.count++;
+      // Under snow only a share of them stand out (thin): which ones goes by where each stands, so the rest stand as ever.
+      if (((z * 7.31 + d * 3.17) % 1) < kept) m.count++;
     };
     const spread = () => (rand() + rand() + rand() - 1.5) * 2; // about -2 to 2, most near 0
     for (const side of [-1, 1]) {
@@ -644,5 +653,5 @@ export function buildForest(scene, start, from, species = PINES) {
     for (const m of materials) m.dispose();
   }
 
-  return { scroll, bounds, show, needles, state, trunks, dispose, species: species.id, materials: { tree: mat, plant: plantMat } };
+  return { scroll, bounds, show, needles, state, trunks, thin, dispose, species: species.id, materials: { tree: mat, plant: plantMat } };
 }

@@ -392,7 +392,7 @@ function wander(rand, x, y, heading, steps, step, bend, branches, out = []) {
 
 // The road tile: ROAD_W metres across and ROAD_TILE along, 512 x 4096 px. The fine grit is not here:
 // it comes from drawGrain, a second texture laid over this one in the shader.
-export function drawRoad(rand) {
+export function drawRoad(rand, cracked = 1) { // `cracked`: how strongly the cracks and their seals are drawn
   return (ctx, w, h) => {
     const pxm = w / ROAD_W; // pixels to the metre across
     const pym = h / ROAD_TILE; // and along
@@ -494,6 +494,7 @@ export function drawRoad(rand) {
     }
 
     // Cracks: along the road, across it, and webs of them where the wheels run.
+    ctx.globalAlpha = cracked;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const draw = (paths, core, halo, width, sheen = false) => {
@@ -558,6 +559,8 @@ export function drawRoad(rand) {
     for (let i = 0; i < 3; i++) {
       draw(wander(rand, rand() * 1.5 * pxm, rand() * h, (rand() - 0.5) * 0.3, Math.round(((3 + rand() * 3) * pxm) / 12), 12, 0.3, 0), tar, tarHalo, 2.4 + rand() * 1.1, true);
     }
+
+    ctx.globalAlpha = 1;
 
     // The paint: two edge lines and a dashed middle, worn through in places.
     const paint = '#e3e1d6';

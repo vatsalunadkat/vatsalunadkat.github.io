@@ -9,6 +9,7 @@ export const HEAD_Y = 0.475; // m: the headlamps in the nose (tools/model-car.py
 export const HEAD_Z = -1.97;
 export const TAIL_Y = 0.77;
 export const TAIL_Z = 2.46;
+export const TAIL_REACH = 3; // m behind the lamps: where the red they throw has all gone
 export const LAMPS = 4; // cabin lamps
 
 const vec = (n) => Array.from({ length: n }, () => new THREE.Vector3());
@@ -63,11 +64,12 @@ float beamAt(vec3 q) {
   return spread * reach * max(under, spill);
 }
 float tailAt(vec3 q) {
-  // A small soft pool close behind, reaching in under the tail, gone a metre and a half out.
-  vec3 d = vec3(max(abs(q.x) - 0.56, 0.0), (q.y - ${TAIL_Y.toFixed(2)}) * 0.45, q.z - ${(TAIL_Z - 0.3).toFixed(2)});
-  float far2 = dot(d, d);
-  if (far2 > 3.6) return 0.0;
-  return smoothstep(-0.45, 0.15, d.z) * (1.0 - smoothstep(0.5, 3.6, far2)) / (1.0 + far2 * 1.4);
+  // A small soft pool under the bumper and behind it, fading out with no edge: nothing of it ${TAIL_REACH.toFixed(0)} m behind
+  // the lamps, nor out on the bank beside the road.
+  float back = q.z - ${TAIL_Z.toFixed(2)};
+  if (back < -0.7 || back > ${TAIL_REACH.toFixed(2)}) return 0.0;
+  float far_ = length(vec2(max(abs(q.x) - 0.4, 0.0) / 1.25, max(back, 0.0) / ${TAIL_REACH.toFixed(2)}));
+  return smoothstep(-0.7, 0.0, back) * (1.0 - smoothstep(0.0, 1.0, far_)) * (1.0 - smoothstep(0.9, 1.9, abs(q.y - ${TAIL_Y.toFixed(2)})));
 }`;
 
 const WORLD = /* glsl */ `
@@ -107,12 +109,15 @@ vec3 lampLight(vec3 p, vec3 n) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < ${LAMPS}; i++) {
     vec3 to = lampAt[i] - p;
-    float d = length(to);
-    if (d >= lampRange[i]) continue;
-    vec3 l = to / max(d, 1e-4);
-    float fall = 1.0 - (d * d) / (lampRange[i] * lampRange[i]);
+    float far2 = dot(to, to);
+    float fall = 1.0 - far2 / (lampRange[i] * lampRange[i]);
+    // What a lamp does not reach, or a face turned from it, costs no more than this.
+    if (fall <= 0.0) continue;
+    vec3 l = to * inversesqrt(max(far2, 1e-8));
+    float face = dot(n, l) * 0.8 + 0.2;
+    if (face <= 0.0) continue;
     float cone = lampCone[i] < -0.99 ? 1.0 : smoothstep(lampCone[i], lampCone[i] + 0.2, dot(-l, lampDir[i]));
-    sum += lampColour[i] * fall * fall * cone * clamp(dot(n, l) * 0.8 + 0.2, 0.0, 1.0);
+    sum += lampColour[i] * (fall * fall * cone * min(face, 1.0));
   }
   return sum;
 }`;
@@ -128,13 +133,15 @@ float lampNoise(vec2 p) {
   return mix(mix(lampHash(i), lampHash(i + vec2(1.0, 0.0)), f.x), mix(lampHash(i + vec2(0.0, 1.0)), lampHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 float dustAt(vec3 q, float up) {
+  // Nowhere else has any: most of the cabin's pixels are done here, before the noise is worked out.
+  if (q.y < 0.78 || (q.y < 1.33 && q.z > -0.55 && q.z < 1.7)) return 0.0;
   float n = lampNoise(q.xz * 5.0) * 0.7 + lampNoise(q.xz * 19.0) * 0.3;
   // The tail behind the louvres, the foot of the windscreen, and a thinner fall on the roof.
   float tail = smoothstep(-0.015, 0.015, q.z - 1.9 - (n - 0.5) * 0.3);
   float cowl = (1.0 - smoothstep(-0.63, -0.57, q.z)) * smoothstep(-0.015, 0.015, q.z + 0.82 - (n - 0.5) * 0.24);
   float roof = smoothstep(1.335, 1.345, q.y) * smoothstep(0.55, 0.6, n);
   float where = max(tail, max(cowl, roof));
-  if (where <= 0.0 || q.y < 0.78) return 0.0;
+  if (where <= 0.0) return 0.0;
   return lampSnow * where * smoothstep(0.86, 0.93, up + (n - 0.5) * 0.06);
 }`;
 
@@ -187,8 +194,8 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
     frag = frag.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
   ${kind === 'world' ? `{
     float red = tailAt(inCar(vLampAt)) * step(0.001, lampTail.r);
-    reflectedLight.directDiffuse *= 1.0 - 0.85 * red;
-    reflectedLight.indirectDiffuse *= 1.0 - 0.85 * red;
+    reflectedLight.directDiffuse *= 1.0 - 0.3 * red;
+    reflectedLight.indirectDiffuse *= 1.0 - 0.3 * red;
   }
   ${REACHED}` : ''}
   reflectedLight.directDiffuse += diffuseColor.rgb * lampLight(vLampAt, normalize((vec4(normal, 0.0) * viewMatrix).xyz));`);
@@ -196,8 +203,7 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
       frag = frag.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   {
     float dusted = dustAt(inCar(vLampAt), inverseTransformDirection(normal, viewMatrix).y);
-    float grain = 0.9 + 0.2 * lampNoise(inCar(vLampAt).xz * 90.0);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.66, 0.78) * grain, dusted);
+    if (dusted > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.66, 0.78) * (0.9 + 0.2 * lampNoise(inCar(vLampAt).xz * 90.0)), dusted);
     totalEmissiveRadiance *= 1.0 - dusted;
     lampMatt = dusted;
   }`);

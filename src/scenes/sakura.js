@@ -90,7 +90,7 @@ function petals(ctx, rand, w, h, n, x, rx, ry, across = true) {
 }
 
 const road = (rand) => {
-  const plain = drawRoad(rand);
+  const plain = drawRoad(rand, 1 / 3); // a road looked after: under the low sun its cracks would stand out too much
   return (ctx, w, h) => {
     plain(ctx, w, h);
     // Petals blown to the sides and along the crown of the road; few where the wheels run. The road's tile is stretched
@@ -325,8 +325,14 @@ export const SAKURA = {
   },
   reflect: {
     sky: { top: '#93aad8', mid: '#f3cdc2', ground: '#7d6a5c' },
-    gloss: { dome: [0.36, 0.27, 0.38], floor: [0.08, 0.055, 0.045], strips: 0.7 },
+    gloss: {
+      dome: [0.1, 0.07, 0.11], floor: [0.012, 0.008, 0.007], strips: 0.55,
+      // the blue overhead, the blossom to both sides and behind, and the sunrise ahead
+      panels: [['#8ea9d6', 16, 7, 0, 8.6, 1], ['#f3b0c8', 4, 3, -9, 2.6, -3], ['#e78fae', 5, 2.4, -9, 2.2, 3], ['#f6c3d5', 4, 2.6, 9, 2.8, -1], ['#e78fae', 3.5, 2, 9, 1.8, 4], ['#f3b0c8', 7, 3, 1, 3, 9], ['#ffd2a8', 9, 2.4, 0, 1.8, -9]],
+    },
   },
+  // Full light from two sides would wash the red to coral: under this sky it is taken deeper, and shines more.
+  coat: { colour: '#c60200', gloss: 0.95 },
   night: null,
   // The car's lamps left on from the dark before dawn: their glass lit and a small glow, no beam to speak of.
   dawn: { head: ['#ffdca0', 1.3], tail: ['#ff1a0c', 0.9], halo: 0.5 },

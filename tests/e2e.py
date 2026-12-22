@@ -1517,6 +1517,37 @@ def his_face(pg):
     return brightness(shot(pg), (620, 490, 690, 580))
 
 
+def tail_pool(pg):
+    """How much red the tail lamps lay on the ground, 0 to 255, looked at from straight above behind the car: the frame with their light less the
+    frame without. Gives the most of it just behind the bumper, how much is left three metres behind the lamps or out past the lane (1.8 m to a side),
+    and the steepest step between two places 10 cm apart down the middle."""
+    # A little off straight down: looking straight down, the sway of the body would turn the picture about.
+    high, mid, lean = 14.0, 5.5, 1.5
+    pg.evaluate(f"__pp.probeFalling({{ show: false }}); __pp.cam(0, {high}, {mid + lean}, 0, 0, {mid}, 40); __pp.step(0)")
+    pg.wait_for_timeout(300)
+    on = shot(pg)
+    pg.evaluate("window.__tail = __pp.lamps.lampTail.value.clone(); __pp.lamps.lampTail.value.setRGB(0, 0, 0); __pp.step(0)")
+    pg.wait_for_timeout(300)
+    off = shot(pg)
+    pg.evaluate("__pp.lamps.lampTail.value.copy(window.__tail); __pp.cam(); __pp.probeFalling({}); __pp.step(0)")
+    w, h = on.size
+    focal = (h / 2) / math.tan(math.radians(20))
+
+    def at(x, z):  # where a place on the road, in the body's frame, is in the picture
+        depth = (high * high - lean * (z - mid - lean)) / math.hypot(high, lean)
+        return int(w / 2 + x / depth * focal), int(h / 2 + high * (z - mid) / math.hypot(high, lean) / depth * focal)
+    red = ImageChops.subtract(on.getchannel('R'), off.getchannel('R'))
+    changed = ImageChops.difference(on, off)
+    most = lambda img, box: max((max(c) if isinstance(c, tuple) else c) for c in img.crop(box).getdata())
+    middle = [brightness(red.convert('RGB'), (*at(-0.3, z / 10), at(0.3, z / 10)[0], at(0.3, z / 10)[1] + 3)) for z in range(27, 62)]
+    return {
+        'near': round(most(red, (*at(-0.8, 2.6), *at(0.8, 3.4)))),
+        'far': most(changed, (0, at(0, 2.46 + 3.1)[1], w, h)),
+        'bank': max(most(changed, (0, at(0, 1.0)[1], at(-1.8, 3.5)[0], h)), most(changed, (at(1.8, 3.5)[0], at(0, 1.0)[1], w, h))),
+        'step': round(max(abs(a - b) for a, b in zip(middle, middle[1:])), 1),
+    }
+
+
 def flakes(pg, roof=1.66):
     """The most pixels, over several moments, that falling flakes change in views where the cabin fills the middle of the screen: looking down at her lap and
     at his, with every flake painted loud and drawn large."""
@@ -1564,6 +1595,7 @@ def scene_checks(browser):
             pg.wait_for_timeout(300)
             s['unlit'] = shot(pg)
             pg.evaluate("__pp.lamps.lampBeam.value.copy(window.__beam); __pp.mode('fp'); __pp.step(1)")
+            s['tail'] = tail_pool(pg)
             s['flakes'] = flakes(pg)
             s['through'] = flakes(pg, 0.2)
             pg.evaluate("['lampColour'].forEach((k) => __pp.lamps[k].value.forEach((v) => v.set(0, 0, 0)))")
@@ -1588,6 +1620,8 @@ def scene_checks(browser):
     box = (420, 420, 1020, 760)
     glowing = sum(1 for n, m in zip(w['chase'].crop(box).getdata(), d['chase'].crop(box).getdata()) if n[0] > 225 and n[1] < 110 and n[2] < 90 and m[0] < 180)
     check('T28 behind the car the tail lamps glow', glowing > 600, f'{glowing} pixels')
+    pool = w['tail']
+    check('T28 the red the tail lamps lay on the snow is soft, under the bumper, gone within three metres and not on the bank', 10 <= pool['near'] <= 50 and pool['far'] <= 3 and pool['bank'] <= 3 and pool['step'] <= 6, str(pool))
     check('T28 no flake is ever inside the cabin', w['flakes'] == 0, f"{w['flakes']} pixels")
     check('T28 that check sees flakes let through the roof', w['through'] > 50, f"{w['through']} pixels")
     low = {k: round(v, 1) for k, v in w['words'].items() if v < 3}
