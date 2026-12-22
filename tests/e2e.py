@@ -3575,7 +3575,8 @@ def run(p):
             beside, lost, thinned = beside + len(edge), lost + len(edge & changed), thinned + len(changed - edge)
             if spot == 0:
                 shots[0].save(os.path.join(SHOTS, 't25-toon.png'))
-        check('T25 toon look: the car keeps its outline in front of needles and plants (under 0.5% of it is thinned)', beside > 500 and lost < beside * 0.005, f'{lost} of {beside} pixels of its line')
+        # The two pictures of a still frame are the same to the pixel: 0 at 70 spots of the road, and 8 or more in any six with the line of the surface behind.
+        check('T25 toon look: the car keeps its outline in front of needles and plants (at most 2 pixels of it are thinned)', beside > 500 and lost <= 2, f'{lost} of {beside} pixels of its line')
         check('T25 toon look: the outline is thinned on the needles and plants themselves', thinned > 20000, f'{thinned} pixels')
         check('T25 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
