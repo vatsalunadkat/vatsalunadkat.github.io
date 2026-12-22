@@ -105,9 +105,10 @@ float wetNoise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wetHash(i), wetHash(i + vec2(1.0, 0.0)), f.x), mix(wetHash(i + vec2(0.0, 1.0)), wetHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float glint(vec3 to, vec3 eye, vec2 jog, float rough) {
+float glint(vec3 to, vec3 eye, vec2 jog, float rough, float drawn) { // drawn: how many times longer than the water alone makes it
   vec3 h = normalize(to) + eye;
   vec2 s = h.xz / h.y + jog;
+  s.y /= drawn;
   return exp(-dot(s, s) / (rough * rough)) * smoothstep(0.0, 0.2, to.y);
 }
 vec3 wetShine(vec3 p) {
@@ -127,12 +128,13 @@ vec3 wetShine(vec3 p) {
   float k = floor((hit - streetAt.w) / streetAt.z + 0.5);
   for (int i = -1; i <= 1; i++) {
     vec3 to = vec3(streetAt.x - p.x, streetAt.y, streetAt.w + (k + float(i)) * streetAt.z - p.z);
-    sum += streetColour * 1.5 * glint(to, eye, jog, rough) * mix(0.55, 1.5, pool) * exp(-length(to) / 130.0);
+    sum += streetColour * 1.5 * glint(to, eye, jog, rough, 1.0) * mix(0.55, 1.5, pool) * exp(-length(to) / 130.0);
   }
   if (p.z > lampCar.z + 1.5) {
     for (int i = -1; i <= 1; i += 2) {
       vec3 to = lampCar + vec3(0.56 * float(i) - ${TAIL_Z.toFixed(2)} * lampTurn.x, ${TAIL_Y.toFixed(2)}, ${TAIL_Z.toFixed(2)}) - p;
-      sum += vec3(8.0, 0.2, 0.08) * glint(to, eye, jog, rough * 1.5) * mix(0.6, 1.3, pool);
+      // Seen from close above, the still water would mirror them below the picture's edge: rough asphalt draws them out up to the bumper.
+      sum += vec3(8.0, 0.2, 0.08) * glint(to, eye, jog, rough * 1.5, 7.0) * mix(0.6, 1.3, pool);
     }
   }
   return sum * face;

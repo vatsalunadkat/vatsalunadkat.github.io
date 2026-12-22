@@ -532,7 +532,7 @@ function plantForest(scene, start, from, species) {
       let clear = Math.max(d, wide + 0.1);
       const turn = rand() * Math.PI * 2, tall = 0.85 + rand() * 0.3;
       const light = 0.84 + rand() * 0.36, warm = rand() - 0.5;
-      if (species.keep) clear = species.keep(side, clear, chunk.index * CHUNK + z - BEHIND, wide * 0.7, wide + 0.1, true);
+      if (species.keep) clear = species.keep(side, clear, chunk.index * CHUNK + z - BEHIND, wide, wide + 0.1, true);
       if (clear === null) return;
       dummy.position.set(ROAD_X + side * (edge + clear), -0.01, -z);
       dummy.rotation.set(0, turn, 0);

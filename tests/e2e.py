@@ -290,10 +290,10 @@ def bright_patches(png, floor=150, wide=25):
     return runs
 
 
-def red_pixels(png, box):
+def red_pixels(png, box, least=180):
     """How many pixels of a crop are plain red (the pointer on a knob)."""
     raw = Image.open(io.BytesIO(png)).convert('RGB').crop(box).tobytes()
-    return sum(1 for i in range(0, len(raw), 3) if raw[i] >= 180 and raw[i + 1] <= 80 and raw[i + 2] <= 80)
+    return sum(1 for i in range(0, len(raw), 3) if raw[i] >= least and raw[i + 1] <= min(80, raw[i] * 0.45) and raw[i + 2] <= min(80, raw[i] * 0.45))
 
 
 def colours(png, box=None):
@@ -1711,11 +1711,29 @@ def moor_looks(pg):
         streak.append(sum(v > 195 for v in im.convert('L').crop((690, 340, 780, 440)).getdata()))
         # The road beside that streak without the car's own beam, at its brightest as one lamp's pool of light goes by.
         pg.evaluate('window.__beam = __pp.lamps.lampBeam.value.clone(); __pp.lamps.lampBeam.value.setRGB(0, 0, 0)')
-        pools = []
+        pools, verge, paint = [], [], []
         for _ in range(10):
             pg.evaluate(f'__pp.skip({36 / 22 / 10}); __pp.step(0); __pp.probeFalling({{ show: false }})')
             pg.wait_for_timeout(120)
-            pools.append(brightness(shot(pg), (590, 370, 680, 430)))
+            im = shot(pg)
+            pools.append(brightness(im, (590, 370, 680, 430)))
+            verge.append(brightness(im, (980, 420, 1200, 520)))
+            paint.append(brightness(im, (600, 600, 840, 645)))
+        # What the rain adds to the air under the lamps, and behind the wheels against the open road beside.
+        added = []
+        for _ in range(4):
+            pg.evaluate('__pp.skip(0.21); __pp.step(0); __pp.probeFalling({ show: false })')
+            pg.wait_for_timeout(120)
+            dry = shot(pg)
+            pg.evaluate('__pp.probeFalling({})')
+            pg.wait_for_timeout(120)
+            wet = shot(pg)
+            added.append([sum(ImageChops.difference(dry.convert('L').crop(b), wet.convert('L').crop(b)).getdata()) for b in ((600, 100, 900, 300), (500, 760, 940, 890), (30, 760, 470, 890))])
+        out.setdefault('verge', []).append(max(verge))
+        out.setdefault('paint', []).append(max(paint))
+        out.setdefault('rain', []).append([sum(v) for v in zip(*added)])
+        # The tail lights mirrored in the wet behind the car.
+        out.setdefault('tail', []).append(sum(r > 70 and r > g * 3 and r > b * 3 for r, g, b in dry.convert('RGB').crop((500, 790, 940, 900)).getdata()))
         road.append(max(pools))
         pg.evaluate('__pp.lamps.lampBeam.value.copy(window.__beam)')
     out['road'] = road
@@ -1831,6 +1849,10 @@ def scene_checks(browser):
     check('T28 no rain is ever inside the cabin, and that check sees it let through the roof', m['flakes'] == 0 and m['through'] > 50, f"{m['flakes']} and {m['through']} pixels")
     check('T28 the wet road mirrors the street lamps in a streak, gone with the lamps', m['streak'][0] > 150 and m['streak'][1] == 0, f"{m['streak']} pixels")
     check('T28 the wipers clear the drops off the windscreen', sorted(a for a, _ in m['beads'])[7] < sorted(b for _, b in m['beads'])[7] * 0.5, f"{m['beads']}")
+    check('T28 the street lamps light the heather beside the road and the car\'s paint', m['verge'][0] > m['verge'][1] * 1.5 and m['paint'][0] > m['paint'][1] * 1.5, f"heather {m['verge']}, paint {m['paint']}")
+    check('T28 the rain is lit under a lamp', m['rain'][0][0] > m['rain'][1][0] * 1.8, f"{m['rain'][0][0]} lit, {m['rain'][1][0]} with the lamps out")
+    check('T28 spray stands behind the wheels', all(r[1] > r[2] * 1.3 for r in m['rain']), str(m['rain']))
+    check('T28 the wet road mirrors the tail lights', min(m['tail']) > 1500, f"{m['tail']} pixels")
     check('T28 the street lamps light the road', m['road'][0] > m['road'][1] + 12 and m['road'][0] > m['road'][1] * 1.4, f"{m['road'][0]:.0f} lit, {m['road'][1]:.0f} with the lamps out")
     check('T28 their light sweeps through the cabin as each goes by', max(m['sweep']) - min(m['sweep']) > 4 and m['still'] < 1, f"lap {min(m['sweep']):.1f} to {max(m['sweep']):.1f}; {m['still']:.1f} with the lamps out")
     check('T28 the wipers go all the way up and back', min(m['turns']) < 0.1 and max(m['turns']) > 1.35, f"{min(m['turns']):.2f} to {max(m['turns']):.2f} radians")
@@ -3045,7 +3067,7 @@ def run(p):
         pg.evaluate('__pp.forest(false); __pp.step(1/60)')
         pg.wait_for_timeout(200)
         row = pg.screenshot()
-        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
+        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700), 90)
         pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
         pg.evaluate('__pp.forest(true)')
         # The round vent that stood at the end of her side of the dash is gone (the owner: "you can skip the circular air vent").
@@ -3065,7 +3087,7 @@ def run(p):
         check('T14 no round vent shows in the open glove box (the pocket is plain dark: no pixel above 80 of 255)', pocket < 80, f'brightest {pocket}')
         check('T14 no round vent stands on the open face beside the lid (it is plain dark: no pixel above 80 of 255)', beside < 80, f'brightest {beside}')
         check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
-        check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
+        check('T14 and a knob with a red pointer at the end of it', red >= 800, f'{red} red pixels')
         check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 

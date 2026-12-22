@@ -355,6 +355,8 @@ async function run(renderer) {
     veil.classList.add('on');
     try {
       await pause(VEIL_IN);
+      // A busy computer starts the veil's fade late, so the clock alone does not say that it is shut; half a second more is the most it gets.
+      for (let i = 0; i < 25 && Number(getComputedStyle(veil).opacity) < 1; i++) await pause(20);
       while (rebuilding) await pause(50);
       hidden = true;
       try {

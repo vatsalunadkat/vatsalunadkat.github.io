@@ -164,7 +164,7 @@ function planted(def, trees, metres) {
       o.getMatrixAt(i, own);
       own.premultiply(o.matrixWorld);
       const box = o.geometry.boundingBox.clone().applyMatrix4(own);
-      if (box.min.x < ROAD_X + 16 && box.max.x > ROAD_X - 16) stands.push({ band: o.userData.band, box, at: () => points(o.geometry, own) });
+      if (box.min.x < ROAD_X + 16 && box.max.x > ROAD_X - 16) stands.push({ band: o.userData.band, kind: o.userData.kind, turn: Math.atan2(-own.elements[2], own.elements[0]), box, at: () => points(o.geometry, own) });
     }
   });
   // The foot of each thing, below a metre: one box for each side of the road.
@@ -196,31 +196,33 @@ const through = ({ stands, feet }, band) => {
   return hits;
 };
 for (const [name, def] of [['sakura', SAKURA], ['moor', MOOR]]) {
-  test(`${name}: no tree, mound or stone grows through what stands along the road`, () => {
+  test(`${name}: no tree, mound, stone or low plant grows through what stands along the road`, () => {
     for (const metres of [0, 1337]) {
       const seen = planted(def, def.trees, metres);
       assert.ok(seen.feet.length > 20 && seen.stands.length > 200, `${seen.feet.length} feet, ${seen.stands.length} plants`);
-      assert.equal(through(seen, 'near'), 0);
+      for (const band of ['near', 'floor']) assert.equal(through(seen, band), 0, band);
     }
-    assert.ok(through(planted(def, { ...def.trees, keep: undefined }, 0), 'near') > 0, 'the check sees them when nothing keeps them out');
+    const free = planted(def, { ...def.trees, keep: undefined }, 0);
+    for (const band of ['near', 'floor']) assert.ok(through(free, band) > 0, `the check sees them when nothing keeps them out: ${band}`);
   });
 }
 test('no limb or blossom of a cherry tree reaches through a gate', () => {
-  const hits = (trees) => {
-    const { stands, found } = planted(SAKURA, trees, 700);
+  const hits = (trees, metres) => {
+    const { stands, found } = planted(SAKURA, trees, metres);
     const gate = found.find((m) => (m.geometry.computeBoundingBox(), m.geometry.boundingBox.max.y > 6.5 && m.geometry.boundingBox.max.x > 5));
     const m = new THREE.Matrix4();
     const at = Array.from({ length: gate.count }, (_, i) => (gate.getMatrixAt(i, m), m.premultiply(gate.matrixWorld), m.elements[14]));
     return stands.filter((t) => t.band === 'near' && at.some((z) => z > t.box.min.z - 1 && z < t.box.max.z + 1) && t.at().some((v) => v.y < 7.3 && Math.abs(v.x - ROAD_X) < EDGE + 2 && at.some((z) => Math.abs(v.z - z) < 0.35))).length;
   };
-  assert.equal(hits(SAKURA.trees), 0);
-  assert.ok(hits({ ...SAKURA.trees, keep: undefined }) > 0, 'the check sees them when nothing keeps them out');
+  for (const metres of [0, 700, 2100, 4300]) assert.equal(hits(SAKURA.trees, metres), 0, `${metres} m`);
+  assert.ok(hits({ ...SAKURA.trees, keep: undefined }, 700) > 0, 'the check sees them when nothing keeps them out');
 });
 test('the heather and stones of the moor stay off the gravel, and all its thorns lean one way', () => {
   const { stands } = planted(MOOR, MOOR.trees, 0);
   for (const t of stands) if (t.box.min.x < ROAD_X + EDGE && t.box.max.x > ROAD_X - EDGE) for (const v of t.at()) if (v.y < 0.8) assert.ok(Math.abs(v.x - ROAD_X) > EDGE, `${v.x}`);
-  const turns = Array.from({ length: 20 }, (_, i) => MOOR.trees.face(i % 2 ? 1 : -1, 5, i / 20, 2));
-  assert.ok(Math.max(...turns) - Math.min(...turns) < 1, `${turns}`);
+  const turns = (kind) => stands.filter((t) => t.kind === kind).map((t) => t.turn);
+  assert.ok(turns('young').length > 5 && turns('young').every((a) => Math.abs(a) < 0.5), `${turns('young')}`);
+  assert.ok(turns('tall').some((a) => Math.abs(a) > 2), 'the mounds are turned every way');
 });
 
 process.exit(failed ? 1 : 0);
