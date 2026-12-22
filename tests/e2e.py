@@ -392,7 +392,7 @@ def ask_driver(pg, w, h):
 
 
 # Every frame: the camera in use (where it is, which way it looks, its lens) and the frame's time.
-REC = "(() => { window.__rec = []; const f = (t) => { window.__rec.push({ ...__pp.view(), t }); window.__raf = requestAnimationFrame(f); }; window.__raf = requestAnimationFrame(f); })()"
+REC = "(() => { window.__rec = []; const f = (t) => { window.__rec.push({ ...__pp.view(), shown: __pp.page().shown, t }); window.__raf = requestAnimationFrame(f); }; window.__raf = requestAnimationFrame(f); })()"
 # The next press, click or key is followed by eight frames that each take 150 ms: a slow start to the movement it asks for.
 SLOW = """(() => {
   const slow = (n) => { const t = performance.now(); while (performance.now() - t < 150); if (n > 1) requestAnimationFrame(() => slow(n - 1)); };
@@ -2774,6 +2774,9 @@ def run(p):
                     check(f'{tag} {said_as}', ok and (name != 'click' or pg.evaluate('__pp.page().shown')), said)
                     if not slow:
                         peaks[reduced, name] = peak(rec)
+                    if name == 'click':
+                        up = next((v['fov'] for v in rec if v['shown']), None)  # the lens (70 at the start, 48 at the end) when the page came up
+                        check(f'{tag} and his page comes up only when the view is nearly there', not rec[0]['shown'] and up is not None and up < 52, f'lens {up} when it came up')
 
                 aim_driver(pg)
                 moves('click', lambda: press(pg), -22, 'a click on the driver zooms in smoothly to his face')
