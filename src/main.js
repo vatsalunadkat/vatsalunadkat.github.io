@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 // The shader patches go first, before any material can compile.
 import { patchShadowFade, patchRadialFog, buildWorld, SPEED } from './world.js';
-import { buildForest } from './pines.js';
+import { buildForest, PINES } from './pines.js';
 import { drawnTriangles } from './foliage.js';
 import { buildCar } from './car.js';
 import { buildDrive } from './drive.js';
@@ -86,7 +86,8 @@ async function run(renderer) {
   await loading.step('Laying the road', 0.04);
   let world = buildWorld(scene, SCENES[sceneName].world);
   await loading.step('Planting the forest', 0.15);
-  let forest = buildForest(scene);
+  const treesOf = (name) => SCENES[name].trees ?? PINES; // what a scene's forest is planted with
+  let forest = buildForest(scene, undefined, undefined, treesOf(sceneName));
   await loading.step('Building the car', 0.17);
   const car = buildCar(env, gloss);
   scene.add(car.root);
@@ -303,7 +304,8 @@ async function run(renderer) {
   }
   function sizeShadows() {
     const { shadow } = world.sun;
-    shadow.mapSize.set(shadowMap, shadowMap);
+    const size = Math.min(shadowMap, world.shadowMost); // a scene may ask for softer, cheaper shadows
+    shadow.mapSize.set(size, size);
     shadow.map?.dispose();
     shadow.map = null; // made again at the new size by the next frame
   }
@@ -332,6 +334,12 @@ async function run(renderer) {
       world = buildWorld(scene, def.world);
       world.scroll(metres, 0);
       sizeShadows();
+      // A scene with other trees has the forest planted anew, its chunks standing where the old one's did.
+      if (forest.species !== treesOf(to).id) {
+        const next = buildForest(scene, undefined, forest.state(), treesOf(to));
+        forest.dispose();
+        forest = next;
+      }
       wear = dresser.dress(def, world, forest);
       sharpen();
       globalThis.__ppPaint?.(to);
@@ -387,7 +395,7 @@ async function run(renderer) {
     setForest(kind);
     const holder = new THREE.Group();
     const at = metres;
-    const next = buildForest(holder, undefined, forest.state());
+    const next = buildForest(holder, undefined, forest.state(), treesOf(sceneName));
     wear.replanted(next);
     await compiled(holder);
     planted = newestProgram();
@@ -477,7 +485,7 @@ async function run(renderer) {
       return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
     },
     probeFalling: (o) => { wear.falling?.probe(o); render(); },
-    dress: () => ({ dials: interior.lamps.dial.emissiveIntensity, head: car.lamps.head.emissive.getHexString(), tail: car.lamps.tail.emissive.getHexString(), fog: scene.fog.color.getHexString(), page: getComputedStyle(document.body).backgroundColor, theme: document.querySelector('meta[name=theme-color]')?.content ?? null, falling: wear.falling?.count() ?? 0, veil: $('veil').classList.contains('on') }),
+    dress: () => ({ dials: interior.lamps.dial.emissiveIntensity, head: car.lamps.head.emissive.getHexString(), tail: car.lamps.tail.emissive.getHexString(), fog: scene.fog.color.getHexString(), page: getComputedStyle(document.body).backgroundColor, theme: document.querySelector('meta[name=theme-color]')?.content ?? null, falling: wear.falling?.count() ?? 0, litter: car.body.getObjectByName('litter')?.count ?? 0, trees: forest.species, frost: ['windscreen', 'glassR', 'roofGlass'].filter((n) => scene.getObjectByName(`frost-${n}`)).length, veil: $('veil').classList.contains('on') }),
     look: (y, p) => look.look(y, p),
     mode: (m) => look.setMode(m),
     windowTo: (v) => look.windowTo(v),
@@ -521,9 +529,35 @@ async function run(renderer) {
     // The words stitched under the passenger's sun visor, seen by the camera in use: their four corners on the screen (CSS px: top left, top right, bottom left,
     // bottom right of the text as it reads), whether the eye is on the side they face, how far down the visor is, and, in the visor's own space (m), the box the
     // words fill and the box of the visor's cloth.
+    // The words on the glove box lid (at a desk), by the camera in use: their four corners on the screen (CSS px: top left, top right, bottom left, bottom right),
+    // whether the eye is on the side they face, how far open the lid is, and, on the shut lid's face (m: x across, y up it, z out of it), the box they fill, the
+    // lid's own and the foot of its handle.
+    escWords: () => {
+      const e = interior.esc;
+      if (!e) return null;
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const m = e.label;
+      const { width: w, height: h } = m.geometry.parameters;
+      const local = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sy]) => new THREE.Vector3(sx * w / 2, sy * h / 2, 0));
+      const corners = local.map((p) => {
+        const q = m.localToWorld(p.clone()).project(cam);
+        return [Math.round((q.x + 1) / 2 * innerWidth), Math.round((1 - q.y) / 2 * innerHeight)];
+      });
+      const at = m.getWorldPosition(new THREE.Vector3());
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(m.matrixWorld);
+      const shut = local.map((p) => e.face(p.clone().applyQuaternion(m.quaternion).add(m.position).add(interior.glove.position))); // as it lies with the lid shut
+      const span = (f) => [0, 1, 2].map((i) => r4(f(...shut.map((p) => p[i]))));
+      return {
+        corners, facing: normal.dot(cam.getWorldPosition(new THREE.Vector3()).sub(at)) > 0, open: r2(look.gloveOpen()),
+        words: { min: span(Math.min), max: span(Math.max) }, lid: e.lid, handle: e.handle,
+      };
+    },
     visorLabel: () => {
       const cam = debugCam || look.camera();
       const m = interior.visorLabel;
+      if (!m) return null;
       car.body.updateWorldMatrix(true, true);
       cam.updateMatrixWorld(true);
       const { width: w, height: h } = m.geometry.parameters;

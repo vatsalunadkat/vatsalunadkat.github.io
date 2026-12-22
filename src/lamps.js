@@ -26,6 +26,7 @@ export const uniforms = {
   lampRange: { value: Array(LAMPS).fill(1) },
   lampCone: { value: Array(LAMPS).fill(-1) }, // the cosine of each lamp's half angle (-1: all round)
   lampSnow: { value: 0 }, // how much snow lies on the car
+  lampTrees: { value: 1 }, // how much more of the headlights the forest catches
 };
 
 // The car has moved: its place, heading and nose-up pitch.
@@ -62,10 +63,11 @@ float beamAt(vec3 q) {
   return spread * reach * max(under, spill);
 }
 float tailAt(vec3 q) {
-  vec3 d = vec3(max(abs(q.x) - 0.56, 0.0), q.y - ${TAIL_Y.toFixed(2)}, q.z - ${(TAIL_Z + 0.05).toFixed(2)});
+  // A small soft pool close behind, reaching in under the tail, gone a metre and a half out.
+  vec3 d = vec3(max(abs(q.x) - 0.56, 0.0), (q.y - ${TAIL_Y.toFixed(2)}) * 0.45, q.z - ${(TAIL_Z - 0.3).toFixed(2)});
   float far2 = dot(d, d);
-  if (far2 > 50.0) return 0.0;
-  return smoothstep(-0.25, 0.25, d.z) / (1.0 + far2 * 2.4);
+  if (far2 > 3.6) return 0.0;
+  return smoothstep(-0.45, 0.15, d.z) * (1.0 - smoothstep(0.5, 3.6, far2)) / (1.0 + far2 * 1.4);
 }`;
 
 const WORLD = /* glsl */ `
@@ -126,12 +128,19 @@ float lampNoise(vec2 p) {
   return mix(mix(lampHash(i), lampHash(i + vec2(1.0, 0.0)), f.x), mix(lampHash(i + vec2(0.0, 1.0)), lampHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 float dustAt(vec3 q, float up) {
-  float where = max(smoothstep(1.68, 1.95, q.z), max((1.0 - smoothstep(-0.62, -0.56, q.z)) * smoothstep(-0.95, -0.72, q.z), 0.7 * smoothstep(1.335, 1.345, q.y)));
+  float n = lampNoise(q.xz * 5.0) * 0.7 + lampNoise(q.xz * 19.0) * 0.3;
+  // The tail behind the louvres, the foot of the windscreen, and a thinner fall on the roof.
+  float tail = smoothstep(-0.015, 0.015, q.z - 1.9 - (n - 0.5) * 0.3);
+  float cowl = (1.0 - smoothstep(-0.63, -0.57, q.z)) * smoothstep(-0.015, 0.015, q.z + 0.82 - (n - 0.5) * 0.24);
+  float roof = smoothstep(1.335, 1.345, q.y) * smoothstep(0.55, 0.6, n);
+  float where = max(tail, max(cowl, roof));
   if (where <= 0.0 || q.y < 0.78) return 0.0;
-  // A thin, soft layer, thicker here and thinner there: hard-edged patches would read as flaking paint.
-  float depth = 0.72 + 0.55 * (lampNoise(q.xz * 3.5) - 0.5) + 0.25 * (lampNoise(q.xz * 40.0) - 0.5);
-  return lampSnow * clamp(where * depth, 0.0, 0.9) * smoothstep(0.8, 0.97, up);
+  return lampSnow * where * smoothstep(0.86, 0.93, up + (n - 0.5) * 0.06);
 }`;
+
+// The forest hands its two night values, the snow lying (x) and the lamps' light (y), from corner to pixel in one varying:
+// every varying costs, the forest being drawn over itself many times.
+export const FOREST_VARYING = '#ifndef PP_FOREST\n#define PP_FOREST\nvarying vec2 vForest;\n#endif\n';
 
 // Give `material` the lamps of `kind` ('world' or 'cabin'; `dust` lays snow on it too). Returns the function that takes
 // them away again; a material that is thrown away with its scene needs no such thing.
@@ -143,14 +152,14 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
     before.call(material, shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     if (kind === 'far') { // the forest: worked out at its corners, since it is drawn over itself many times
-      shader.vertexShader = `varying float vLamp;\n${WORLD}\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+      shader.vertexShader = `${FOREST_VARYING}uniform float lampTrees;\n${WORLD}\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
   {
     vec4 at = vec4(transformed, 1.0);
     #ifdef USE_INSTANCING
       at = instanceMatrix * at;
     #endif
     vec3 p = (modelMatrix * at).xyz;
-    vLamp = 0.0;
+    vForest.y = 0.0;
     // Only what is ahead of the car and near the road, or close behind it: the rest of the forest is out of reach.
     vec3 off = p - lampCar;
     if (off.z < 8.0 && off.z > -45.0 && abs(off.x) < 13.0) {
@@ -159,11 +168,11 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
         n = mat3(instanceMatrix) * n;
       #endif
       // Fading out toward where it is no longer worked out, so that no tree changes all at once.
-      vLamp = dot(lampLight(p, normalize(n)), lampBeam) / max(dot(lampBeam, lampBeam), 1e-4) * smoothstep(-45.0, -32.0, off.z) * (1.0 - smoothstep(9.0, 13.0, abs(off.x)));
+      vForest.y = dot(lampLight(p, normalize(n)), lampBeam) / max(dot(lampBeam, lampBeam), 1e-4) * lampTrees * smoothstep(-45.0, -32.0, off.z) * (1.0 - smoothstep(9.0, 13.0, abs(off.x)));
     }
   }`);
-      shader.fragmentShader = `uniform vec3 lampBeam;\nvarying float vLamp;\n${shader.fragmentShader}`.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-  reflectedLight.directDiffuse += diffuseColor.rgb * lampBeam * vLamp;`);
+      shader.fragmentShader = `uniform vec3 lampBeam;\n${FOREST_VARYING}${shader.fragmentShader}`.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+  reflectedLight.directDiffuse += diffuseColor.rgb * lampBeam * vForest.y;`);
       return;
     }
     shader.vertexShader = `varying vec3 vLampAt;\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
@@ -176,15 +185,24 @@ export function lit(material, kind = 'world', dust = false, shade = 1) {
   }`);
     let frag = `varying vec3 vLampAt;\n${kind === 'world' ? WORLD : CABIN}\n${dust ? DUST : ''}\n${shader.fragmentShader}`;
     frag = frag.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-  ${kind === 'world' ? REACHED : ''}
+  ${kind === 'world' ? `{
+    float red = tailAt(inCar(vLampAt)) * step(0.001, lampTail.r);
+    reflectedLight.directDiffuse *= 1.0 - 0.85 * red;
+    reflectedLight.indirectDiffuse *= 1.0 - 0.85 * red;
+  }
+  ${REACHED}` : ''}
   reflectedLight.directDiffuse += diffuseColor.rgb * lampLight(vLampAt, normalize((vec4(normal, 0.0) * viewMatrix).xyz));`);
     if (dust) {
       frag = frag.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   {
     float dusted = dustAt(inCar(vLampAt), inverseTransformDirection(normal, viewMatrix).y);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.83, 0.92), dusted);
+    float grain = 0.9 + 0.2 * lampNoise(inCar(vLampAt).xz * 90.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.66, 0.78) * grain, dusted);
     totalEmissiveRadiance *= 1.0 - dusted;
+    lampMatt = dusted;
   }`);
+      // Snow gives no shine: none of the paint's reflections or highlights through it.
+      frag = `float lampMatt = 0.0;\n${frag}`.replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight, reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance, lampMatt);\n#include <opaque_fragment>');
     }
     // A shell that glows of itself by day (the cabin's lining) keeps only this much of it.
     if (shade !== 1) frag = frag.replace('#include <lights_fragment_begin>', `totalEmissiveRadiance *= ${shade.toFixed(3)};\n#include <lights_fragment_begin>`);

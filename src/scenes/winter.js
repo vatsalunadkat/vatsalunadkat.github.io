@@ -7,9 +7,10 @@ import { wrapped } from '../tile.js';
 import { ROAD_X, ROAD_W } from '../world.js';
 import { uniforms as lamps, CAR_FRAME, BEAM } from '../lamps.js';
 
-const HORIZON = '#1d2f5a';
-const MID = '#132248';
-const ZENITH = '#060b20';
+const HORIZON = '#1b2740';
+const MID = '#121d37';
+const ZENITH = '#060b1c';
+const DEPTH = '#0b101b'; // what the far of the forest falls off to
 
 // ---- The sky: a deep blue gradient, the moon's glow round it and a slow, faint northern light, in one dome.
 const SKY_VERT = /* glsl */ `
@@ -44,8 +45,9 @@ void main() {
     float fold = az * 3.0 + noise(vec2(az * 2.0, time * 0.02)) * 2.6;
     float foot = 0.13 + 0.07 * sin(fold * 1.3 + time * 0.03) + 0.04 * noise(vec2(fold * 2.0, time * 0.025));
     float up = h - foot;
-    float curtain = smoothstep(-0.015, 0.025, up) * exp(-max(up, 0.0) * 7.5);
-    float rays = 0.45 + 0.55 * noise(vec2(fold * 14.0, time * 0.05)) * (0.6 + 0.8 * noise(vec2(fold * 5.0, time * 0.04)));
+    float curtain = smoothstep(-0.04, 0.09, up) * exp(-max(up, 0.0) * 8.5);
+    float band = noise(vec2(fold * 9.0, time * 0.05));
+    float rays = 0.16 + 1.5 * band * band * (0.5 + noise(vec2(fold * 23.0, time * 0.04)));
     float where = smoothstep(-0.5, 0.15, az) * (1.0 - smoothstep(0.9, 1.9, az)) * (0.35 + 0.65 * noise(vec2(fold * 0.8, 3.0 + time * 0.015)));
     vec3 green = mix(vec3(0.015, 0.2, 0.1), vec3(0.07, 0.03, 0.11), smoothstep(0.03, 0.26, up));
     c += green * curtain * rays * where;
@@ -368,12 +370,12 @@ export const WINTER = {
   id: 'winter',
   // What src/world.js builds with: see there for what a scene that says nothing gets.
   world: {
-    fog: { color: HORIZON, near: 55, far: 500 },
+    fog: { color: DEPTH, near: 26, far: 320 },
     sky,
-    sun: { color: '#a9c4ff', intensity: 1.55, elevation: 24, azimuth: 7, disc: { radius: 19, color: '#ffffff', map: moonTexture } },
-    hemi: { sky: '#6783cc', ground: '#2a3450', intensity: 1.35 },
-    hills: '#22365f',
-    wall: '#101e34',
+    sun: { color: '#bccbe8', intensity: 1.85, elevation: 24, azimuth: 7, shadowMap: 2048, disc: { radius: 19, color: '#ffffff', map: moonTexture } },
+    hemi: { sky: '#66789e', ground: '#1f2430', intensity: 1.15 },
+    hills: '#1a2640',
+    wall: '#090d16',
     clouds: 0,
     paint: {
       road: roadSnow,
@@ -393,29 +395,35 @@ export const WINTER = {
   // much of its daytime shade the shell's lining keeps.
   night: {
     beam: [1.0, 0.79, 0.52, 2.5],
-    tail: [1.0, 0.05, 0.008, 1.05],
+    tail: [1.0, 0.025, 0.004, 0.85],
+    trees: 2.6, // how much more of the headlights the boughs and trunks beside the road catch than their angle gives
+    mirrors: 1.7, // the door and rear mirrors show a dark road: lifted a little
     cabin: [
       // the passenger's reading lamp over her door, on her lap, the glove box and the console
-      [[0.5, 1.26, 0.42], [-0.15, -0.75, -0.64], 1.35, [1.0, 0.76, 0.5], 0.5, 58],
+      [[0.5, 1.26, 0.42], [-0.15, -0.75, -0.64], 1.35, [1.0, 0.76, 0.5], 0.62, 58],
       // what the instruments throw back on the driver's face and hands
       [[-0.3, 0.9, -0.1], [-0.15, 0.45, 0.88], 1.05, [1.0, 0.74, 0.5], 0.62, 75],
       // a dim amber lamp low under the dash, for the pedals and the console's switches
-      [[0.04, 0.66, -0.06], [0.0, -0.6, 0.3], 0.75, [1.0, 0.6, 0.3], 0.3, 180],
+      [[0.16, 0.66, -0.08], [0.0, -0.6, 0.3], 1.1, [1.0, 0.62, 0.32], 0.46, 180],
       // a faint light under the roof behind them, on the shelf and the books
       [[0.02, 1.24, 0.5], [0.0, -0.8, 0.5], 1.0, [0.72, 0.8, 1.0], 0.2, 180],
     ],
-    lining: 0.16,
+    lining: 0.2,
     dials: 1.15,
     needle: '#d8420c',
   },
-  snow: { colour: '#c3cfe8', frost: '#7f92c4' },
+  // `shade` and `keep`: how much of its light and of its green a needle keeps under the night. `dry`: the colour of what
+  // stands out of the snow on the ground, last summer's grass, with snow on its tips.
+  snow: { colour: '#c6d0e2', frost: '#4f5c7c', shade: 0.42, keep: 0.3, dry: '#b09258' },
   falling: {
-    speed: 80 / 3.6, fall: 1.15, drift: 0.32, shutter: 0.005, tint: '#8c9cc4', beamGlow: 1.15,
+    speed: 80 / 3.6, fall: 1.15, drift: 0.32, shutter: 0.0035, tint: '#a2adc8', beamGlow: 1.15,
     layers: [
       // near the car: what streams past the windows
-      { count: 1300, box: [-7, 7, 0, 5.5, -13, 9], size: 0.017, opacity: 0.9 },
+      { count: 800, box: [-7, 7, 0, 5.5, -13, 9], size: 0.017, opacity: 0.85 },
+      // the middle of it: what makes it read as steady snowfall from every window
+      { count: 4200, box: [-13, 13, 0, 8, -28, 14], size: 0.023, opacity: 1 },
       // further out: the depth of it, down the road and into the trees
-      { count: 4200, box: [-24, 24, 0, 13, -55, 22], size: 0.032, opacity: 0.68 },
+      { count: 6000, box: [-24, 24, 0, 13, -55, 22], size: 0.034, opacity: 0.8 },
     ],
     wake: { count: 420, size: 0.022, opacity: 0.55 },
   },

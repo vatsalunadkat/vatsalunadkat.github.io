@@ -112,7 +112,7 @@ export const PAD = 2; // drawn further off
 // The near parts of one shape, gathered corner by corner.
 export const fineParts = () => ({ pos: [], col: [], nor: [], morph: [], side: [], index: [] });
 
-function corner(f, p, colour, normal, root, side = null) {
+export function corner(f, p, colour, normal, root, side = null) {
   f.pos.push(p.x, p.y, p.z);
   f.col.push(colour.r, colour.g, colour.b);
   f.nor.push(normal.x, normal.y, normal.z);

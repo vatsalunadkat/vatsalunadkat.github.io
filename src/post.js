@@ -85,6 +85,9 @@ const int R = 6;
 const float STEP = 2.0; // samples every other pixel, so the strokes are about 12 pixels across
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
+  vec4 here = texture2D(tDiffuse, vUv);
+  // The words for her are left as they are printed (src/interior.js marks them).
+  if (here.a < 0.5) { gl_FragColor = vec4(here.rgb, 1.0); return; }
   vec3 mean[4];
   vec3 sq[4];
   for (int k = 0; k < 4; k++) { mean[k] = vec3(0.0); sq[k] = vec3(0.0); }

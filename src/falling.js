@@ -18,6 +18,7 @@ uniform float shutter;
 uniform float fall;
 uniform float drift;
 uniform float sizeBy;
+uniform float loud;
 uniform float opacity;
 uniform vec3 lo;
 uniform vec3 size3;
@@ -27,7 +28,9 @@ uniform vec3 lampTail;
 uniform float beamGlow;
 uniform vec2 res;
 uniform bool wake;
+uniform bool petals;
 uniform float roofAt;
+varying vec2 vPetal;
 varying vec2 vAt;
 varying vec2 vShape;
 varying vec3 vColour;
@@ -71,26 +74,44 @@ void main() {
   vec2 a = now.xy / now.w * half_;
   vec2 b = then.w > 0.12 ? then.xy / then.w * half_ : a;
   vec2 along = a - b;
-  float len = min(length(along), res.y * 0.05);
+  float len = min(length(along), res.y * 0.04);
   vec2 dir = len > 0.01 ? normalize(along) : vec2(0.0, 1.0);
   vec2 across = vec2(dir.y, -dir.x);
   float radius = sizeBy * (0.5 + vary.x * vary.x * 1.1) * abs(projectionMatrix[1][1]) * half_.y / now.w;
   float least = res.y * 0.0012;
   // Smaller than a pixel it would twinkle: it is drawn a pixel wide and fainter instead.
   float faint = min(1.0, radius / least);
-  radius = clamp(radius, least, res.y * 0.016);
-  // A flake drawn out further than this reads as rain.
-  len = min(len, radius * 2.4);
+  radius = clamp(radius, least, res.y * 0.011 * loud);
+  // One about to brush the lens fades away; painted loud for a test it is seen wherever it is.
+  float near = loud > 1.0 ? 1.0 : smoothstep(0.35, 1.6, dist);
+  // A flake drawn out further than this reads as rain; across the view (a side window) it may be a little longer.
+  len = min(len, radius * (1.0 + 1.6 * abs(dir.x)));
   vec2 corner = position.xy;
   vec2 offset = across * corner.x * radius + dir * corner.y * (radius + len * 0.5);
   gl_Position = vec4(((a - dir * len * 0.5 + offset) / half_) * now.w, now.z, now.w);
   vAt = vec2(corner.x * radius, corner.y * (radius + len * 0.5));
   vShape = vec2(radius, len * 0.5);
+  if (petals) {
+    // A petal turns in the plane of the screen and tumbles, so it shows its face, then its edge. Its own shape, not a streak.
+    float turn = phase + time * (0.7 + vary.x * 1.8) * (seed.x < 0.5 ? -1.0 : 1.0);
+    float flip = 0.28 + 0.72 * abs(cos(time * (1.6 + vary.y * 2.6) + phase * 3.0));
+    float c = cos(turn), s = sin(turn);
+    offset = mat2(c, s, -s, c) * vec2(corner.x * radius * flip, corner.y * radius * 1.3) + dir * corner.y * len * 0.25;
+    gl_Position = vec4(((a + offset) / half_) * now.w, now.z, now.w);
+    vPetal = corner;
+  }
   vec3 q = inCar(p);
   float beam = beamAt(vec3(q.x * 0.7, min(q.y, ${HEAD_Y.toFixed(3)} + max(q.y - ${HEAD_Y.toFixed(3)}, 0.0) * 0.22), q.z));
   float tail = tailAt(q);
-  vColour = tint + lampBeam * beam * beamGlow + lampTail * tail * 0.8;
-  vAlpha = opacity * fade * faint * (radius / (radius + len * 0.3)) * smoothstep(0.35, 1.6, dist) * (1.0 - smoothstep(34.0, 70.0, dist)) * (0.65 + 0.35 * min(1.0, beam * 2.0 + vary.y));
+  vColour = tint + lampBeam * beam * beamGlow + lampTail * tail * (wake ? 0.12 : 0.8);
+  if (petals) {
+    // Several pinks, and brighter as it turns its face to the low sun.
+    vec3 own = vary.y < 0.2 ? vec3(1.0, 0.86, 0.88) : vary.y < 0.7 ? vec3(0.93, 0.47, 0.6) : vec3(0.82, 0.31, 0.47);
+    vColour = own * (0.78 + 0.42 * abs(sin(time * (1.6 + vary.y * 2.6) + phase * 3.0)));
+    vAlpha = opacity * fade * faint * near * (1.0 - smoothstep(40.0, 75.0, dist)) * (1.0 - 0.3 * smoothstep(res.y * 0.006, res.y * 0.012, radius));
+  }
+  // A big one close by is out of focus: fainter, so it never stands as a shape of its own.
+  if (!petals) vAlpha = opacity * fade * faint * (radius / (radius + len * 0.3)) * (1.0 - 0.62 * smoothstep(res.y * 0.0035, res.y * 0.01, radius)) * near * (1.0 - smoothstep(34.0, 70.0, dist)) * (0.65 + 0.35 * min(1.0, beam * 2.0 + vary.y));
 }`;
 
 const FRAG = /* glsl */ `
@@ -98,9 +119,24 @@ varying vec2 vAt;
 varying vec2 vShape;
 varying vec3 vColour;
 varying float vAlpha;
+varying vec2 vPetal;
+uniform bool petals;
 void main() {
-  float d = length(vec2(vAt.x, max(abs(vAt.y) - vShape.y, 0.0))) / vShape.x;
-  float a = vAlpha * (1.0 - smoothstep(0.25, 1.0, d));
+  if (petals) {
+    // Narrow at the stem, broad and notched at the tip, a shade deeper toward the stem.
+    vec2 q = vPetal;
+    float wide = sqrt(max(0.0, 1.0 - q.y * q.y)) * (0.66 + 0.34 * smoothstep(-1.0, 0.5, q.y));
+    float edge = min(wide - abs(q.x), 0.8 + abs(q.x) * 0.55 - q.y);
+    float a = vAlpha * smoothstep(0.0, max(fwidth(edge), 0.02) * 1.4, edge);
+    if (a < 0.02) discard;
+    gl_FragColor = vec4(vColour * mix(vec3(0.82, 0.62, 0.7), vec3(1.0), smoothstep(-1.0, 0.3, q.y)), a);
+    #include <colorspace_fragment>
+    return;
+  }
+  // Soft all the way out, ends and sides alike: a flake has no outline, drawn out or not.
+  vec2 at = vec2(vAt.x / vShape.x, vAt.y / (vShape.x + vShape.y));
+  float k = max(0.0, 1.0 - dot(at, at));
+  float a = vAlpha * k * sqrt(k);
   if (a < 0.004) discard;
   gl_FragColor = vec4(vColour, a);
   #include <colorspace_fragment>
@@ -125,7 +161,7 @@ function layer({ count, box, size, opacity, wake = false }, set, seedNo) {
   const own = {
     time: { value: 0 }, travel: { value: 0 }, speed: { value: set.speed }, shutter: { value: set.shutter }, fall: { value: set.fall },
     drift: { value: set.drift }, sizeBy: { value: size }, opacity: { value: opacity }, lo: { value: lo }, size3: { value: size3 },
-    tint: { value: new THREE.Color(set.tint) }, beamGlow: { value: set.beamGlow }, res: { value: new THREE.Vector2(1, 1) }, wake: { value: wake }, roofAt: { value: 1.66 },
+    tint: { value: new THREE.Color(set.tint) }, beamGlow: { value: set.beamGlow }, res: { value: new THREE.Vector2(1, 1) }, wake: { value: wake }, petals: { value: !!set.petals }, roofAt: { value: 1.66 }, loud: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms: { ...own, lampCar: lamps.lampCar, lampTurn: lamps.lampTurn, lampPitch: lamps.lampPitch, lampBeam: lamps.lampBeam, lampTail: lamps.lampTail },
@@ -166,7 +202,9 @@ export function buildFalling(parent, set) {
       layers.forEach((l, i) => {
         l.mesh.visible = show;
         l.own.tint.value.set(colour ?? set.tint);
+        l.own.petals.value = !!set.petals && !colour; // painted loud, a petal is marked as a flake is, where it flies
         l.own.sizeBy.value = list[i].size * grow;
+        l.own.loud.value = colour ? grow : 1; // a loud one is also drawn larger than one ever is, and right up to the lens
         l.own.opacity.value = colour ? 4 : list[i].opacity;
         l.own.roofAt.value = roof;
       });

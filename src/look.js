@@ -443,8 +443,8 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // What lights up for each part when she points at it.
   const glow = {
     crank: [interior.crankMats.arm, interior.crankMats.knob],
-    visor: [interior.visorMats.passenger, interior.visorMats.label], // the stitched words brighten with the cloth, so they stay a step apart from it
-    glovebox: [interior.gloveMats.paint, interior.gloveMats.metal],
+    visor: [interior.visorMats.passenger, interior.visorMats.label].filter(Boolean), // on a phone the stitched words brighten with the cloth, so they stay a step apart from it
+    glovebox: [interior.gloveMats.paint, interior.gloveMats.metal, interior.gloveMats.label].filter(Boolean),
     cv: [interior.cvMats.paint],
     switch: [interior.switchMats.metal],
     scene: [interior.knobMats.paint],

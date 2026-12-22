@@ -92,7 +92,7 @@ export function buildWorld(scene, def = {}) {
   sun.target.position.set(0, 0, -45);
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 150);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(QUALITY.shadowMap, QUALITY.shadowMap);
+  sun.shadow.mapSize.set(Math.min(QUALITY.shadowMap, key.shadowMap ?? Infinity), Math.min(QUALITY.shadowMap, key.shadowMap ?? Infinity));
   sun.shadow.radius = 2;
   const s = sun.shadow.camera;
   s.left = -55; s.right = 55; s.top = 70; s.bottom = -70; s.near = 10; s.far = 330;
@@ -104,13 +104,18 @@ export function buildWorld(scene, def = {}) {
   const hemi = new THREE.HemisphereLight(fill.sky, fill.ground, fill.intensity);
   root.add(hemi);
 
-  // A visible disc in the sky, along the light's direction.
+  // A visible disc in the sky: along the light's direction, unless it says where else it stands.
+  const bearing = (elevation, azimuth) => {
+    const [e, a] = [THREE.MathUtils.degToRad(elevation), THREE.MathUtils.degToRad(azimuth)];
+    return new THREE.Vector3(-Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+  };
+  const discDir = key.disc?.elevation === undefined ? sunDir : bearing(key.disc.elevation, key.disc.azimuth);
   if (key.disc) {
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(key.disc.radius, 24),
       new THREE.MeshBasicMaterial({ color: key.disc.color, map: key.disc.map?.() ?? null, transparent: !!key.disc.map, fog: false, depthWrite: false })
     );
-    disc.position.copy(sunDir).multiplyScalar(SKY_R - 40);
+    disc.position.copy(discDir).multiplyScalar(SKY_R - 40);
     disc.lookAt(0, 0, 0);
     disc.renderOrder = -9;
     root.add(disc);
@@ -273,7 +278,8 @@ export function buildWorld(scene, def = {}) {
   for (let base = 0; base < len; base += WALL_PERIOD) {
     for (const [u, w, h] of teeth) {
       wallShape.lineTo(base + u * scaleT, 11);
-      wallShape.lineTo(base + (u + w / 2) * scaleT, h);
+      if (def.round) wallShape.quadraticCurveTo(base + (u + w / 2) * scaleT, h * 0.9, base + (u + w) * scaleT, 11);
+      else wallShape.lineTo(base + (u + w / 2) * scaleT, h);
     }
   }
   wallShape.lineTo(len, 11);
@@ -292,7 +298,7 @@ export function buildWorld(scene, def = {}) {
   root.add(wall);
   let wallOffset = 0;
   // What only this scene has: the road's banks, its marker sticks, its stars.
-  const extras = def.extras?.({ root, sunDir, radius: SKY_R }) ?? null;
+  const extras = def.extras?.({ root, sunDir: discDir, radius: SKY_R }) ?? null;
 
   // Scroll everything by `metres`; textures keep their offsets modulo 1 so they never lose precision.
   function scroll(metres, dt) {
@@ -334,7 +340,7 @@ export function buildWorld(scene, def = {}) {
   // For the parts of a scene that take the car's lamps (src/scenes/dress.js).
   const surfaces = [roadMat, gravelMats[1], gravelMats[-1], groundMat, ...(extras?.lit ?? [])];
 
-  return { sun, hemi, sky, scroll, dispose, surfaces, extras, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, grain.offset.y, tone.offset.y, gravelTex.offset.y, gravelTexL.offset.y, mossTex.offset.y, patchTex.offset.y, edgeTex?.offset.y ?? 0] };
+  return { sun, shadowMost: key.shadowMap ?? Infinity, hemi, sky, scroll, dispose, surfaces, extras, wallOffset: () => wallOffset, textureOffsets: () => [roadTex.offset.y, grain.offset.y, tone.offset.y, gravelTex.offset.y, gravelTexL.offset.y, mossTex.offset.y, patchTex.offset.y, edgeTex?.offset.y ?? 0] };
 }
 
 // The day's sky dome: a vertex-colour gradient from the zenith down to the haze at the horizon.
@@ -386,7 +392,7 @@ function wander(rand, x, y, heading, steps, step, bend, branches, out = []) {
 
 // The road tile: ROAD_W metres across and ROAD_TILE along, 512 x 4096 px. The fine grit is not here:
 // it comes from drawGrain, a second texture laid over this one in the shader.
-function drawRoad(rand) {
+export function drawRoad(rand) {
   return (ctx, w, h) => {
     const pxm = w / ROAD_W; // pixels to the metre across
     const pym = h / ROAD_TILE; // and along
@@ -732,7 +738,7 @@ function drawTone(rand) {
 
 // The gravel shoulder, GRAVEL metres across and GRAVEL_TILE along, 256 x 1920 px (3.2 px to the centimetre).
 // Its road side (x = 0) is dust and gravel; its outer side (x = w) is where the moss and the grass creep in.
-function drawGravel(rand) {
+export function drawGravel(rand) {
   return (ctx, w, h) => {
     const at = (x, y, r, fn) => wrapped(rand, w, h, x, y, r, fn, false); // the tile only repeats along its length
     const pick = (list) => list[Math.floor(rand() * list.length)];
@@ -959,7 +965,7 @@ export function drawMoss(rand) {
 
 // The floor's patches, one tile of PATCH_TILE metres on 1024 px (about 22 px a metre), clear between them. Each patch is
 // a crowd of soft spots, so its outline is ragged and never a circle.
-function drawPatches(rand) {
+export function drawPatches(rand) {
   return (ctx, w, h) => {
     const patch = (n, size, rgb, alpha) => {
       for (let i = 0; i < n; i++) {
@@ -991,7 +997,7 @@ function drawPatches(rand) {
 }
 
 // The verge, EDGE_OUT - EDGE_IN metres across and EDGE_TILE along, 256 x 1536 px. x = 0 is over the gravel.
-function drawEdge(rand) {
+export function drawEdge(rand) {
   return (ctx, w, h) => {
     const pxm = w / (EDGE_OUT - EDGE_IN);
     const at = (x, y, r, fn) => wrapped(rand, w, h, x, y, r, fn, false);

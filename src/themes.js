@@ -4,6 +4,7 @@
 export const THEMES = [
   { id: 'day', page: '#cfe3f2', mid: '#e8f2fa' },
   { id: 'winter', page: '#0c1530', mid: '#2a3a66', dark: true },
+  { id: 'sakura', page: '#f0d5d2', mid: '#fae9e4' },
 ];
 
 // Which scene a visit shows: the address's ?scene= if it names one, else one at random. Nothing is stored.

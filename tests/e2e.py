@@ -101,74 +101,80 @@ def info(pg):
     return pg.evaluate('__pp.info()')
 
 
-def visor_ink(png, corners):
-    """The words on the passenger's sun visor, read off a picture inside the rectangle `corners` (top left, top right, bottom left, bottom right, in px) that the page
-    says they fill: whether there are letters at all (lighter than the cloth by 25 levels or more), the contrast ratio of the letters against the cloth, whether they
-    stand the right way up (the first letter, a T, is wide at the top and narrow at the foot) and not mirrored (the six gaps between the seven words fall where the text puts them: found from the lengths of the words, which every
-    typeface keeps within a few percent)."""
+def esc_ink(png, corners):
+    """The words on the glove box lid, "Press [Esc] to free your cursor", read off a picture inside the rectangle `corners` (top left, top right, bottom left,
+    bottom right, in px) that the page says they fill: whether there are letters at all, the contrast ratio of the letters against the lid, whether they read in
+    order (six groups of ink with the key, a filled block taller than the small letters, second), and the right way up (the first letter, a P, carries its bowl
+    at the top)."""
     img = Image.open(io.BytesIO(png)).convert('RGB')
-    x0, y0 = max(0, min(c[0] for c in corners) + 2), max(0, min(c[1] for c in corners) + 2)
-    x1, y1 = min(img.width, max(c[0] for c in corners) - 2), min(img.height, max(c[1] for c in corners) - 2)
-    out = {'rect': [x0, y0, x1, y1], 'letters': False, 'contrast': 0.0, 'upright': False, 'words': False}
-    if x1 - x0 < 20 or y1 - y0 < 6:
+    x0, y0 = max(0, min(c[0] for c in corners) + 1), max(0, min(c[1] for c in corners) + 1)
+    x1, y1 = min(img.width, max(c[0] for c in corners) - 1), min(img.height, max(c[1] for c in corners) - 1)
+    out = {'rect': [x0, y0, x1, y1], 'letters': False, 'contrast': 0.0, 'upright': False, 'order': False}
+    if x1 - x0 < 60 or y1 - y0 < 8:
         return out
     crop = img.crop((x0, y0, x1, y1))
     w, h = crop.size
     px = crop.load()
-    lum = [[0.2126 * px[x, y][0] + 0.7152 * px[x, y][1] + 0.0722 * px[x, y][2] for x in range(w)] for y in range(h)]
-    flat = sorted(v for row in lum for v in row)
-    cloth, top = flat[len(flat) // 2], flat[int(len(flat) * 0.97)]
-    if top - cloth < 25:
+    grey = [[0.2126 * px[x, y][0] + 0.7152 * px[x, y][1] + 0.0722 * px[x, y][2] for x in range(w)] for y in range(h)]
+    flat = sorted(v for row in grey for v in row)
+    lid, top = flat[int(len(flat) * 0.4)], flat[int(len(flat) * 0.95)]
+    if top - lid < 40:
         return out
-    thr = cloth + 0.5 * (top - cloth)
-    ink = [[1 if lum[y][x] > thr else 0 for x in range(w)] for y in range(h)]
-    cols = [sum(ink[y][x] for y in range(h)) for x in range(w)]
-    rows = [sum(r) for r in ink]
-    xs, ys = [x for x in range(w) if cols[x]], [y for y in range(h) if rows[y]]
-    if not xs or not ys:
-        return out
-    a, b = xs[0], xs[-1]
-    core = cloth + 0.8 * (top - cloth)
-    inked = [px[x, y] for y in range(h) for x in range(w) if lum[y][x] >= core]  # the heart of the letters, not their soft edges
-    ground = [px[x, y] for y in range(h) for x in range(w) if lum[y][x] <= cloth + 6]
+    ink = [[1 if grey[y][x] > lid + 0.45 * (top - lid) else 0 for x in range(w)] for y in range(h)]
+
     def rel(rgb):
         v = [c / 255 for c in rgb]
         v = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in v]
         return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
     mean = lambda l: tuple(sum(p[i] for p in l) / len(l) for i in range(3))
-    li, lg = rel(mean(inked)), rel(mean(ground))
+    heart = [px[x, y] for y in range(h) for x in range(w) if grey[y][x] >= lid + 0.75 * (top - lid)]
+    ground = [px[x, y] for y in range(h) for x in range(w) if grey[y][x] <= lid + 4]
+    li, lg = rel(mean(heart)), rel(mean(ground))
     out.update(letters=True, contrast=round((max(li, lg) + 0.05) / (min(li, lg) + 0.05), 2))
-    # Upright: the first letter is a T, whose bar is wide at the top and whose stem is narrow at the foot. Look at its left 2.2 percent of the lettering (the bar and the stem,
-    # not the o that tucks in beside it): the ink in its top fifth of rows is at least twice the ink in its bottom fifth.
-    reach = max(3, int((b - a + 1) * 0.022))
-    trows = [y for y in range(h) if any(ink[y][a:a + reach])]
-    span = trows[-1] - trows[0] + 1
-    fifth = max(1, span // 5)
-    head, foot = sum(sum(ink[y][a:a + reach]) for y in trows[:fifth]), sum(sum(ink[y][a:a + reach]) for y in trows[-fifth:])
-    out['upright'] = head >= 2 * max(1, foot)
-    out['T'] = [head, foot]
-    out['span'] = round((b - a + 1) / (x1 - x0), 2)  # how much of the plane's width the lettering takes
-    # The gaps: runs of empty columns about a space wide (at least 1 percent of the lettering's width), inside the lettering.
-    wide = max(2, int((b - a + 1) * 0.012))
-    gaps, run = [], 0
-    for x in range(a, b + 1):
-        if cols[x] == 0:
-            run += 1
-        else:
-            if run >= wide:
-                gaps.append((x - run / 2 - a) / (b - a + 1))
-            run = 0
-    text = 'To get your cursor back, press Esc'
-    font = ImageFont.load_default(100)
-    total = font.getlength(text)
-    want, k = [], 0
-    for word in text.split(' ')[:-1]:
-        k += len(word) + 1
-        want.append((font.getlength(text[:k - 1]) + font.getlength(' ') / 2) / total)
-    out['words'] = len(gaps) <= len(want) + 2 and all(any(abs(g - e) < 0.03 for g in gaps) for e in want)
-    out['gaps'] = [round(g, 3) for g in gaps]
-    out['want'] = [round(e, 3) for e in want]
+    cols = [sum(ink[y][x] for y in range(h)) for x in range(w)]
+    xs = [x for x in range(w) if cols[x]]
+    # A space is a run of empty columns wider than the gap between two letters of a word.
+    wide = max(3, int((xs[-1] - xs[0] + 1) * 0.02))
+    groups, start, last = [], xs[0], xs[0]
+    for x in xs[1:]:
+        if x - last > wide:
+            groups.append((start, last))
+            start = x
+        last = x
+    groups.append((start, last))
+
+    def rows(a, b):
+        found = [y for y in range(h) if any(ink[y][a:b + 1])]
+        return found[0], found[-1]
+    out['groups'] = [b - a + 1 for a, b in groups]
+    if len(groups) == 6:
+        a, b = groups[1]
+        t, f = rows(a, b)
+        fill = sum(ink[y][x] for y in range(t, f + 1) for x in range(a, b + 1)) / ((b - a + 1) * (f - t + 1))
+        small = rows(*groups[2])  # "to"
+        out['order'] = fill > 0.55 and f - t > 1.15 * (small[1] - small[0])
+        out['key'] = [round(fill, 2), f - t + 1, small[1] - small[0] + 1]
+        a = groups[0][0]
+        b = a + max(4, int((groups[0][1] - a + 1) * 0.2))  # the P
+        t, f = rows(a, b)
+        half = (t + f + 1) // 2
+        head, foot = sum(sum(ink[y][a:b]) for y in range(t, half)), sum(sum(ink[y][a:b]) for y in range(half, f + 1))
+        out['upright'] = head > 1.15 * foot
+        out['P'] = [head, foot]
     return out
+
+
+ESC_TEXT = 'Press Esc to free your cursor'
+ESC = '__pp.escWords?.() ?? null'
+
+
+def visor_bare(pg):
+    """With the view turned up to the shut passenger's visor: how far the lightest of the cloth under the dot stands above its middle shade, 0 to 255."""
+    pg.evaluate(aimed('0.38, 1.297, 0.196'))
+    pg.wait_for_timeout(1200)
+    w, h = pg.viewport_size['width'], pg.viewport_size['height']
+    l = sorted(Image.open(io.BytesIO(pg.screenshot())).convert('L').crop((w // 2 - 140, h // 2 + 10, w // 2 + 140, h // 2 + 30)).getdata())
+    return l[int(len(l) * 0.97)] - l[len(l) // 2]
 
 
 def cv_pages_follow(pg, n, tag):
@@ -1039,7 +1045,7 @@ def phone_checks(browser):
         check('T26 at a desk the profile is the one the page always drew', (q.get('pixelRatio'), q.get('shadowMap'), q.get('mirrorScale'), q.get('ao'), q.get('forest')) == (1.5, 4096, 1, True, 'full'), str(q))
         rings = pg.evaluate("document.querySelectorAll('#spots i:not([hidden])').length")
         words = pg.evaluate("__pp.words ? __pp.words() : ''")
-        check('T26 at a desk: no rings, and the visor\'s words are as they were', rings == 0 and words == 'To get your cursor back, press Esc', f'{rings}, {words}')
+        check('T26 at a desk: no rings, and the words are the Esc ones, on the glove box, with the visor plain', rings == 0 and words == ESC_TEXT and pg.evaluate(ESC) is not None and pg.evaluate('__pp.visorLabel()') is None, f'{rings}, {words}')
         ctx.close()
 
     part('looking about', looking)
@@ -1483,16 +1489,13 @@ def aimed(spot):
     return f'(() => {{ for (let i = 0; i < 3; i++) {{ const a = __pp.aimAt({spot}); __pp.look(a[0], a[1]); __pp.step(1/60); }} }})()'
 
 
-VISOR = "(() => { const c = __pp.visorLabel().corners; const xs = c.map((p) => p[0]), ys = c.map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; })()"
-
-
 def words(pg):
-    """The contrast of each thing with words on it, read from the picture: the three roof buttons, the visor's words and the scene switch's label."""
+    """The contrast of each thing with words on it, read from the picture: the three roof buttons, the Esc words on the glove box and the scene switch's label."""
     out = {}
-    pg.evaluate("__pp.mode('fp'); __pp.visorTo(0)")
-    pg.evaluate(aimed('0.38, 1.297, 0.196'))
+    pg.evaluate("__pp.mode('fp'); __pp.visorTo(0); __pp.look(0, -4); __pp.step(1)")
     pg.wait_for_timeout(1500)
-    out['visor words'] = contrast(shot(pg), pg.evaluate(VISOR))
+    lab = pg.evaluate(ESC)  # in the view the drive opens with
+    out['Esc words'] = esc_ink(pg.screenshot(), lab['corners'])['contrast'] if lab else 0.0
     pg.evaluate('__pp.look(0, 52); __pp.step(1)')
     pg.wait_for_timeout(1000)
     img = shot(pg)
@@ -1521,7 +1524,7 @@ def flakes(pg, roof=1.66):
     for yaw, pitch in ((0, -62), (-55, -55), (30, -60)):
         pg.evaluate(f"__pp.look({yaw}, {pitch}); __pp.step(1)")
         pg.wait_for_timeout(500)
-        for _ in range(4):
+        for _ in range(14):  # few are near enough to matter at any one moment, so many moments are looked at
             pg.evaluate('__pp.skip(0.13); __pp.step(1/60)')
             pg.evaluate('__pp.probeFalling({ show: false })')
             without = shot(pg)
@@ -1536,18 +1539,18 @@ def scene_checks(browser):
 
     # A visit picks its own scene, every one can come up, an address can force one, and nothing is stored.
     got = {}
-    for label, value, name in (('low', 0.01, None), ('high', 0.99, None), ('forced', 0.01, 'winter'), ('unknown', 0.99, 'summer')):
+    for label, value, name in (('low', 0.01, None), ('middle', 0.5, None), ('high', 0.99, None), ('forced', 0.01, 'winter'), ('blossom', 0.01, 'sakura'), ('unknown', 0.99, 'summer')):
         ctx, pg, logs = open_page(browser, init=NO_LOCK + first_random(value), url=scene_url(name))
         got[label] = pg.evaluate('[__pp.scene(), __pp.scenes(), localStorage.length + sessionStorage.length]')
         ctx.close()
     names = got['low'][1]
-    check('T28 a visit picks its scene at random, and each scene can come up', got['low'][0] == names[0] and got['high'][0] == names[-1] and len(names) >= 2, str(got))
-    check('T28 ?scene= forces a scene, and an unknown name counts as none', got['forced'][0] == 'winter' and got['unknown'][0] == names[-1], str(got))
+    check('T28 a visit picks its scene at random, and each scene can come up', names == ['day', 'winter', 'sakura'] and [got[k][0] for k in ('low', 'middle', 'high')] == names, str(got))
+    check('T28 ?scene= forces a scene, and an unknown name counts as none', got['forced'][0] == 'winter' and got['blossom'][0] == 'sakura' and got['unknown'][0] == names[-1], str(got))
     check('T28 nothing about the scene is stored', all(v[2] == 0 for v in got.values()), str(got))
 
-    # Day and night side by side: what each has, the same trunks, and the words on her things.
+    # The three side by side: what each has, its trees, and the words on her things.
     seen = {}
-    for name in ('day', 'winter'):
+    for name in ('day', 'winter', 'sakura'):
         ctx, pg, logs = open_page(browser, init=still, url=scene_url(name))
         pg.click('#go')
         pg.wait_for_timeout(600)
@@ -1565,10 +1568,16 @@ def scene_checks(browser):
             s['through'] = flakes(pg, 0.2)
             pg.evaluate("['lampColour'].forEach((k) => __pp.lamps[k].value.forEach((v) => v.set(0, 0, 0)))")
             s['dark words'], s['dark face'] = words(pg), his_face(pg)
+        if name == 'sakura':
+            pg.evaluate("__pp.mode('fp'); __pp.step(1)")
+            s['flakes'] = flakes(pg)
+            s['through'] = flakes(pg, 0.2)
         s['logs'] = logs
         seen[name] = s
         ctx.close()
-    d, w = seen['day'], seen['winter']
+    d, w, k = seen['day'], seen['winter'], seen['sakura']
+    esc = {n: seen[n]['words']['Esc words'] for n in seen}
+    check('T28 the Esc words on the glove box stand clear of the lid by day, night and sunrise (contrast 4.5 or more)', all(v >= 4.5 for v in esc.values()), str(esc))
     check('T28 by day there is no falling snow, the lamps and dials are as built, and no night theme colour', [d['dress'][k] for k in ('falling', 'head', 'tail', 'dials', 'theme')] == [0, '6b6450', '4a0808', 0.4, None], str(d['dress']))
     check('T28 at night the head, tail and dial lamps are lit and snow falls', w['dress']['head'] != '000000' and w['dress']['tail'] != '000000' and w['dress']['dials'] > d['dress']['dials'] and w['dress']['falling'] > 3000, str(w['dress']))
     check('T28 the winter forest stands on the same trunks as the day\'s', d['trunks'] == w['trunks'] and bool(d['trunks']), '')
@@ -1585,9 +1594,15 @@ def scene_checks(browser):
     check('T28 the words in the car are read at night (contrast 3 or more)', not low, ', '.join(f'{k} {v:.1f} (day {d["words"][k]:.1f})' for k, v in w['words'].items()))
     check('T28 his face is lit at night', w['face'] >= 80, f"{w['face']:.0f} of 255 (day {d['face']:.0f})")
     check('T28 those two checks see the dark without the cabin lamps', w['dark face'] < 80 and w['dark words']['Projects title'] < 3, f"face {w['dark face']:.0f}, Projects title {w['dark words']['Projects title']:.1f}")
-    check('T28 no console errors or warnings in either scene', not d['logs'] and not w['logs'], '; '.join((d['logs'] + w['logs'])[:3]))
+    kd = k['dress']
+    check('T28 the sakura sunrise has cherry trees in place of the pines, petals falling and petals come to rest on the car', d['dress']['trees'] == w['dress']['trees'] == 'pine' and kd['trees'] == 'cherry' and kd['falling'] > 3000 and kd['litter'] > 50 and d['dress']['litter'] == 0 and w['dress']['litter'] == 0 and bool(k['trunks']) and k['trunks'] != d['trunks'], f"{kd}")
+    check('T28 at sunrise the lamps are still faintly lit, fainter than the night, and no frost or snow lies', kd['head'] != d['dress']['head'] and kd['tail'] != d['dress']['tail'] and kd['frost'] == 0 and w['dress']['frost'] == 3 and d['dress']['frost'] == 0, f"{kd}")
+    check('T28 no petal is ever inside the cabin, and that check sees them let through the roof', k['flakes'] == 0 and k['through'] > 50, f"{k['flakes']} and {k['through']} pixels")
+    pale = {n: round(v, 1) for n, v in k['words'].items() if v < 3}
+    check('T28 the words in the car are read at sunrise (contrast 3 or more) and his face is lit', not pale and k['face'] >= 80, f"{ {n: round(v, 1) for n, v in k['words'].items()} } face {k['face']:.0f}")
+    check('T28 no console errors or warnings in any scene', not d['logs'] and not w['logs'] and not k['logs'], '; '.join((d['logs'] + w['logs'] + k['logs'])[:3]))
 
-    # The switch on the dash, by mouse: there and back, with the drive and the view as they were; a second press while it changes does nothing more.
+    # The switch on the dash, by mouse: day, winter, sakura and round, with the drive and the view as they were; a second press while it changes does nothing more.
     ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url('day'))
     pg.click('#go')
     pg.wait_for_timeout(600)
@@ -1606,24 +1621,35 @@ def scene_checks(browser):
     check('T28 the switch has turned', abs(after[1] - before[1]) > 0.3, f'{before[1]:.2f} to {after[1]:.2f}')
     check('T28 the drive goes on and the view stays', after[0]['metres'] > before[0]['metres'] and after[2] > before[2] and abs(after[0]['yaw'] - before[0]['yaw']) < 0.5 and abs(after[0]['pitch'] - before[0]['pitch']) < 0.5,
           f"{before[0]['metres']:.0f} m to {after[0]['metres']:.0f} m")
-    press(pg)
-    settled(pg)
-    check('T28 and back again', pg.evaluate('__pp.scene()') == 'day' and pg.evaluate('__pp.dress().falling') == 0, pg.evaluate('__pp.scene()'))
+    round_, turns = [], [after[1]]
+    for _ in range(2):
+        press(pg)
+        settled(pg)
+        pg.wait_for_timeout(1500)
+        round_.append(pg.evaluate('[__pp.scene(), __pp.dress().trees]'))
+        turns.append(pg.evaluate('__pp.knob()'))
+    check('T28 and on to sakura and round to the day, the switch always turning onward', round_ == [['sakura', 'cherry'], ['day', 'pine']] and pg.evaluate('__pp.dress().falling') == 0 and turns[0] < turns[1] < turns[2], f'{round_} {turns}')
+    trunks = pg.evaluate('__pp.trunks()')
+    kept = pg.evaluate('__pp.info().metres')
+    check('T28 back by day the pines stand where the day planted them', pg.evaluate('(() => { __pp.freeze(true); return __pp.trunks().flat().every((t) => /^(near|far) (tall|mid|young) /.test(t)); })()') and bool(trunks) and kept > before[0]['metres'], f'{kept:.0f} m')
+    pg.evaluate('__pp.freeze(false)')
 
     # Twenty changes leave nothing behind.
     counts = []
-    for n in range(20):
+    pg.evaluate('__pp.freeze(true)')  # the road held still: what has not yet come into view is not on the GPU, and would count as one more
+    for n in range(21):
         pg.evaluate('__pp.changeScene()')
         settled(pg)
         pg.wait_for_timeout(300)
         work = pg.evaluate('__pp.work()')
         counts.append((pg.evaluate('__pp.scene()'), work['geometries'], work['textures'], work['programs']))
-    growth = {s: sorted({c[1:] for c in counts[2:] if c[0] == s}) for s in ('day', 'winter')}
+    growth = {s: sorted({c[1:] for c in counts[2:] if c[0] == s}) for s in ('day', 'winter', 'sakura')}
     check('T28 twenty changes leave nothing behind: geometries, textures and programs stay as they were', all(max(x[i] for x in v) - min(x[i] for x in v) <= (0, 0, 2)[i] for v in growth.values() for i in range(3)), str(growth))
 
-    # Every step of the fallback, the forest's live swap among them, works in the winter, and so does a change after it.
-    pg.evaluate('__pp.changeScene()') if pg.evaluate('__pp.scene()') == 'day' else None
-    settled(pg)
+    # Every step of the fallback, the forest's live swap among them, works at sunrise, and so does a change after it, through all three.
+    while pg.evaluate('__pp.scene()') != 'sakura':
+        pg.evaluate('__pp.changeScene()')
+        settled(pg)
     took = []
     for _ in range(7):
         name = pg.evaluate('__pp.fallBack()')
@@ -1632,11 +1658,14 @@ def scene_checks(browser):
         pg.wait_for_function('!__pp.level().busy', timeout=60000)
         pg.wait_for_timeout(500)
         took.append(name)
-    state = pg.evaluate('[__pp.scene(), __pp.dress().falling]')
-    pg.screenshot(path=os.path.join(SHOTS, 't28-winter-fallen-back.png'))
-    pg.evaluate('__pp.changeScene()')
-    settled(pg)
-    check('T28 every fallback step works in the winter, and the scene still changes after them', 'forest' in took and state[0] == 'winter' and state[1] > 0 and pg.evaluate('__pp.scene()') == 'day', f'{took} {state}')
+    state = pg.evaluate('[__pp.scene(), __pp.dress().falling, __pp.dress().trees]')
+    pg.screenshot(path=os.path.join(SHOTS, 't28-sakura-fallen-back.png'))
+    later = []
+    for _ in range(3):
+        pg.evaluate('__pp.changeScene()')
+        settled(pg)
+        later.append(pg.evaluate('__pp.scene()'))
+    check('T28 every fallback step works at sunrise, and the scenes still change after them', 'forest' in took and state[0] == 'sakura' and state[1] > 0 and state[2] == 'cherry' and later == ['day', 'winter', 'sakura'], f'{took} {state} {later}')
     check('T28 no console errors or warnings over the changes', not logs, '; '.join(logs[:3]))
     ctx.close()
 
@@ -1655,12 +1684,12 @@ def scene_checks(browser):
     pg.keyboard.press('n')
     pg.wait_for_timeout(100)
     settled(pg)
-    check('T28 the switch works with the pointer locked, and the N key with it', locked and one == 'winter' and pg.evaluate('__pp.scene()') == 'day', f'locked {locked}, {one}')
+    check('T28 the switch works with the pointer locked, and the N key with it', locked and one == 'winter' and pg.evaluate('__pp.scene()') == 'sakura', f'locked {locked}, {one}')
     ctx.close()
 
     # By touch, on a phone; and the night asks the phone for no more triangles than the day.
     tris = {}
-    for name in ('day', 'winter'):
+    for name in ('day', 'winter', 'sakura'):
         ctx, pg, logs = handheld(browser, 390, 844, url=scene_url(name))
         pg.evaluate('__pp.freeze(true)')
         worst = 0
@@ -1680,7 +1709,7 @@ def scene_checks(browser):
             check('T28 on a phone the switch has a ring, and a tap on it changes the scene', bool(at) and pg.evaluate('__pp.scene()') == 'winter', str(at))
         check(f'T28 no console errors or warnings on the phone, {name}', not logs, '; '.join(logs[:3]))
         ctx.close()
-    check('T28 the night draws at most a tenth more triangles than the day on a phone', tris['winter'] <= 1.1 * tris['day'], str(tris))
+    check('T28 night and sunrise draw at most a tenth more triangles than the day on a phone', tris['winter'] <= 1.1 * tris['day'] and tris['sakura'] <= 1.1 * tris['day'], str(tris))
 
     # Before the scene is there the page is already the night's: no bright flash. And less motion means fewer flakes.
     ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
@@ -1691,6 +1720,13 @@ def scene_checks(browser):
     corner = img.getpixel((20, 20))
     check('T28 the page is dark before a night scene is built', max(corner) < 110, str(corner))
     pg.screenshot(path=os.path.join(SHOTS, 't28-winter-loading.png'))
+    ctx.close()
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page()
+    pg.goto(scene_url('sakura'), wait_until='commit')
+    pg.wait_for_function("document.getElementById('card')")
+    corner = shot(pg).getpixel((20, 20))
+    check('T28 the page is blossom-pale before the sunrise is built', corner[0] > 200 and corner[0] > corner[1] + 8, str(corner))
     ctx.close()
     ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('winter'), reduced='reduce')
     less = pg.evaluate('__pp.dress().falling')
@@ -2129,10 +2165,10 @@ def run(p):
             # most, 60 fps), to catch a regression rather than to hold it to the plain look's numbers.
             look = pg.evaluate('__pp.style')
             max_calls, max_tris = {'smooth': (560, 10e6)}.get(look, (400, 1.5e6))  # toon and paint draw the plain look's shapes
-            # The third view has the words under the passenger's visor on screen (one more see-through mesh, which a slowdown or extra draw calls in them would show
-            # nowhere else): she looks up at the middle of the shut visor. It is last, since it turns the head the others do not.
-            visor_view = "__pp.mode('fp'); __pp.visorTo(0); (() => { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); })()"
-            for label, setup in (('ahead', '__pp.look(0, -4)'), ('chase', "__pp.mode('chase')"), ('visor words', visor_view)):
+            # The third view looks down at the words on the glove box (one more see-through mesh, which a slowdown or extra draw calls in them would show nowhere
+            # else). It is last, since it turns the head the others do not.
+            glove_view = "__pp.mode('fp'); (() => { const a = __pp.aimAt(0.38, 0.73, -0.215); __pp.look(a[0], a[1]); })()"
+            for label, setup in (('ahead', '__pp.look(0, -4)'), ('chase', "__pp.mode('chase')"), ('glove box words', glove_view)):
                 pg.evaluate(setup)
                 pg.wait_for_timeout(3000)
                 i = info(pg)
@@ -3882,61 +3918,57 @@ def run(p):
                 ctx.close()
 
     if wants('T23'):
-        # The words on the sun visor: "To get your cursor back, press Esc", stitched into the underside of the passenger's visor, the face she sees while it is up,
-        # for a visitor who does not know how to leave. Upright, not mirrored, inside the visor's edges, readable at a laptop window and at a phone's, at rest and
-        # while the visor is lit, and not on the mirror side.
-        for (w, h) in ((1440, 900), (390, 844)):
+        # The words for a visitor who does not know how to leave: "Press [Esc] to free your cursor", printed on the glove box lid under its handle, Esc drawn as
+        # a key. On screen and readable in the view the drive opens with, lying on the lid and swinging with it; the passenger's visor at a desk is plain.
+        for (w, h) in ((1440, 900), (1280, 720), (390, 844)):
             ctx, pg, logs = fresh(browser, w, h, init=NO_LOCK)
             tag = f'T23 at {w}x{h}'
             pg.evaluate('__pp.freeze(true)')
-            opening = pg.evaluate('__pp.visorLabel()')['corners']  # before she turns her head: the view the drive opens with
-            first = visor_ink(pg.screenshot(), opening)
-            check(f'{tag}: the view the drive opens with already has the whole line on screen, not cut by the top edge',
-                  all(-0.025 * w <= q[0] <= 1.025 * w and 0 <= q[1] <= h for q in opening) and first['letters'] and first['upright'] and first['contrast'] >= 4.5,
-                  f'{opening}, {first}')  # the plane keeps 2.5 percent of its width clear each side of the lettering, so only those margins may pass the window's sides
-            for _ in range(3):  # she looks up at the middle of the shut visor
-                pg.evaluate("(() => { const a = __pp.aimAt(0.38, 1.297, 0.196); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
+            lab = pg.evaluate(ESC)  # before she turns her head: the view the drive opens with
+            check(f'{tag}: the page says the words are on the glove box', lab is not None and pg.evaluate('__pp.words()') == ESC_TEXT, f"{pg.evaluate('__pp.words()')}")
+            if lab is None:
+                ctx.close()
+                continue
+            c = lab['corners']
+            first_png = pg.screenshot()
+            first = esc_ink(first_png, c)
+            Image.open(io.BytesIO(first_png)).save(os.path.join(SHOTS, f't23-esc-{w}.png'))
+            check(f'{tag}: the view the drive opens with has the whole line on screen, facing her and left to right',
+                  all(0 <= q[0] <= w and 0 <= q[1] <= h for q in c) and lab['facing'] and lab['open'] == 0 and c[0][0] < c[1][0] and c[0][1] < c[2][1], str(lab))
+            check(f'{tag}: it is big enough to read ({min(240, w * 0.17):.0f} px wide and 18 px tall or more)', c[1][0] - c[0][0] >= min(240, w * 0.17) and c[2][1] - c[0][1] >= 18, str(c))
+            words, lid = lab['words'], lab['lid']
+            check(f'{tag}: the words are on the face of the lid, under its handle and clear of its edges',
+                  all(words['min'][i] >= lid['min'][i] + 0.008 and words['max'][i] <= lid['max'][i] - 0.008 for i in (0, 1))
+                  and words['max'][1] <= lab['handle'] - 0.002 and 0 <= words['min'][2] - lid['front'] <= 0.002, f'words {words}, lid {lid}, handle {lab["handle"]}')
+            check(f'{tag}: read off the picture, the letters are there, in order with the key second, upright, and stand clear of the lid (contrast 4.5 or more)',
+                  first['letters'] and first['order'] and first['upright'] and first['contrast'] >= 4.5, str(first))
+            pg.evaluate("(() => { for (let i = 0; i < 3; i++) { const a = __pp.aimAt(0.38, 0.73, -0.215); __pp.look(a[0], a[1]); __pp.step(1/60); } })()")
             pg.mouse.move(w // 2, h // 2)
             pg.evaluate('__pp.step(1/60)')
-            lab = pg.evaluate('__pp.visorLabel()')
-            c = lab['corners']
-            check(f'{tag}: with the visor up the words face her and read left to right and top to bottom (not mirrored, not upside down)',
-                  lab['open'] == 0 and lab['facing'] and c[0][0] < c[1][0] and c[2][0] < c[3][0] and c[0][1] < c[2][1] and c[1][1] < c[3][1], str(lab))
-            words, cloth = lab['words'], lab['cloth']
-            check(f'{tag}: the words are inside the visor\'s edges (1 cm or more of cloth all round) and on its underside, not the mirror side',
-                  all(words['min'][i] >= cloth['min'][i] + 0.01 and words['max'][i] <= cloth['max'][i] - 0.01 for i in (0, 2))
-                  and cloth['min'][1] - 0.001 <= words['min'][1] and words['max'][1] < cloth['min'][1], f'words {words}, cloth {cloth}')
-            check(f'{tag}: the words are on the screen and big enough to read (300 px wide and 16 px tall or more)',
-                  all(0 <= q[0] <= w and 0 <= q[1] <= h for q in c) and (c[1][0] - c[0][0]) >= 300 and (c[2][1] - c[0][1]) >= 16, str(c))
-            lit_png = pg.screenshot()  # the dot is on the visor, so the cloth is lit
             pointed = info(pg)['hovered']
-            ink = visor_ink(lit_png, c)
-            check(f'{tag}: while the visor is lit the letters are there (read off the picture), upright, with the words where they belong, and still clear of the cloth (contrast 4.5 or more)',
-                  pointed == 'visor' and ink['letters'] and ink['upright'] and ink['words'] and ink['contrast'] >= 4.5, f'{pointed}, {ink}')
-            pg.mouse.move(60, h - 60)  # point away: the cloth goes back to its own colour
-            pg.evaluate('__pp.step(1/60)')
-            rest_png = pg.screenshot()
-            quiet = visor_ink(rest_png, c)
-            check(f'{tag}: and at rest they are readable (contrast 4.5 or more) yet quiet (under 9, not white on black)',
-                  info(pg)['hovered'] is None and quiet['letters'] and quiet['upright'] and quiet['words'] and 4.5 <= quiet['contrast'] < 9, str(quiet))
-            Image.open(io.BytesIO(rest_png)).save(os.path.join(SHOTS, f't23-visor-{w}.png'))
-            pg.mouse.move(w // 2, h // 2)  # the dot back on the visor
-            pg.evaluate('__pp.step(1/60)')
+            ink = esc_ink(pg.screenshot(), pg.evaluate(ESC)['corners'])
+            check(f'{tag}: pointed at, the lid lights as before and the words stay readable (contrast 4.5 or more)', pointed == 'glovebox' and ink['letters'] and ink['contrast'] >= 4.5, f'{pointed}, {ink}')
             pg.mouse.down()
             pg.mouse.up()
             pg.evaluate('__pp.step(1)')
-            for _ in range(3):  # she looks at the face that came down: the mirror side
-                pg.evaluate("(() => { const a = __pp.aimAt(0.38, 1.22, -0.12); __pp.look(a[0], a[1]); __pp.step(1/60); })()")
-            down = pg.evaluate('__pp.visorLabel()')
-            seen = visor_ink(pg.screenshot(), down['corners'])
-            check(f'{tag}: a real click on the visor brings it down, and the words are not on the mirror side (they face away, and none are drawn there)',
-                  down['open'] == 1 and not down['facing'] and not seen['words'], f'{down}, {seen}')
+            down = pg.evaluate(ESC)
+            check(f'{tag}: a real click still opens the glove box, and the words go down with the lid, turned from her', down['open'] == 1 and not down['facing'], str(down))
             pg.mouse.down()
             pg.mouse.up()
             pg.evaluate('__pp.step(1)')
-            back = pg.evaluate('__pp.visorLabel()')
-            check(f'{tag}: a second click puts the visor up and the words face her again', back['open'] == 0 and back['facing'], str(back))
+            back = pg.evaluate(ESC)
+            check(f'{tag}: a second click shuts it and the words face her again', back['open'] == 0 and back['facing'], str(back))
+            pg.mouse.move(60, h - 60)
+            bare = visor_bare(pg)
+            check(f'{tag}: the passenger\'s visor is plain, with no words and nothing left of them', pg.evaluate('__pp.visorLabel()') is None and bare < 25, f'{bare} of 255')
             check(f'{tag}: no console errors or warnings', not logs, '; '.join(logs[:3]))
+            ctx.close()
+        for look in ('toon', 'paint'):
+            ctx, pg, logs = fresh(browser, 1440, 900, url=URL + ('&' if '?' in URL else '?') + 'style=' + look, init=NO_LOCK)
+            pg.evaluate('__pp.freeze(true)')
+            lab = pg.evaluate(ESC)
+            ink = esc_ink(pg.screenshot(), lab['corners']) if lab else {}
+            check(f'T23 under ?style={look} the words are readable in the first view (contrast 4.5 or more)', ink.get('letters') and ink['contrast'] >= 4.5, str(ink))
             ctx.close()
 
     if wants('T24'):
