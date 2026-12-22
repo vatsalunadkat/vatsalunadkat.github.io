@@ -40,6 +40,9 @@ Treat `src/car-model.js` as the source of the car's body: the tool records how i
 What a phone draws is in `src/quality.js`, one profile for each kind of machine; the touch controls are in `src/touch.js`.
 T26 of `tests/e2e.py` runs the phone layouts with real touch events.
 
+A machine that stays under 45 frames a second for about 8 s, and takes over 17 ms to draw one, steps down on its own: no ambient occlusion, then one mirror redrawn a frame, fewer pixels, the middle forest, and last one pixel to a point.
+It never steps back up in the same visit, and with `?style=` only the pixels step down (`src/fallback.js`; T27 of `tests/e2e.py`).
+
 ## Hosting
 
 GitHub Actions builds the page and deploys it (`.github/workflows/deploy.yml`).

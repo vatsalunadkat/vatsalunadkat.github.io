@@ -18,6 +18,8 @@ const va = new THREE.Vector3();
 const vb = new THREE.Vector3();
 const vc = new THREE.Vector3();
 const tmp = new THREE.Vector3();
+const flipR = new THREE.Vector3();
+const flipN = new THREE.Vector3();
 
 export const MIRROR_LAYER = 2;
 
@@ -58,6 +60,11 @@ export class Mirror {
     vn.crossVectors(vr, vu).normalize();
   }
 
+  // About how many CSS pixels across the mirror is, on a view `height` pixels high through `cam`: as seen square on, so never less than it is.
+  across(cam, eye, height) {
+    return (this.w * cam.projectionMatrix.elements[5] * height) / 2 / tmp.setFromMatrixPosition(this.mesh.matrixWorld).distanceTo(eye);
+  }
+
   // Render what the mirror shows to an eye at `eye` (world space).
   render(renderer, scene, eye) {
     this.mesh.updateWorldMatrix(true, false);
@@ -67,8 +74,8 @@ export class Mirror {
     // The eye reflected through the mirror plane.
     pe.copy(eye).addScaledVector(vn, -2 * dist);
     // Seen from behind: right is -vr, the normal is -vn, and the corners swap sides.
-    const r2 = vr.clone().negate();
-    const n2 = vn.clone().negate();
+    const r2 = flipR.copy(vr).negate();
+    const n2 = flipN.copy(vn).negate();
     const lowLeft = pb;
     const lowRight = pa;
     const upLeft = tmp.copy(pb).add(vc.subVectors(pc, pa));

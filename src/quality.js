@@ -14,4 +14,17 @@ export const PROFILES = {
   phone: { style: 'smooth', pixelRatio: 1.5, shadowMap: 2048, mirrorScale: 0.75, ao: false, forest: 'middle' },
 };
 
+// The steps down for a machine that is still too slow (src/fallback.js decides when), in the order taken: what costs most
+// and shows least goes first. Each names what is drawn from then on; one that changes nothing on a machine is passed over.
+// Time for a frame on the mini at 1440x900, device scale 2: the ambient occlusion is about 4 of 16 ms; each mirror that
+// draws draws much of the forest again (27 million triangles ahead, 9 of them the view); the middle forest has a third of
+// the full one's triangles.
+export const FALLBACK = [
+  { name: 'ao', ao: false },
+  { name: 'mirrors', mirrorTurns: true },
+  { name: 'pixels', pixelRatio: 1.25 },
+  { name: 'forest', forest: PROFILES.phone.forest },
+  { name: 'last', pixelRatio: 1, shadowMap: PROFILES.phone.shadowMap },
+];
+
 export const QUALITY = { ...PROFILES[COARSE ? 'phone' : 'desktop'], ...globalThis.__ppQuality };

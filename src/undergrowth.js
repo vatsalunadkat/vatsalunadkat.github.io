@@ -13,7 +13,8 @@ const FERN_BASE = new THREE.Color('#3a6a30');
 const FERN_TIP = new THREE.Color('#86b84a');
 
 const GOLDEN = 2.399963;
-const POINTS = SMOOTH ? 8 : 6;
+// Asked at every build: it follows the forest being built (src/util.js).
+const sprigPoints = () => (SMOOTH ? 8 : 6);
 
 // One sprig of bilberry: a small ragged pad of leaves, lighter on top.
 function leaves(rand) {
@@ -55,9 +56,9 @@ function sprig(fine, rand, { x, y, z, r, thick }, paint) {
 // triangle, as many triangles as a pad would be.
 function roughSprig(solid, rand, { x, y, z, r }, paint) {
   const pos = [];
-  for (let i = 0; i < POINTS; i++) {
+  for (let i = 0, points = sprigPoints(); i < points; i++) {
     const a = i * GOLDEN + rand();
-    const out = Math.sqrt((i + 0.5) / POINTS) * r * 0.9;
+    const out = Math.sqrt((i + 0.5) / points) * r * 0.9;
     const cx = x + Math.cos(a) * out, cz = z + Math.sin(a) * out, cy = Math.max(0.05, y + (rand() - 0.5) * r * 0.5);
     const turn = rand() * Math.PI * 2, long = 0.16 + rand() * 0.07, wide = long * 0.65;
     const ux = Math.cos(turn) * long / 2, uz = Math.sin(turn) * long / 2, vx = -Math.sin(turn) * wide / 2, vz = Math.cos(turn) * wide / 2;
@@ -75,7 +76,7 @@ function shrub({ solid, pads, near }, x, z, radius, rand, n) {
     const out = Math.sqrt((i + 0.3) / n);
     const r = radius * (0.28 + rand() * 0.16);
     const y = 0.07 + (1 - out * 0.8) * radius * (0.2 + rand() * 0.25);
-    const spec = { x: x + Math.cos(a) * radius * out, y, z: z + Math.sin(a) * radius * out, r, thick: r * 0.7, tilt: (rand() - 0.3) * 0.6, turn: Math.PI / 2 - a, points: POINTS, mid, notch: 0.8, bristle: 0.7, swap: true };
+    const spec = { x: x + Math.cos(a) * radius * out, y, z: z + Math.sin(a) * radius * out, r, thick: r * 0.7, tilt: (rand() - 0.3) * 0.6, turn: Math.PI / 2 - a, points: sprigPoints(), mid, notch: 0.8, bristle: 0.7, swap: true };
     const paint = leaves(rand);
     if (!SMOOTH) roughSprig(solid, rand, spec, paint);
     else {
@@ -107,9 +108,8 @@ function tuft(parts, x, z, rand, size = 1) {
 
 // One arching frond: a thin rib from its base outward and up, bending over towards the tip, with narrow leaflets
 // standing out along both its sides.
-const PAIRS = SMOOTH ? 8 : 4;
-
 function frond(x, z, heading, len, width, rand) {
+  const PAIRS = SMOOTH ? 8 : 4; // of leaflets; it follows the forest being built
   const pitch = 0.75 + rand() * 0.35; // above the horizontal at the base
   const bend = 1.5 + rand() * 0.5; // how far it bends over by the tip
   const dx = Math.cos(heading), dz = Math.sin(heading);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rng, lam, DENSE as SMOOTH, MIDDLE, FLAT, TOON } from './util.js'; // SMOOTH here: the forest of the smooth look
-import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader, drawnTriangles } from './foliage.js';
+import { colourFaces, pad, hashOf, assemble, fineParts, needle, twig, SWAP, swapShader, drawnTriangles, tune } from './foliage.js';
 import { PLANTS, plant } from './undergrowth.js';
 import { ROAD_X, ROAD_W, GRAVEL } from './world.js';
 
@@ -74,12 +74,10 @@ const GOLDEN = 2.399963;
 // all round a short shoot, as a Scots pine carries them. `TUFT` is the reach of one tuft, so a big pad takes several.
 // The high crowns of the tall and mid pines are seen from below and further off, so their needles are longer and fill
 // their clumps: thin tufts on long twigs read as the spokes of a wheel.
-const HIGH = MIDDLE ? { length: 0.56, width: 0.05 } : { length: 0.46, width: 0.048 };
+let HIGH;
 const LOWEST = 0.5; // m: no tuft's middle is lower
 // The middle forest hangs needles on every pine near the car, in fewer and broader tufts.
-const SPRAY = SMOOTH ? { tuft: 0.32, most: { tall: 4, mid: 5, young: 4 }, needles: 13, length: 0.25, width: 0.043 }
-  : MIDDLE ? { tuft: 0.38, most: { tall: 3, mid: 4, young: 4 }, needles: 16, young: 13, length: 0.32, width: 0.05 }
-    : { tuft: 0.6, most: { young: 1 }, needles: 18, length: 0.42, width: 0.12 };
+let SPRAY;
 const TWIG = BARK_HIGH.clone().multiplyScalar(0.42);
 const TWIG_HIGH = TWIG.clone().lerp(UNDERSIDE, 0.45);
 
@@ -304,8 +302,19 @@ function run(geo, start, count) {
 // their own that are filled again every REFILL metres, so a chunk's far end costs nothing. The smooth look splits them
 // into the four quarters round the car, so that a view draws little of what is behind it.
 const REFILL = 3;
-const QUARTERS = SMOOTH || MIDDLE ? 4 : 1;
-const FINE_ROOM = SMOOTH || MIDDLE ? 120 : 240; // instances of one shape a quarter starts with room for
+let QUARTERS;
+let FINE_ROOM; // instances of one shape a quarter starts with room for
+// All of these follow the forest that is being built (src/util.js).
+function shape() {
+  tune();
+  HIGH = MIDDLE ? { length: 0.56, width: 0.05 } : { length: 0.46, width: 0.048 };
+  SPRAY = SMOOTH ? { tuft: 0.32, most: { tall: 4, mid: 5, young: 4 }, needles: 13, length: 0.25, width: 0.043 }
+    : MIDDLE ? { tuft: 0.38, most: { tall: 3, mid: 4, young: 4 }, needles: 16, young: 13, length: 0.32, width: 0.05 }
+      : { tuft: 0.6, most: { young: 1 }, needles: 18, length: 0.42, width: 0.12 };
+  QUARTERS = SMOOTH || MIDDLE ? 4 : 1;
+  FINE_ROOM = SMOOTH || MIDDLE ? 120 : 240;
+}
+shape();
 
 // `list[i]` with room for one more instance. A mesh holds no more than it was made for, so one that is full is made
 // again, half as big again, with what it held: nothing that is planted is ever left out.
@@ -327,8 +336,11 @@ function room(list, i) {
   return (list[i] = m);
 }
 
-// `start` is how many instances each kind of mesh starts with room for.
-export function buildForest(scene, start = { near: 140, far: 360, plant: PLANT_ROOM, fine: FINE_ROOM }) {
+// `start` is how many instances each kind of mesh starts with room for. `from`, from another forest's state(), stands the
+// chunks where that one's stand, so that one forest can take the other's place.
+export function buildForest(scene, start, from) {
+  shape();
+  start ??= { near: 140, far: 360, plant: PLANT_ROOM, fine: FINE_ROOM };
   // In the plain looks a pad is one layer (foliage.js), so it must cast its shade whichever way it faces.
   const mat = swapping(lam('#ffffff', { vertexColors: true, ...(SMOOTH ? {} : { shadowSide: THREE.DoubleSide }) }), SWAP.tree);
   const depthMat = swapping(new THREE.MeshDepthMaterial(), SWAP.tree, '', true);
@@ -377,7 +389,7 @@ export function buildForest(scene, start = { near: 140, far: 360, plant: PLANT_R
   const chunks = [];
   for (let i = 0; i < COUNT; i++) {
     const group = new THREE.Group();
-    group.position.z = BEHIND - i * CHUNK;
+    group.position.z = from ? from[i].z : BEHIND - i * CHUNK;
     const meshes = [];
     // Both sides of the road share one InstancedMesh per band, kind and shape.
     for (const band of ['near', 'far']) {
@@ -403,7 +415,7 @@ export function buildForest(scene, start = { near: 140, far: 360, plant: PLANT_R
       group.add(m);
       return m;
     });
-    const chunk = { group, meshes, plants, index: i };
+    const chunk = { group, meshes, plants, index: from ? from[i].index : i };
     place(chunk);
     scene.add(group);
     chunks.push(chunk);
@@ -589,5 +601,28 @@ export function buildForest(scene, start = { near: 140, far: 360, plant: PLANT_R
   // For the tests: how many triangles of near parts the first shape of each kind close to the road has.
   const needles = () => Object.fromEntries(kinds.map((k, i) => [k, drawnTriangles(geos.near[i][0]) - geos.near[i][0].userData.lean / 3]));
 
-  return { scroll, bounds, show, needles };
+  const state = () => chunks.map((c) => ({ z: c.group.position.z, index: c.index }));
+  // Where every trunk of one chunk in three stands, for the tests: the same forest, however it is drawn.
+  const trunks = () => chunks.filter((c) => c.index % 3 === 0).map((c) => c.meshes.flatMap((m) => Array.from({ length: m.count }, (_, i) => {
+    const e = m.instanceMatrix.array;
+    return `${m.userData.band} ${m.userData.kind} ${Math.round(e[i * 16 + 12] * 100)} ${Math.round(e[i * 16 + 14] * 100)}`;
+  })).sort());
+  // Takes the forest out of the scene and gives back what it held on the graphics card.
+  function dispose() {
+    const materials = new Set();
+    for (const o of [...chunks.map((c) => c.group), ...close()]) {
+      o.traverse((m) => {
+        if (!m.isInstancedMesh) return;
+        materials.add(m.material);
+        if (m.customDepthMaterial) materials.add(m.customDepthMaterial);
+        m.geometry.dispose();
+        m.dispose();
+      });
+      o.removeFromParent();
+    }
+    for (const g of [...geos.near.flat(), ...geos.far.flat(), ...plantGeos]) g.dispose();
+    for (const m of materials) m.dispose();
+  }
+
+  return { scroll, bounds, show, needles, state, trunks, dispose };
 }
