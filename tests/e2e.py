@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T22, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T24, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -15,6 +15,7 @@ from urllib.parse import urljoin
 from urllib.request import urlopen
 
 from PIL import Image, ImageFont
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -388,6 +389,143 @@ def ask_driver(pg, w, h):
     pg.evaluate('__pp.step(1/60)')
     pg.mouse.down()
     pg.mouse.up()
+
+
+# Every frame: the camera in use (where it is, which way it looks, its lens) and the frame's time.
+REC = "(() => { window.__rec = []; const f = (t) => { window.__rec.push({ ...__pp.view(), shown: __pp.page().shown, t }); window.__raf = requestAnimationFrame(f); }; window.__raf = requestAnimationFrame(f); })()"
+# The next press, click or key is followed by eight frames that each take 150 ms: a slow start to the movement it asks for.
+SLOW = """(() => {
+  const slow = (n) => { const t = performance.now(); while (performance.now() - t < 150); if (n > 1) requestAnimationFrame(() => slow(n - 1)); };
+  const go = () => { for (const e of ['mouseup', 'click', 'keydown']) removeEventListener(e, go, true); requestAnimationFrame(() => slow(8)); };
+  for (const e of ['mouseup', 'click', 'keydown']) addEventListener(e, go, true);
+})()"""
+# How far apart two views are: the largest difference of a part of the direction, or of the lens.
+APART = "const apart = (a, b) => Math.max(Math.abs(a.fov - b.fov), ...a.dir.map((x, i) => Math.abs(x - b.dir[i])));"
+# The view has moved since frame `mark` of the recording, and has been still for the last 8 frames.
+MOVED_AND_STILL = "(mark) => { " + APART + " const r = window.__rec; return r.slice(mark).some((v) => apart(v, r[mark - 1]) > 1e-6) && r.slice(-9).every((v) => apart(v, r[r.length - 1]) < 1e-7); }"
+# A promise of the view having been still for 8 frames.
+STILL = "new Promise((done) => { " + APART + " let last = __pp.view(), n = 0; const f = () => { const v = __pp.view(); n = apart(v, last) < 1e-7 ? n + 1 : 0; last = v; if (n >= 8) done(); else requestAnimationFrame(f); }; requestAnimationFrame(f); })"
+# Once the view is `deg` degrees from where it is now, or its lens that far, `act` (JS) is done, in that same frame.
+ON_THE_WAY = """([deg, act]) => { const from = __pp.view(); window.__done = false; const f = () => { const v = __pp.view();
+  const turned = Math.acos(Math.min(1, v.dir.reduce((t, x, i) => t + x * from.dir[i], 0))) * 180 / Math.PI;
+  if (Math.max(turned, Math.abs(v.fov - from.fov)) < deg) { requestAnimationFrame(f); return; }
+  window.__done = { fov: v.fov, turned }; eval(act); }; requestAnimationFrame(f); }"""
+
+
+def angle(a, b):
+    """The angle (degrees) between two view directions."""
+    return math.degrees(2 * math.asin(min(1.0, math.dist(a, b) / 2)))
+
+
+def apart(a, b):
+    """How far two views are apart (degrees): the larger of the turn between them and the difference of their lenses."""
+    return max(angle(a['dir'], b['dir']), abs(a['fov'] - b['fov']))
+
+
+def settle(pg):
+    """Wait until the view has stopped moving."""
+    pg.evaluate(STILL)
+
+
+def frames(pg, n=2):
+    """Wait for `n` frames to have been drawn."""
+    pg.evaluate(f"new Promise((done) => {{ let n = {n}; const f = () => (--n ? requestAnimationFrame(f) : done()); requestAnimationFrame(f); }})")
+
+
+def record(pg, act, slow=False):
+    """The camera on every frame from just before `act` until the movement it starts is over (or 20 s have passed)."""
+    pg.evaluate(REC)
+    frames(pg, 3)
+    if slow:
+        pg.evaluate(SLOW)
+    mark = pg.evaluate('window.__rec.length')
+    act()
+    try:
+        pg.wait_for_function(MOVED_AND_STILL, arg=mark, timeout=20000)
+    except PlaywrightTimeout:
+        pass  # the checks on the recording say what is wrong with it
+    return pg.evaluate('(cancelAnimationFrame(window.__raf), window.__rec)')
+
+
+def smooth(rec, fov_change):
+    """Whether a recorded movement went smoothly to its place: (ok, what was measured). No frame covers more than 12 percent of the turn or of the
+    lens's change, it takes 8 frames or more, the first and last steps are under half the largest one (eased at both ends), and the lens goes one way
+    by `fov_change` degrees (0: it stays)."""
+    turns = [angle(a['dir'], b['dir']) for a, b in zip(rec, rec[1:])]
+    lens = [b['fov'] - a['fov'] for a, b in zip(rec, rec[1:])]
+    moving = [i for i in range(len(turns)) if turns[i] > 0.005 or abs(lens[i]) > 0.005]
+    if not moving:
+        return False, 'nothing moved'
+    total, zoom = angle(rec[0]['dir'], rec[-1]['dir']), rec[-1]['fov'] - rec[0]['fov']
+    part = max(turns) / max(total, 1e-9)
+    zpart = max(map(abs, lens)) / abs(zoom) if abs(zoom) > 0.5 else 0.0
+    ease = max(turns[moving[0]], turns[moving[-1]]) / max(turns)
+    one_way = all(d * zoom >= -1e-9 for d in lens) if abs(zoom) > 0.5 else max(map(abs, lens)) < 0.01
+    ok = total > 3 and part <= 0.12 and zpart <= 0.12 and len(moving) >= 8 and ease < 0.5 and one_way and abs(zoom - fov_change) < 0.5
+    return ok, f'turn {total:.1f} deg in {len(moving)} frames, largest step {max(turns):.2f} deg ({part:.0%}), lens {zoom:+.1f} deg, largest step {max(map(abs, lens)):.2f} ({zpart:.0%}), end steps {ease:.2f} of the largest'
+
+
+def largest(rec):
+    """The largest step of one frame in a recording: (turn, lens), degrees."""
+    return (max(angle(a['dir'], b['dir']) for a, b in zip(rec, rec[1:])), max(abs(b['fov'] - a['fov']) for a, b in zip(rec, rec[1:])))
+
+
+def peak(rec):
+    """The fastest moment of a recording (degrees a second), turn or lens."""
+    return max(apart(a, b) * 1000 / (b['t'] - a['t']) for a, b in zip(rec, rec[1:]) if b['t'] > a['t'])
+
+
+def look_again(pg):
+    """With the pointer free, Esc also stops the looking and brings the start card up: press its button, if it is there."""
+    if pg.is_visible('#go'):
+        pg.click('#go')
+        frames(pg)
+
+
+def aim_at(pg, spot):
+    look_again(pg)
+    for _ in range(3):
+        pg.evaluate(f"(() => {{ const a = __pp.aimAt({spot}); __pp.look(a[0], a[1]); __pp.step(1/60); }})()")
+    w, h = pg.viewport_size['width'], pg.viewport_size['height']
+    pg.mouse.move(w // 2, h // 2)
+    frames(pg, 3)
+
+
+HIS_FACE = '-0.38, 1.13, 0.5'
+PILE_SPOT = '0.38, 0.69, 0.3'
+
+
+def aim_driver(pg):
+    aim_at(pg, HIS_FACE)
+
+
+def folder_spot(pg):
+    return ', '.join(str(v) for v in pg.evaluate('__pp.cv().at'))
+
+
+def press(pg):
+    pg.mouse.down()
+    pg.mouse.up()
+
+
+def click_to(pg, spot):
+    """Look at `spot`, click, and wait for the view to get where that takes it: the view there."""
+    aim_at(pg, spot)
+    record(pg, lambda: press(pg))
+    return pg.evaluate('__pp.view()')
+
+
+def point_at_driver(pg, yaw):
+    """Look `yaw` degrees, then move the free pointer to somewhere on the driver (True), if any of him is in sight."""
+    look_again(pg)
+    pg.evaluate(f'__pp.look({yaw}, -8); __pp.step(1/60)')
+    for x in range(20, 720, 40):
+        for y in range(300, 880, 60):
+            pg.mouse.move(x, y)
+            frames(pg)
+            if info(pg)['hovered'] == 'driver':
+                return True
+    return False
 
 
 def run(p):
@@ -1806,18 +1944,16 @@ def run(p):
               and vis('#card') and pg.evaluate('__pp.page().fov') == 70 and i3['driver']['target'] != 'you', f"{pg.evaluate('__pp.page()')}, card {vis('#card')}, driver {i3['driver']['target']}")
         ctx.close()
 
-        # Reduced motion: the view jumps to his face and the page is up at once; with motion allowed it is not up after 150 ms.
+        # Reduced motion: the view moves to his face too (more slowly: T24 measures it) and the page comes up.
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, reduced='reduce')
         ask_driver(pg, 1440, 900)
-        pg.wait_for_timeout(150)
-        calm = pg.evaluate('__pp.page()')
+        up = True
+        try:
+            pg.wait_for_function('__pp.page().shown && __pp.page().fov === 48', timeout=15000)
+        except PlaywrightTimeout:
+            up = False
+        check('T17 with reduced motion the view still reaches his face and the page comes up', up, str(pg.evaluate('__pp.page()')))
         ctx.close()
-        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
-        ask_driver(pg, 1440, 900)
-        pg.wait_for_timeout(150)
-        lively = pg.evaluate('__pp.page()')
-        ctx.close()
-        check('T17 with reduced motion the view is on his face and the page is up within 150 ms; with motion allowed it is not (the swing takes 0.7 s)', calm['shown'] and calm['fov'] == 48 and not lively['shown'] and lively['fov'] > 48, f'reduced {calm}, normal {lively}')
 
         # A browser that refuses the clipboard: the fallback must give the keyboard back to the button.
         ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK + "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });")
@@ -2153,13 +2289,21 @@ def run(p):
             check(f'T18 no console errors or warnings at {w}x{h}', not logs, '; '.join(logs[:3]))
             ctx.close()
 
-        # With motion allowed the books take a moment to rise; with reduced motion they are up at once.
-        for reduced, up in (('reduce', True), ('no-preference', False)):
+        # The pile rises and lies back a little each frame, with reduced motion too: at once would be a jump in front of her.
+        for reduced in ('reduce', 'no-preference'):
             ctx, pg, logs = fresh(browser, 1440, 810, NO_LOCK, reduced=reduced)
-            ask_pile(pg, 1440, 810)
-            pg.wait_for_timeout(150)
-            lift = pg.evaluate('__pp.page().lift')
-            check(f'T18 with {"reduced motion" if up else "motion allowed"} the books are {"up within 150 ms" if up else "still rising 150 ms after the click"}', (lift == 1) if up else (0 < lift < 0.9), f'lift {lift}')
+            for way, act, end in (('rises', lambda: ask_pile(pg, 1440, 810), 1), ('lies back', lambda: pg.keyboard.press('Escape'), 0)):
+                pg.evaluate("(() => { window.__lift = [__pp.page().lift]; const f = () => { window.__lift.push(__pp.page().lift); window.__raf = requestAnimationFrame(f); }; window.__raf = requestAnimationFrame(f); })()")
+                act()
+                done = True
+                try:
+                    pg.wait_for_function(f'__pp.page().lift === {end} && window.__lift.at(-1) === {end}', timeout=20000)
+                except PlaywrightTimeout:
+                    done = False
+                lifts = pg.evaluate('(cancelAnimationFrame(window.__raf), window.__lift)')
+                steps = [abs(b - a) for a, b in zip(lifts, lifts[1:])]
+                check(f'T18 with {"reduced motion" if reduced == "reduce" else "motion allowed"} the pile {way} over many frames, no frame more than a sixth of the way',
+                      done and sum(d > 0 for d in steps) >= 10 and max(steps) <= 1 / 6, f'largest step {max(steps):.3f} in {sum(d > 0 for d in steps)} frames, done {done}')
             ctx.close()
 
         # With the pointer really locked: a click on the pile opens the shelf, lets go of the pointer and holds the start button for a moment; Esc and the X go the way they do for his page.
@@ -2616,6 +2760,259 @@ def run(p):
             check(f'{tag}: a second click puts the visor up and the words face her again', back['open'] == 0 and back['facing'], str(back))
             check(f'{tag}: no console errors or warnings', not logs, '; '.join(logs[:3]))
             ctx.close()
+
+    if wants('T24'):
+        # The view moves to its place and back, it does not jump: measured frame by frame through real clicks, with and without reduced motion, and with slow frames.
+        peaks = {}
+        for reduced in ('no-preference', 'reduce'):
+            for slow in (False, True):
+                ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, reduced=reduced)
+                tag = f"T24 {'reduced motion' if reduced == 'reduce' else 'motion allowed'}{', slow first frames' if slow else ''}:"
+                def moves(name, act, fov, said_as):
+                    rec = record(pg, act, slow)
+                    ok, said = smooth(rec, fov)
+                    check(f'{tag} {said_as}', ok and (name != 'click' or pg.evaluate('__pp.page().shown')), said)
+                    if not slow:
+                        peaks[reduced, name] = peak(rec)
+                    if name == 'click':
+                        up = next((v['fov'] for v in rec if v['shown']), None)  # the lens (70 at the start, 48 at the end) when the page came up
+                        check(f'{tag} and his page comes up only when the view is nearly there', not rec[0]['shown'] and up is not None and up < 52, f'lens {up} when it came up')
+
+                aim_driver(pg)
+                moves('click', lambda: press(pg), -22, 'a click on the driver zooms in smoothly to his face')
+                moves('to the Timeline', lambda: pg.click('#tab-timeline'), 0, 'a click on the Timeline tab moves the view smoothly to its place')
+                moves('back to About', lambda: pg.click('#tab-about'), 0, 'and the About tab moves it back just as smoothly')
+                moves('Esc', lambda: pg.keyboard.press('Escape'), 22, 'Esc zooms back out smoothly')
+                click_to(pg, HIS_FACE)
+                moves('the X', lambda: pg.click('#ab-close'), 22, 'and so does the X')
+                ctx.close()
+
+        for name in ('click', 'to the Timeline', 'back to About', 'Esc', 'the X'):
+            usual, calmer = peaks['no-preference', name], peaks['reduce', name]
+            check(f'T24 with reduced motion no moment of "{name}" is faster than with motion allowed (it is the same path, more slowly)', calmer <= usual * 0.85, f'fastest {calmer:.0f} deg/s, with motion allowed {usual:.0f}')
+
+        # From a view off to one side (the pointer free, only part of him in sight), and the books and the CV, which open with the same movement.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+        seen = point_at_driver(pg, -15)
+        ok, said = smooth(record(pg, lambda: press(pg)), -22) if seen else (False, 'no part of him under the pointer')
+        check('T24 a click on the part of him in sight, looking well to the side of his face, zooms in smoothly too', ok, said)
+        ok, said = smooth(record(pg, lambda: pg.keyboard.press('Escape')), 22)
+        back = info(pg)['yaw']
+        check('T24 and Esc takes the view smoothly back to that side', ok and abs(back + 15) < 0.5, f'{said}; yaw {back}')
+        for name, spot, lens in (('the books', '0.38, 0.69, 0.3', -12), ('the CV folder', None, -6)):
+            at = spot or ', '.join(str(v) for v in pg.evaluate('__pp.cv().at'))
+            aim_at(pg, at)
+            ok, said = smooth(record(pg, lambda: press(pg)), lens)
+            check(f'T24 a click on {name} zooms in smoothly', ok, said)
+            ok, said = smooth(record(pg, lambda: pg.keyboard.press('Escape')), -lens)
+            check(f'T24 and Esc leaves {name} smoothly', ok, said)
+
+        # Changing her mind in the middle of a movement: it goes on from where the view is.
+        aim_driver(pg)
+        start = pg.evaluate('__pp.view()')
+
+        def back_early():
+            pg.evaluate(ON_THE_WAY, [7, "dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true }))"])
+            press(pg)
+            pg.wait_for_function('window.__done', timeout=20000)
+
+        rec = record(pg, back_early)
+        turn, lens = largest(rec)
+        low = min(v['fov'] for v in rec)
+        check('T24 Esc in the middle of the zoom turns back from where the view is, with no snap', turn <= 3 and lens <= 3 and 48 < low < 66 and rec[-1]['fov'] == 70 and angle(rec[-1]['dir'], start['dir']) < 0.1,
+              f'largest step {turn:.2f} deg, lens {lens:.2f}, lens went down to {low:.1f}, ends {rec[-1]["fov"]:.1f}')
+        aim_driver(pg)
+        start = pg.evaluate('__pp.view()')
+        click_to(pg, HIS_FACE)
+
+        def in_again():
+            # On the way back: Esc brought the start card up (the pointer is free), so its button, and then a click on him where he is by then.
+            pg.evaluate(ON_THE_WAY, [6, """(() => { document.getElementById('go').click(); const c = document.getElementById('c'), [x, y] = __pp.glasses();
+              const at = { clientX: x, clientY: y + 60, button: 0, bubbles: true };
+              c.dispatchEvent(new MouseEvent('mousemove', at));
+              requestAnimationFrame(() => { window.__done.fov = __pp.view().fov; c.dispatchEvent(new MouseEvent('mousedown', at)); dispatchEvent(new MouseEvent('mouseup', at)); window.__done.clicked = true; }); })()"""])
+            pg.keyboard.press('Escape')
+            pg.wait_for_function('window.__done && window.__done.clicked', timeout=20000)
+            pg.wait_for_function('__pp.page().shown && __pp.view().fov === 48', timeout=20000)
+
+        rec = record(pg, in_again)
+        turn, lens = largest(rec)
+        at_click = pg.evaluate('window.__done.fov')
+        check('T24 a click on him while the view is still on its way back goes in again from where it is, with no snap', turn <= 3 and lens <= 3 and pg.evaluate('__pp.page().shown') and rec[-1]['fov'] == 48 and 50 < at_click < 69,
+              f'largest step {turn:.2f} deg, lens {lens:.2f}, lens at the second click {at_click:.1f}, shown {pg.evaluate("__pp.page().shown")}')
+        rec = record(pg, lambda: pg.keyboard.press('Escape'))
+        check('T24 and Esc after that still gives back the view she had before the first of the two clicks', angle(rec[-1]['dir'], start['dir']) < 0.1 and rec[-1]['fov'] == 70, f'{angle(rec[-1]["dir"], start["dir"]):.2f} deg off, lens {rec[-1]["fov"]}')
+        click_to(pg, HIS_FACE)
+
+        def two_tabs():
+            pg.evaluate(ON_THE_WAY, [6, "document.getElementById('tab-about').click()"])
+            pg.click('#tab-timeline')
+            pg.wait_for_function('window.__done', timeout=20000)
+
+        rec = record(pg, two_tabs)
+        turn, lens = largest(rec)
+        check('T24 a change of tab in the middle of the movement goes on from where the view is, with no snap', turn <= 3 and lens <= 0.01 and pg.evaluate('__pp.page().tab') == 'about', f'largest step {turn:.2f} deg, lens {lens:.2f}')
+        check('T24 no console errors or warnings', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # Where a page's view comes to rest depends on the page, the tab and the window's shape, not on where she was looking.
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK)
+
+        def close():
+            record(pg, lambda: pg.keyboard.press('Escape'))
+
+        def same(name, views):
+            off = max(apart(views[0], v) for v in views[1:])
+            check(f'T24 {name} comes to rest at the same place however she got there', off < 0.05, f'{off:.3f} deg apart at most, over {len(views)} ways')
+
+        views = [click_to(pg, HIS_FACE)]
+        record(pg, lambda: pg.click('#tab-timeline'))
+        first_timeline = pg.evaluate('__pp.view()')
+        record(pg, lambda: pg.click('#tab-about'))
+        views.append(pg.evaluate('__pp.view()'))
+        close()
+        views.append(click_to(pg, '-0.38, 0.9, 0.45'))
+        close()
+        seen = point_at_driver(pg, -15)
+        record(pg, lambda: press(pg))
+        views.append(pg.evaluate('__pp.view()'))
+        same('the About page', views)
+        record(pg, lambda: pg.click('#tab-timeline'))
+        tl = [first_timeline, pg.evaluate('__pp.view()')]
+        record(pg, lambda: pg.click('#tab-about'))
+        record(pg, lambda: pg.click('#tab-timeline'))
+        tl.append(pg.evaluate('__pp.view()'))
+        same('the Timeline', tl)
+        close()
+        for name, spots in (('the books', (PILE_SPOT, '0.44, 0.69, 0.34')), ('the CV folder', (folder_spot(pg), '0.62, 0.93, -0.33'))):
+            got = []
+            for spot in spots:
+                got.append(click_to(pg, spot))
+                close()
+            same(name, got)
+
+        # A window that really changes shape: at rest the view follows it at once, in the middle of a movement it carries on to the new place.
+        small = {'width': 1280, 'height': 720}
+        narrow = {'width': 390, 'height': 844}
+        wide = {'width': 1440, 'height': 900}
+        want = {}
+        for size in (small, narrow):
+            pg.set_viewport_size(size)
+            frames(pg, 3)
+            want[size['width']] = click_to(pg, HIS_FACE)
+            close()
+        pg.set_viewport_size(wide)
+        frames(pg, 3)
+        click_to(pg, HIS_FACE)
+        pg.set_viewport_size(small)
+        frames(pg, 3)
+        off = apart(pg.evaluate('__pp.view()'), want[1280])
+        check('T24 at rest a window that changes shape takes the view to where a first click in that shape would, at once', off < 0.05, f'{off:.3f} deg off')
+        close()
+        for size in (small, narrow):
+            pg.set_viewport_size(wide)
+            frames(pg, 3)
+            aim_driver(pg)
+
+            def reshape():
+                press(pg)
+                pg.wait_for_function('__pp.view().fov < 64', timeout=20000)
+                pg.set_viewport_size(size)
+
+            rec = record(pg, reshape)
+            settle(pg)
+            turn, lens = largest(rec)
+            off = apart(pg.evaluate('__pp.view()'), want[size['width']])
+            check(f'T24 a window turned {size["width"]}x{size["height"]} in the middle of the zoom: the view carries on to the new place with no snap', turn <= 5 and lens <= 3 and off < 0.05,
+                  f'largest step {turn:.2f} deg, lens {lens:.2f}, {off:.3f} deg off at the end')
+            close()
+        check('T24 no console errors or warnings through the changes of shape', not logs, '; '.join(logs[:3]))
+        ctx.close()
+
+        # A machine too slow for its frame rate draws fewer pixels (main.js measure): the page it has open must not move for it.
+        for name, spot in (('the About page', HIS_FACE), ('the Timeline', HIS_FACE), ('the books', PILE_SPOT), ('the CV folder', None)):
+            ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+            ctx.add_init_script(NO_LOCK)
+            pg = ctx.new_page()
+            pg.goto(URL)
+            pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+            pg.click('#go')
+            frames(pg, 3)
+            at = spot or folder_spot(pg)
+            if name == 'the Timeline':
+                click_to(pg, at)
+            else:
+                aim_at(pg, at)
+            act = (lambda: pg.click('#tab-timeline')) if name == 'the Timeline' else (lambda: press(pg))
+            record(pg, act)
+            rest = pg.evaluate('__pp.view()')
+            pg.evaluate(REC)
+            frames(pg, 3)
+            stepped = pg.evaluate('__pp.stepDown()')
+            frames(pg, 6)
+            shifted = max(apart(rest, v) for v in pg.evaluate('(cancelAnimationFrame(window.__raf), window.__rec)'))
+            check(f'T24 the pixel ratio stepping down with {name} open leaves the view where it is', stepped and shifted < 0.01, f'moved {shifted:.3f} deg, stepped {stepped}')
+            if name == 'the Timeline':
+                record(pg, lambda: pg.click('#tab-about'))
+            else:
+                record(pg, lambda: pg.keyboard.press('Escape'))
+                aim_at(pg, at)
+
+            def down_on_the_way():
+                pg.evaluate(ON_THE_WAY, [6, '__pp.stepDown()'])
+                act()
+                pg.wait_for_function('window.__done', timeout=20000)
+
+            rec = record(pg, down_on_the_way)
+            turn, lens = largest(rec)
+            total = angle(rec[0]['dir'], rec[-1]['dir'])
+            off = apart(rec[-1], rest)
+            check(f'T24 and in the middle of the movement to {name} it carries on to the same place with no snap', pg.evaluate('__pp.info().pixelRatio') == 1 and off < 0.05 and turn <= 0.12 * total and lens <= 3,
+                  f'largest step {turn:.2f} of {total:.1f} deg, lens {lens:.2f}, {off:.3f} deg off where it rested before')
+            ctx.close()
+
+        # And the same from a real slow machine: every frame held 40 ms until the page itself steps down.
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+        ctx.add_init_script(NO_LOCK)
+        pg = ctx.new_page()
+        pg.goto(URL)
+        pg.wait_for_function("window.__pp && document.getElementById('go').textContent === 'Look around'", timeout=60000)
+        pg.click('#go')
+        frames(pg, 3)
+        rest = click_to(pg, HIS_FACE)
+        was = info(pg)['pixelRatio']
+        pg.evaluate(REC)
+        pg.evaluate("(() => { const slow = () => { const t = performance.now(); while (performance.now() - t < 40); if (__pp.info().pixelRatio === %s) requestAnimationFrame(slow); }; requestAnimationFrame(slow); })()" % was)
+        dropped = True
+        try:
+            pg.wait_for_function(f'__pp.info().pixelRatio < {was}', timeout=40000)
+        except PlaywrightTimeout:
+            dropped = False
+        frames(pg, 6)
+        shifted = max(apart(rest, v) for v in pg.evaluate('(cancelAnimationFrame(window.__raf), window.__rec)'))
+        check('T24 a slow high-DPI machine stepping its pixel ratio down with his page open does not move the view', dropped and was > 1 and shifted < 0.01, f'ratio {was} to {info(pg)["pixelRatio"]}, moved {shifted:.3f} deg')
+        ctx.close()
+
+        # On a phone all of his glasses are on the screen, on both tabs.
+        ctx, pg, logs = fresh(browser, 390, 844, init=NO_LOCK)
+        click_to(pg, HIS_FACE)
+        for tab in ('about', 'timeline'):
+            if tab == 'timeline':
+                record(pg, lambda: pg.click('#tab-timeline'))
+            frames(pg, 45)  # his head has turned to her
+            l, top, r, bottom = pg.evaluate('__pp.glassesBox()')
+            sheet = pg.evaluate("document.getElementById('about').getBoundingClientRect().top")
+            check(f'T24 at 390x844 both rims of his glasses are on the screen, above the sheet, on the {tab} tab', l >= 0 and r <= 390 and top >= 0 and bottom < sheet, f'x {l} to {r}, y {top} to {bottom}, sheet top {sheet:.0f}')
+        ctx.close()
+
+        # Eyes: the dark cat-eye lenses are hers alone, close enough to read as one pair; his clear glasses stay.
+        ctx, pg, logs = open_page(browser)
+        eyes = pg.evaluate('__pp.eyewear()')
+        him, her = eyes['driver'], eyes['passenger']
+        check('T24 the driver wears no dark lenses, and still wears his clear glasses', not him['dark'] and him['clear'], str(him))
+        check('T24 she wears the dark lenses and no clear glasses', her['dark'] and not her['clear'], str(her))
+        check('T24 her two lenses read as one pair: the gap over her nose is 10 to 20 mm, under 40 percent of a lens', 10 <= her.get('gap', 0) <= 20 and her['gap'] <= 0.4 * her['width'], f"gap {her.get('gap', 0):.1f} mm, lens {her.get('width', 0):.1f} mm")
+        ctx.close()
 
     browser.close()
 

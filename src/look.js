@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, deg, easeInOut } from './util.js';
+import { clamp, deg, easeInOut } from './util.js';
 import { HIT_LAYER } from './interior.js';
 import { MIRROR_LAYER } from './mirror.js';
 import { LINKS } from './links.js';
@@ -19,6 +19,14 @@ const REACH = 1.2;
 const HOVER = new THREE.Color('#5a3d00');
 const PRESS = 0.18; // s: an arcade button sinks and comes back
 const PRESS_DEPTH = 0.0045; // m
+// The view's own movements (to a close shot, from one tab's shot to the next, and back). Each is eased at both ends and takes this long, in seconds; with
+// reduced motion on it is the same eased path taken more slowly, in and out, so that no moment of it is as fast.
+const SWING_IN = 0.7;
+const SWING_BACK = 0.6;
+const SWING_CALM = 1.0;
+const NONE = { yaw: 0, pitch: 0, fov: 0 };
+// The most of a movement that one frame may cover: after a slow frame it takes longer instead of jumping ahead.
+const SWING_STEP = 0.05;
 
 // The two cameras, the looking state machine and everything the player can click.
 // ready(): whether the scene is up; before that, and after a failed build, the keys and the mouse do nothing.
@@ -59,12 +67,12 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     mode: 'fp', looking: 'idle', yaw: 0, pitch: deg(-4),
     win: 0, winTarget: 0, visorT: 0, visorTarget: 0, gloveT: 0, gloveTarget: 0, hovered: null,
     lockBlockedUntil: 0, pending: false, fps: false, waiting: null, noStartUntil: 0,
-    screen: null, swing: 0, ret: 0, before: null, swingFrom: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
+    screen: null, swing: 1, settle: 1, off: NONE, returning: false, before: null, swingFrom: null, frame: null, refocus: false, // the page that is open, and the camera swing to and from it
   };
   let screens = null;
   const pages = {}; // the pages that open from the car, by name: 'about', 'projects' and 'cv'
   const FOV = eyes.fov;
-  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view jumps to his face instead of swinging
+  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // with reduced motion on, the view still moves to his face, more slowly (SWING_CALM)
   const FOV_PAGE = 48; // the close shot while his page is open
   const FOV_BOOKS = 58; // and while the books are up
   const FOV_CV = 64; // and while the CV is open (wide enough to show the whole folder in the gap beside the reader)
@@ -139,7 +147,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   });
 
   function turn(dx, dy) {
-    if (s.screen || s.ret > 0) return; // his page is open, or the view is still coming back from it
+    if (s.screen || s.returning) return; // his page is open, or the view is still coming back from it
     s.yaw = clamp(s.yaw + dx * RAD_PER_PX, -YAW_MAX, YAW_MAX);
     s.pitch = clamp(s.pitch - dy * RAD_PER_PX, PITCH_MIN, PITCH_MAX);
   }
@@ -220,61 +228,82 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   const CENTRE = new THREE.Vector2(0, 0);
 
   // His page: he turns to you, the view closes in on his face, and the page opens from his glasses.
-  const wp = new THREE.Vector3();
+  const AXIS_X = new THREE.Vector3(1, 0, 0);
+  const AXIS_Y = new THREE.Vector3(0, 1, 0);
   // The close shot for the page that is open: yaw, pitch and the lens.
   const frameOf = (tab = 'about') => (s.screen === 'projects' ? frameBooks() : s.screen === 'cv' ? frameFolder() : frameFace(tab));
-  // The books are raised in front of her: she looks at them, a little above the middle of the screen's lower half, where the shelf leaves them room.
+  // The books are raised in front of her: she looks at them, low on the screen, where the shelf leaves them room. They stand a little right of the middle,
+  // by the same angle in a window of any shape (so the sideways place is counted in half window heights).
   function frameBooks() {
-    return frameOn(books.spot(), FOV_BOOKS);
+    return frameOn(books.spot(), FOV_BOOKS, 0.28 / eyes.aspect, -0.84);
   }
   // The CV is the folder on the dash. The reader is a panel 820 px wide (or the window less 16 px) in the middle of the screen (see #cvbox in screens.css). The folder is
   // about 0.45 of the window's height wide on screen: when the gap left of the reader is that wide (a very wide window) the view puts the folder in the middle of the
-  // gap, seen beside the reader (0.125 back from the gap's middle, because the view tilts down to the folder and that pulls it toward the edge); when it is not
+  // gap, seen beside the reader (0.06 short of the gap's middle, because the view tilts down to the folder and that pulls it toward the edge); when it is not
   // (a laptop, a phone) the view is the same close-up with the folder low in the middle, under the reader, so that no sliver of it shows beside the panel.
   function frameFolder() {
     const gap = (innerWidth - Math.min(820, innerWidth - 16)) / 2;
     const beside = !screens.narrow() && gap >= 0.5 * innerHeight;
-    return frameOn(interior.cvHit.position, FOV_CV, beside ? gap / innerWidth - 1 + 0.125 : 0, beside ? -0.2 : -0.5);
+    return frameOn(interior.cvHit.position, FOV_CV, beside ? gap / innerWidth - 1 + 0.06 : 0, beside ? -0.2 : -0.54);
   }
   // tx, ty: where the spot sits on the screen, from -1 to 1 (the middle is 0; a negative ty is the lower half).
-  function frameOn(spot, fov, tx = 0, ty = -0.5) {
-    eyes.updateWorldMatrix(true, false);
-    body.updateWorldMatrix(true, false);
-    const d = spot.clone().sub(body.worldToLocal(eyes.getWorldPosition(wp)));
+  // The eye sits ahead of the neck's pivot, so turning the head also moves it: the shot is aimed from where the eye will be once it has turned to the shot
+  // (found by going round a few times), not from where it is now. So the shot depends only on the spot, the lens and the window's shape.
+  function frameOn(spot, fov, tx, ty) {
     const tv = Math.tan(deg(fov) / 2);
-    return {
-      yaw: clamp(Math.atan2(d.x, -d.z) - Math.atan(tx * tv * eyes.aspect), -YAW_MAX, YAW_MAX),
-      pitch: clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(ty * tv), PITCH_MIN, PITCH_MAX),
-      fov,
-    };
+    const eye = new THREE.Vector3();
+    let yaw = 0;
+    let pitch = 0;
+    for (let n = 0; n < 12; n++) {
+      eye.copy(eyes.position).applyAxisAngle(AXIS_X, pitch).applyAxisAngle(AXIS_Y, -yaw).add(neck.position);
+      const d = eye.subVectors(spot, eye);
+      yaw = clamp(Math.atan2(d.x, -d.z) - Math.atan(tx * tv * eyes.aspect), -YAW_MAX, YAW_MAX);
+      pitch = clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(ty * tv), PITCH_MIN, PITCH_MAX);
+    }
+    return { yaw, pitch, fov };
   }
+  // The yaw and pitch that put his face where the page leaves room for it: left of the side sheet, above a bottom sheet, or (the wide Timeline panel across the
+  // top) low and a little left of the middle, so his glasses are below the panel.
   function frameFace(tab) {
-    // The yaw and pitch that put his face where the page leaves room for it: left of the side sheet, above a bottom sheet, or (the wide Timeline panel across the
-    // top) low and a little left of the middle, so his glasses are below the panel.
-    eyes.updateWorldMatrix(true, false);
-    body.updateWorldMatrix(true, false);
-    const d = driver.face.clone().sub(body.worldToLocal(eyes.getWorldPosition(wp)));
-    const tv = Math.tan(deg(FOV_PAGE) / 2);
-    const th = tv * eyes.aspect;
-    const narrow = screens.narrow();
-    const [tx, ty] = narrow ? [0, 0.5] : tab === 'timeline' ? [-0.3, -0.5] : [-0.56, 0.08];
-    return {
-      yaw: clamp(Math.atan2(d.x, -d.z) - Math.atan(tx * th), -YAW_MAX, YAW_MAX),
-      pitch: clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) - Math.atan(ty * tv), PITCH_MIN, PITCH_MAX),
-      fov: FOV_PAGE,
-    };
+    // Over a bottom sheet (a phone) his head is what has to be in the middle, high up. driver.face lies a little to its right and above his glasses, so it is
+    // aimed that much off the middle, by the same angle in a window of any shape.
+    const [tx, ty] = screens.narrow() ? [0.33 / eyes.aspect, 0.7] : tab === 'timeline' ? [-0.256, -0.56] : [-0.63, 0.088];
+    return frameOn(driver.face, FOV_PAGE, tx, ty);
+  }
+  // Start a movement from where the view is now (also in the middle of another one) to `frame`.
+  function moveTo(frame) {
+    s.swingFrom = { yaw: s.yaw, pitch: s.pitch, fov: eyes.fov };
+    s.frame = frame;
+    s.swing = 0;
+    s.off = NONE;
+    s.settle = 1;
+  }
+  // Where the movement has got to: the eased path to the frame, plus what is left of a change of window that came on the way.
+  const between = (key) => s.swingFrom[key] + (s.frame[key] - s.swingFrom[key]) * easeInOut(s.swing) + s.off[key] * (1 - easeInOut(s.settle));
+  // The window changed shape while a page is open. At rest the view follows it at once, as the page itself does (so it keeps step while an edge is dragged).
+  // In the middle of a movement it carries on from where it is: the movement goes on to the new shot, and the difference is eased away.
+  function retarget(frame) {
+    if (['yaw', 'pitch', 'fov'].every((key) => frame[key] === s.frame[key])) return; // nothing that the shot depends on has changed
+    if (s.swing === 1 && s.settle === 1) {
+      s.frame = frame;
+      return;
+    }
+    const at = { yaw: between('yaw'), pitch: between('pitch'), fov: between('fov') };
+    s.frame = frame;
+    s.off = NONE;
+    s.off = { yaw: at.yaw - between('yaw'), pitch: at.pitch - between('pitch'), fov: at.fov - between('fov') };
+    s.settle = 0;
   }
   function openPage(name) {
     if (s.screen || !pages[name]) return;
     s.screen = name;
     s.refocus = false;
-    s.swing = 0;
-    s.ret = 0;
-    s.before = { yaw: s.yaw, pitch: s.pitch, fov: FOV };
-    s.swingFrom = s.before; // where the swing to the close shot starts (a change of tab starts a new one); `before` is what Esc gives back
-    s.frame = frameOf();
+    // `before` is what closing gives back; asked again while still on the way back, that is where she was looking the first time.
+    if (!s.returning) s.before = { yaw: s.yaw, pitch: s.pitch, fov: FOV };
+    s.returning = false;
+    moveTo(frameOf());
     if (name === 'about') driver.faceYou(true);
-    else if (name === 'projects') books.lift(true, calm.matches);
+    else if (name === 'projects') books.lift(true);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     tint(s.hovered, false);
     s.hovered = null;
@@ -284,18 +313,17 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
   // His page changed tab while open (the Timeline wants him lower than the About page does): swing to the new close shot from where the view is now.
   function reframe() {
     if (!s.screen || !pages[s.screen].isOpen()) return;
-    s.swingFrom = { yaw: s.yaw, pitch: s.pitch, fov: eyes.fov };
-    s.frame = frameOf(pages[s.screen].tab?.());
-    s.swing = 0;
+    moveTo(frameOf(pages[s.screen].tab?.()));
   }
   function closePage({ viaClick = false } = {}) {
     if (!s.screen) return;
     const was = s.screen;
     s.screen = null;
-    s.ret = 0.6;
+    s.returning = true;
+    moveTo(s.before);
     s.refocus = !viaClick;
     if (was === 'about') driver.faceYou(false);
-    else if (was === 'projects') books.lift(false, calm.matches);
+    else if (was === 'projects') books.lift(false);
     refresh();
     if (viaClick && s.looking === 'idle') start();
   }
@@ -379,24 +407,19 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
 
   // The close shot: from where she was looking to his face (and back), with the lens drawing in.
   function swing(dt) {
+    if (!s.screen && !s.returning) return;
+    const time = calm.matches ? SWING_CALM : s.screen ? SWING_IN : SWING_BACK;
+    const step = Math.min(dt / time, SWING_STEP);
+    s.swing = Math.min(1, s.swing + step);
+    s.settle = Math.min(1, s.settle + step);
+    s.yaw = between('yaw');
+    s.pitch = between('pitch');
+    eyes.fov = between('fov');
+    eyes.updateProjectionMatrix();
     if (s.screen) {
-      s.swing = calm.matches ? 1 : Math.min(1, s.swing + dt / 0.7);
-      const e = easeInOut(s.swing);
-      s.yaw = s.swingFrom.yaw + (s.frame.yaw - s.swingFrom.yaw) * e;
-      s.pitch = s.swingFrom.pitch + (s.frame.pitch - s.swingFrom.pitch) * e;
-      eyes.fov = s.swingFrom.fov + (s.frame.fov - s.swingFrom.fov) * e;
-      eyes.updateProjectionMatrix();
       if (s.swing >= 0.8 && !pages[s.screen].isOpen()) pages[s.screen].open('about');
       pages[s.screen].update();
-    } else if (s.ret > 0) {
-      s.ret = Math.max(0, s.ret - dt);
-      const done = s.ret === 0 || calm.matches;
-      if (done) s.ret = 0;
-      s.yaw = done ? s.before.yaw : damp(s.yaw, s.before.yaw, 12, dt);
-      s.pitch = done ? s.before.pitch : damp(s.pitch, s.before.pitch, 12, dt);
-      eyes.fov = done ? FOV : damp(eyes.fov, FOV, 12, dt);
-      eyes.updateProjectionMatrix();
-    }
+    } else if (s.swing === 1 && s.settle === 1) s.returning = false;
   }
 
   function update(dt) {
@@ -433,7 +456,7 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
-    if (s.screen) s.frame = frameOf(pages[s.screen].isOpen() ? pages[s.screen].tab?.() : undefined); // a window that changes shape (a page still swinging in opens on About, whatever tab it was closed on) while his page is open (side sheet or bottom sheet): frame him again
+    if (s.screen) retarget(frameOf(pages[s.screen].isOpen() ? pages[s.screen].tab?.() : undefined)); // a window that changes shape (a page still swinging in opens on About, whatever tab it was closed on) while his page is open (side sheet or bottom sheet): frame him again
   }
 
   refresh();
@@ -453,6 +476,5 @@ export function buildLook({ canvas, body, scene, interior, car, ui, driver, book
     visorTo(v) { s.visorT = s.visorTarget = clamp(v, 0, 1); },
     gloveTo(v) { s.gloveT = s.gloveTarget = clamp(v, 0, 1); },
     act,
-    damp,
   };
 }

@@ -260,6 +260,11 @@ async function run(renderer) {
     if (times.length < 2) return 0;
     return ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]);
   }
+  function stepDown() {
+    pixelRatio = pixelRatio > 1.25 ? 1.25 : 1;
+    renderer.setPixelRatio(pixelRatio);
+    resize();
+  }
   function measure(now) {
     times.push(now);
     while (times.length && now - times[0] > 2000) times.shift();
@@ -271,9 +276,7 @@ async function run(renderer) {
     if (f && f < 45 && now - times[0] > 1500) {
       slowSince ??= now;
       if (now - slowSince > 3000 && pixelRatio > 1) {
-        pixelRatio = pixelRatio > 1.25 ? 1.25 : 1;
-        renderer.setPixelRatio(pixelRatio);
-        resize();
+        stepDown();
         slowSince = null;
         times.length = 0;
       }
@@ -438,6 +441,18 @@ async function run(renderer) {
       }
       return out;
     },
+    // What each of the two wears on the eyes: dark lenses, clear glasses; and, with dark lenses, the gap between them over the nose and the width of one (mm).
+    eyewear: () => Object.fromEntries([['driver', driver.person], ['passenger', passenger.person]].map(([who, p]) => {
+      const out = { dark: !!p.lensMarks, clear: !!p.glassesPoint };
+      if (p.lensMarks) {
+        const left = p.lensMarks[-1].map((o) => o.position.x);
+        const right = p.lensMarks[1].map((o) => o.position.x);
+        const mm = 1000 * p.head.scale.x;
+        out.gap = (Math.min(...right) - Math.max(...left)) * mm;
+        out.width = (Math.max(...right) - Math.min(...right)) * mm;
+      }
+      return [who, out];
+    })),
     pile: () => passenger.book.position.toArray().map((v) => Math.round(v * 1e4) / 1e4), // where the pile in her lap is, in car-body space (m)
     // The page that is open ('about' or null), its tab, and the driver's hit volumes (where a click lands on him).
     // The page that is open (null, 'about', 'projects' or 'cv'), whether it is up, the About tab, the lens, the open book (its id) and the one in the middle of the shelf, how far the pile is lifted (0 to 1), and the CV's zoom.
@@ -445,6 +460,26 @@ async function run(renderer) {
       screen: look.state.screen, shown: ({ projects: shelf, cv }[look.state.screen] ?? screens).isOpen(), tab: screens.tab(), fov: Math.round(look.eyes.fov * 10) / 10,
       book: shelf.book(), shelf: shelf.index(), zoom: cv.zoom(), lift: Math.round(passenger.lifted() * 1000) / 1000, reach: Math.round(passenger.reach() * 1e5) / 1e5,
     }),
+    // The camera in use, in car-body space (so the car's own motion is not in it): where it is, which way it looks and its field of view.
+    view: () => {
+      const cam = look.camera();
+      car.body.updateWorldMatrix(true, false);
+      cam.updateWorldMatrix(true, false);
+      const inv = car.body.getWorldQuaternion(new THREE.Quaternion()).invert();
+      return { pos: car.body.worldToLocal(cam.getWorldPosition(new THREE.Vector3())).toArray(), dir: cam.getWorldDirection(new THREE.Vector3()).applyQuaternion(inv).toArray(), fov: cam.fov };
+    },
+    // What a machine too slow for its frame rate does: one step down of the pixel ratio (false when it is at the lowest).
+    stepDown: () => (pixelRatio > 1 ? (stepDown(), true) : false),
+    // The box round the two rims of his glasses on the screen (px: left, top, right, bottom), seen by the camera in use.
+    glassesBox: () => {
+      const cam = debugCam || look.camera();
+      car.body.updateWorldMatrix(true, true);
+      cam.updateMatrixWorld(true);
+      const pts = driver.person.rimMarks.map((o) => o.getWorldPosition(new THREE.Vector3()).project(cam));
+      const xs = pts.map((q) => (q.x + 1) / 2 * innerWidth);
+      const ys = pts.map((q) => (1 - q.y) / 2 * innerHeight);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
+    },
     // Where the corner of his glasses is on the screen (px).
     glasses: () => glassesPx()?.map(Math.round) ?? null,
     // The look direction (yaw and pitch, degrees) from her eyes to a point in car-body space, for aiming at a part.
