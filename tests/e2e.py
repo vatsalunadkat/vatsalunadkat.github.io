@@ -1,4 +1,4 @@
-"""End-to-end tests T1, T3-T9 and T11-T28, on dist/index.html in the installed Chrome.
+"""End-to-end tests T1, T3-T9 and T11-T30, on dist/index.html in the installed Chrome.
 
 Run:  uv run --with playwright --with pillow python tests/e2e.py [--headed] [--shots DIR] [T1 T4 ...]
 Prints one PASS or FAIL line per check and a summary; exits 1 on any failure.
@@ -21,7 +21,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGE = os.environ.get('PP_URL') or 'file://' + os.path.join(ROOT, 'dist', 'index.html')  # PP_URL: another build, for the mutation checks
-# A visit picks its scene at random, and every group but T28 looks at the day: so they ask for it by name.
+# A visit picks its scene at random, and every group but T28 to T30 looks at the day: so they ask for it by name.
 URL = PAGE + ('&' if '?' in PAGE else '?') + 'scene=day'
 args = sys.argv[1:]
 HEADED = '--headed' in args
@@ -290,10 +290,10 @@ def bright_patches(png, floor=150, wide=25):
     return runs
 
 
-def red_pixels(png, box):
+def red_pixels(png, box, least=180):
     """How many pixels of a crop are plain red (the pointer on a knob)."""
     raw = Image.open(io.BytesIO(png)).convert('RGB').crop(box).tobytes()
-    return sum(1 for i in range(0, len(raw), 3) if raw[i] >= 180 and raw[i + 1] <= 80 and raw[i + 2] <= 80)
+    return sum(1 for i in range(0, len(raw), 3) if raw[i] >= least and raw[i + 1] <= min(80, raw[i] * 0.45) and raw[i + 2] <= min(80, raw[i] * 0.45))
 
 
 def colours(png, box=None):
@@ -1515,7 +1515,7 @@ def laptop_checks(browser):
     ctx.close()
 
 
-# ---- T28: the scenes ---------------------------------------------------------------------------------------------------
+# ---- T28 to T30: the scenes, changing them, and what fails ---------------------------------------------------------------------------------------------------
 
 def scene_url(name=None, extra=''):
     """The page asking for scene `name`, or for none (it picks one)."""
@@ -1670,11 +1670,98 @@ LINKS = """(() => {
 })();"""
 
 
+def edges(im, box, by=10):
+    """How many pixels in the box differ by more than `by` from the one to their right, and from the one under them."""
+    im = im.convert('L').crop(box)
+    w, h = im.size
+    px = im.load()
+    return (sum(abs(px[x, y] - px[x + 1, y]) > by for y in range(h - 1) for x in range(w - 1)),
+            sum(abs(px[x, y] - px[x, y + 1]) > by for y in range(h - 1) for x in range(w - 1)))
+
+
+def moor_looks(pg):
+    """What only the moor has: rain kept out of the car, the street lamps' light on the road and in the cabin, and the wipers."""
+    out = {}
+    pg.evaluate("__pp.mode('fp'); __pp.step(1)")
+    out['flakes'] = flakes(pg)
+    out['through'] = flakes(pg, 0.2)
+    out['turns'] = []
+    for _ in range(40):
+        pg.evaluate('__pp.step(1/20)')
+        out['turns'].append(pg.evaluate('__pp.dress().wiped'))
+    # The drops over one round of the wipers, on a piece of glass that they sweep and on one of the same size over their reach.
+    pg.evaluate('__pp.look(0, 0); __pp.step(1)')
+    out['beads'] = []
+    for _ in range(15):
+        pg.evaluate('__pp.step(1/10); __pp.probeFalling({ show: false })')
+        pg.wait_for_timeout(120)
+        im = shot(pg)
+        out['beads'].append([edges(im, box, 14)[0] for box in ((600, 310, 700, 400), (440, 150, 540, 240))])
+    pg.evaluate('__pp.probeFalling({})')
+    # The road ahead from behind the car, then her lap over one gap between two lamps: with the lamps, and without.
+    without = "window.__street ??= __pp.lamps.streetColour.value.clone(); __pp.lamps.streetColour.value.setRGB(0, 0, 0);"
+    back = "__pp.lamps.streetColour.value.copy(window.__street);"
+    pg.evaluate("__pp.probeFalling({ show: false }); __pp.mode('chase'); __pp.step(3); __pp.probeFalling({ show: false })")
+    road, streak = [], []
+    for js in ('', without):
+        pg.evaluate(js + '__pp.step(0); __pp.probeFalling({ show: false })')
+        pg.wait_for_timeout(300)
+        im = shot(pg)
+        # The lamps mirrored in the wet: a streak far brighter than the road they light.
+        streak.append(sum(v > 195 for v in im.convert('L').crop((690, 340, 780, 440)).getdata()))
+        # The road beside that streak without the car's own beam, at its brightest as one lamp's pool of light goes by.
+        pg.evaluate('window.__beam = __pp.lamps.lampBeam.value.clone(); __pp.lamps.lampBeam.value.setRGB(0, 0, 0)')
+        pools, verge, paint = [], [], []
+        for _ in range(10):
+            pg.evaluate(f'__pp.skip({36 / 22 / 10}); __pp.step(0); __pp.probeFalling({{ show: false }})')
+            pg.wait_for_timeout(120)
+            im = shot(pg)
+            pools.append(brightness(im, (590, 370, 680, 430)))
+            verge.append(brightness(im, (980, 420, 1200, 520)))
+            paint.append(brightness(im, (600, 600, 840, 645)))
+        # What the rain adds to the air under the lamps, and what the spray alone adds behind the wheels.
+        added = []
+        for _ in range(4):
+            pg.evaluate('__pp.skip(0.21); __pp.step(0); __pp.probeFalling({ show: false })')
+            pg.wait_for_timeout(120)
+            dry = shot(pg)
+            pg.evaluate('__pp.probeFalling({})')
+            pg.wait_for_timeout(120)
+            wet = shot(pg)
+            pg.evaluate('__pp.probeFalling({ spray: true })')
+            pg.wait_for_timeout(120)
+            spray = shot(pg)
+            added.append([sum(ImageChops.difference(dry.convert('L').crop(b), im.convert('L').crop(b)).getdata()) for im, b in ((wet, (600, 100, 900, 300)), (spray, (500, 760, 940, 890)))])
+        out.setdefault('verge', []).append(max(verge))
+        out.setdefault('paint', []).append(max(paint))
+        out.setdefault('rain', []).append([sum(v) for v in zip(*added)])
+        # The tail lights mirrored in the wet behind the car.
+        out.setdefault('tail', []).append(sum(r > 70 and r > g * 3 and r > b * 3 for r, g, b in dry.convert('RGB').crop((500, 790, 940, 900)).getdata()))
+        road.append(max(pools))
+        pg.evaluate('__pp.lamps.lampBeam.value.copy(window.__beam)')
+    out['road'] = road
+    out['streak'] = streak
+    def laps():
+        got = []
+        for _ in range(12):
+            pg.evaluate('__pp.skip(0.135); __pp.step(0); __pp.probeFalling({ show: false })')
+            pg.wait_for_timeout(120)
+            got.append(brightness(shot(pg), (420, 450, 1020, 750)))
+        return got
+    pg.evaluate("__pp.mode('fp'); __pp.look(0, -62); __pp.step(1)")
+    dark = laps()
+    out['still'] = max(dark) - min(dark)
+    pg.evaluate(back)
+    out['sweep'] = laps()
+    pg.evaluate('__pp.probeFalling({})')
+    return out
+
+
 def load_checks(browser):
     """A first visit waits for the graphics driver to build every shader. They are built together, off the main thread, before the first frame: one
     the first frame still has to build holds the page up, and so does one prepared in a form that nothing draws with."""
     got = {}
-    for label, name, extra in (('day', 'day', ''), ('winter', 'winter', ''), ('sakura', 'sakura', ''), ('toon', 'day', 'style=toon'), ('paint', 'day', 'style=paint')):
+    for label, name, extra in (('day', 'day', ''), ('winter', 'winter', ''), ('sakura', 'sakura', ''), ('moor', 'moor', ''), ('toon', 'day', 'style=toon'), ('paint', 'day', 'style=paint')):
         ctx, pg, logs = open_page(browser, init=LINKS, url=scene_url(name, extra))
         pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
         pg.wait_for_timeout(700)
@@ -1693,18 +1780,18 @@ def scene_checks(browser):
 
     # A visit picks its own scene, every one can come up, an address can force one, and nothing is stored.
     got = {}
-    for label, value, name in (('low', 0.01, None), ('middle', 0.5, None), ('high', 0.99, None), ('forced', 0.01, 'winter'), ('blossom', 0.01, 'sakura'), ('unknown', 0.99, 'summer')):
+    for label, value, name in (('low', 0.01, None), ('second', 0.3, None), ('third', 0.7, None), ('high', 0.99, None), ('forced', 0.01, 'winter'), ('blossom', 0.01, 'sakura'), ('rain', 0.01, 'moor'), ('unknown', 0.99, 'summer')):
         ctx, pg, logs = open_page(browser, init=NO_LOCK + first_random(value), url=scene_url(name))
         got[label] = pg.evaluate('[__pp.scene(), __pp.scenes(), localStorage.length + sessionStorage.length]')
         ctx.close()
     names = got['low'][1]
-    check('T28 a visit picks its scene at random, and each scene can come up', names == ['day', 'winter', 'sakura'] and [got[k][0] for k in ('low', 'middle', 'high')] == names, str(got))
-    check('T28 ?scene= forces a scene, and an unknown name counts as none', got['forced'][0] == 'winter' and got['blossom'][0] == 'sakura' and got['unknown'][0] == names[-1], str(got))
+    check('T28 a visit picks its scene at random, and each scene can come up', names == ['day', 'winter', 'sakura', 'moor'] and [got[k][0] for k in ('low', 'second', 'third', 'high')] == names, str(got))
+    check('T28 ?scene= forces a scene, and an unknown name counts as none', got['forced'][0] == 'winter' and got['blossom'][0] == 'sakura' and got['rain'][0] == 'moor' and got['unknown'][0] == names[-1], str(got))
     check('T28 nothing about the scene is stored', all(v[2] == 0 for v in got.values()), str(got))
 
-    # The three side by side: what each has, its trees, and the words on her things.
+    # All of them side by side: what each has, its trees, and the words on her things.
     seen = {}
-    for name in ('day', 'winter', 'sakura'):
+    for name in ('day', 'winter', 'sakura', 'moor'):
         ctx, pg, logs = open_page(browser, init=still, url=scene_url(name))
         pg.click('#go')
         pg.wait_for_timeout(600)
@@ -1727,12 +1814,14 @@ def scene_checks(browser):
             pg.evaluate("__pp.mode('fp'); __pp.step(1)")
             s['flakes'] = flakes(pg)
             s['through'] = flakes(pg, 0.2)
+        if name == 'moor':
+            s |= moor_looks(pg)
         s['logs'] = logs
         seen[name] = s
         ctx.close()
-    d, w, k = seen['day'], seen['winter'], seen['sakura']
+    d, w, k, m = seen['day'], seen['winter'], seen['sakura'], seen['moor']
     esc = {n: seen[n]['words']['Esc words'] for n in seen}
-    check('T28 the Esc words on the glove box stand clear of the lid by day, night and sunrise (contrast 4.5 or more)', all(v >= 4.5 for v in esc.values()), str(esc))
+    check('T28 the Esc words on the glove box stand clear of the lid in every scene (contrast 4.5 or more)', all(v >= 4.5 for v in esc.values()), str(esc))
     check('T28 by day there is no falling snow, the lamps and dials are as built, and no night theme colour', [d['dress'][k] for k in ('falling', 'head', 'tail', 'dials', 'theme')] == [0, '6b6450', '4a0808', 0.4, None], str(d['dress']))
     check('T28 at night the head, tail and dial lamps are lit and snow falls', w['dress']['head'] != '000000' and w['dress']['tail'] != '000000' and w['dress']['dials'] > d['dress']['dials'] and w['dress']['falling'] > 3000, str(w['dress']))
     check('T28 the winter forest stands on the same trunks as the day\'s', d['trunks'] == w['trunks'] and bool(d['trunks']), '')
@@ -1741,7 +1830,7 @@ def scene_checks(browser):
     check('T28 the headlights light the road ahead', lit > unlit * 1.25 and lit - unlit > 12, f'{unlit:.0f} unlit, {lit:.0f} lit')
     # The lamps: pixels bright red at night where the day's picture, the car in the same place, has none.
     box = (420, 420, 1020, 760)
-    glowing = sum(1 for n, m in zip(w['chase'].crop(box).getdata(), d['chase'].crop(box).getdata()) if n[0] > 225 and n[1] < 110 and n[2] < 90 and m[0] < 180)
+    glowing = sum(1 for n, a in zip(w['chase'].crop(box).getdata(), d['chase'].crop(box).getdata()) if n[0] > 225 and n[1] < 110 and n[2] < 90 and a[0] < 180)
     check('T28 behind the car the tail lamps glow', glowing > 600, f'{glowing} pixels')
     pool = w['tail']
     check('T28 the red the tail lamps lay on the snow is soft, under the bumper, gone within three metres and not on the bank', 10 <= pool['near'] <= 50 and pool['far'] <= 3 and pool['bank'] <= 3 and pool['step'] <= 6, str(pool))
@@ -1757,15 +1846,33 @@ def scene_checks(browser):
     check('T28 no petal is ever inside the cabin, and that check sees them let through the roof', k['flakes'] == 0 and k['through'] > 50, f"{k['flakes']} and {k['through']} pixels")
     pale = {n: round(v, 1) for n, v in k['words'].items() if v < 3}
     check('T28 the words in the car are read at sunrise (contrast 3 or more) and his face is lit', not pale and k['face'] >= 80, f"{ {n: round(v, 1) for n, v in k['words'].items()} } face {k['face']:.0f}")
-    check('T28 no console errors or warnings in any scene', not d['logs'] and not w['logs'] and not k['logs'], '; '.join((d['logs'] + w['logs'] + k['logs'])[:3]))
+    md = m['dress']
+    check('T28 the moor has its own open country, rain, drops on the five panes, his window up, and no frost, snow or petals', md['trees'] == 'heath' and md['falling'] > 2000 and md['drops'] == 5 and md['hisWindow'] and md['frost'] == 0 and md['litter'] == 0 and md['head'] != d['dress']['head'], str(md))
+    check('T28 and no other scene has drops, a turned wiper or his window up', all(seen[n]['dress']['drops'] == 0 and seen[n]['dress']['wiped'] == 0 and not seen[n]['dress']['hisWindow'] for n in ('day', 'winter', 'sakura')), '')
+    check('T28 no rain is ever inside the cabin, and that check sees it let through the roof', m['flakes'] == 0 and m['through'] > 50, f"{m['flakes']} and {m['through']} pixels")
+    check('T28 the wet road mirrors the street lamps in a streak, gone with the lamps', m['streak'][0] > 150 and m['streak'][1] == 0, f"{m['streak']} pixels")
+    check('T28 the wipers clear the drops off the windscreen', sorted(a for a, _ in m['beads'])[7] < sorted(b for _, b in m['beads'])[7] * 0.5, f"{m['beads']}")
+    check('T28 the street lamps light the heather beside the road and the car\'s paint', m['verge'][0] > m['verge'][1] * 1.5 and m['paint'][0] > m['paint'][1] * 1.5, f"heather {m['verge']}, paint {m['paint']}")
+    check('T28 the rain is lit under a lamp', m['rain'][0][0] > m['rain'][1][0] * 1.8, f"{m['rain'][0][0]} lit, {m['rain'][1][0]} with the lamps out")
+    check('T28 spray stands behind the wheels', all(r[1] > 15000 for r in m['rain']), str(m['rain']))
+    check('T28 the wet road mirrors the tail lights', min(m['tail']) > 1500, f"{m['tail']} pixels")
+    check('T28 the street lamps light the road', m['road'][0] > m['road'][1] + 12 and m['road'][0] > m['road'][1] * 1.4, f"{m['road'][0]:.0f} lit, {m['road'][1]:.0f} with the lamps out")
+    check('T28 their light sweeps through the cabin as each goes by', max(m['sweep']) - min(m['sweep']) > 4 and m['still'] < 1, f"lap {min(m['sweep']):.1f} to {max(m['sweep']):.1f}; {m['still']:.1f} with the lamps out")
+    check('T28 the wipers go all the way up and back', min(m['turns']) < 0.1 and max(m['turns']) > 1.35, f"{min(m['turns']):.2f} to {max(m['turns']):.2f} radians")
+    dim = {n: round(v, 1) for n, v in m['words'].items() if v < 3}
+    check('T28 the words in the car are read on the moor (contrast 3 or more) and his face is lit', not dim and m['face'] >= 80, f"{ {n: round(v, 1) for n, v in m['words'].items()} } face {m['face']:.0f}")
+    noise = [line for s in seen.values() for line in s['logs']]
+    check('T28 no console errors or warnings in any scene', not noise, '; '.join(noise[:3]))
 
-    # The switch on the dash, by mouse: day, winter, sakura and round, with the drive and the view as they were; a second press while it changes does nothing more.
+
+def scene_changes(browser):
+    # The switch on the dash, by mouse: day, winter, sakura, moor and round, with the drive and the view as they were; a second press while it changes does nothing more.
     ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url('day'))
     pg.click('#go')
     pg.wait_for_timeout(600)
     aim_knob(pg)
     hover = pg.evaluate('__pp.info().hovered')
-    check('T28 the switch is found under the mouse', hover == 'scene', str(hover))
+    check('T29 the switch is found under the mouse', hover == 'scene', str(hover))
     before = pg.evaluate('[__pp.info(), __pp.knob(), __pp.frames()]')
     planted = pg.evaluate('[__pp.stand(), __pp.info().metres]')  # the day's forest, before any change
     press(pg)
@@ -1774,41 +1881,41 @@ def scene_checks(browser):
     press(pg)
     settled(pg)
     after = pg.evaluate('[__pp.info(), __pp.knob(), __pp.frames(), __pp.scene(), __pp.dress()]')
-    check('T28 a click on the switch changes the scene, behind a veil', after[3] == 'winter' and mid == [True, True] and not after[4]['veil'], f'{after[3]}, {mid}')
-    check('T28 a second press while it changes does nothing more', after[3] == 'winter', after[3])
-    check('T28 the switch has turned', abs(after[1] - before[1]) > 0.3, f'{before[1]:.2f} to {after[1]:.2f}')
-    check('T28 the drive goes on and the view stays', after[0]['metres'] > before[0]['metres'] and after[2] > before[2] and abs(after[0]['yaw'] - before[0]['yaw']) < 0.5 and abs(after[0]['pitch'] - before[0]['pitch']) < 0.5,
+    check('T29 a click on the switch changes the scene, behind a veil', after[3] == 'winter' and mid == [True, True] and not after[4]['veil'], f'{after[3]}, {mid}')
+    check('T29 a second press while it changes does nothing more', after[3] == 'winter', after[3])
+    check('T29 the switch has turned', abs(after[1] - before[1]) > 0.3, f'{before[1]:.2f} to {after[1]:.2f}')
+    check('T29 the drive goes on and the view stays', after[0]['metres'] > before[0]['metres'] and after[2] > before[2] and abs(after[0]['yaw'] - before[0]['yaw']) < 0.5 and abs(after[0]['pitch'] - before[0]['pitch']) < 0.5,
           f"{before[0]['metres']:.0f} m to {after[0]['metres']:.0f} m")
     round_, turns = [], [after[1]]
-    for _ in range(2):
+    for _ in range(3):
         press(pg)
         settled(pg)
         pg.wait_for_timeout(1500)
         round_.append(pg.evaluate('[__pp.scene(), __pp.dress().trees]'))
         turns.append(pg.evaluate('__pp.knob()'))
-    check('T28 and on to sakura and round to the day, the switch always turning onward', round_ == [['sakura', 'cherry'], ['day', 'pine']] and pg.evaluate('__pp.dress().falling') == 0 and turns[0] < turns[1] < turns[2], f'{round_} {turns}')
+    check('T29 and on to sakura, the moor and round to the day, the switch always turning onward', round_ == [['sakura', 'cherry'], ['moor', 'heath'], ['day', 'pine']] and pg.evaluate('__pp.dress().falling') == 0 and turns == sorted(set(turns)), f'{round_} {turns}')
     stands = pg.evaluate('[__pp.stand(), __pp.info().metres]')
     driven = stands[1] - planted[1]
     then = {c['index']: c for c in planted[0]}
     same = [(then[c['index']], c) for c in stands[0] if c['index'] in then]
     moved = [c['trunks'] != t['trunks'] or abs(c['z'] - t['z'] - driven) > 0.2 for t, c in same]
-    check('T28 back by day the pines stand where the day planted them', len(same) >= 8 and not any(moved) and driven > 20,
+    check('T29 back by day the pines stand where the day planted them', len(same) >= 8 and not any(moved) and driven > 20,
           f'{sum(moved)} of {len(same)} chunks not where they stood, {driven:.0f} m driven; first {[(round(c["z"] - t["z"], 1), c["trunks"] == t["trunks"]) for t, c in same[:2]]}')
     pg.evaluate('__pp.freeze(false)')
 
-    # Twenty changes leave nothing behind.
+    # Twenty-four changes leave nothing behind.
     counts = []
     pg.evaluate('__pp.freeze(true)')  # the road held still: what has not yet come into view is not on the GPU, and would count as one more
-    for n in range(21):
+    for n in range(25):
         pg.evaluate('__pp.changeScene()')
         settled(pg)
         pg.wait_for_timeout(300)
         work = pg.evaluate('__pp.work()')
         counts.append((pg.evaluate('__pp.scene()'), work['geometries'], work['textures'], work['programs']))
-    growth = {s: sorted({c[1:] for c in counts[2:] if c[0] == s}) for s in ('day', 'winter', 'sakura')}
-    check('T28 twenty changes leave nothing behind: geometries, textures and programs stay as they were', all(max(x[i] for x in v) - min(x[i] for x in v) <= (0, 0, 2)[i] for v in growth.values() for i in range(3)), str(growth))
+    growth = {s: sorted({c[1:] for c in counts[4:] if c[0] == s}) for s in ('day', 'winter', 'sakura', 'moor')}
+    check('T29 twenty-four changes leave nothing behind: geometries, textures and programs stay as they were', all(max(x[i] for x in v) - min(x[i] for x in v) <= (0, 0, 2)[i] for v in growth.values() for i in range(3)), str(growth))
 
-    # Every step of the fallback, the forest's live swap among them, works at sunrise, and so does a change after it, through all three.
+    # Every step of the fallback, the forest's live swap among them, works at sunrise, and so does a change after it, through all of them.
     while pg.evaluate('__pp.scene()') != 'sakura':
         pg.evaluate('__pp.changeScene()')
         settled(pg)
@@ -1823,12 +1930,12 @@ def scene_checks(browser):
     state = pg.evaluate('[__pp.scene(), __pp.dress().falling, __pp.dress().trees]')
     pg.screenshot(path=os.path.join(SHOTS, 't28-sakura-fallen-back.png'))
     later = []
-    for _ in range(3):
+    for _ in range(4):
         pg.evaluate('__pp.changeScene()')
         settled(pg)
         later.append(pg.evaluate('__pp.scene()'))
-    check('T28 every fallback step works at sunrise, and the scenes still change after them', 'forest' in took and state[0] == 'sakura' and state[1] > 0 and state[2] == 'cherry' and later == ['day', 'winter', 'sakura'], f'{took} {state} {later}')
-    check('T28 no console errors or warnings over the changes', not logs, '; '.join(logs[:3]))
+    check('T29 every fallback step works at sunrise, and the scenes still change after them', 'forest' in took and state[0] == 'sakura' and state[1] > 0 and state[2] == 'cherry' and later == ['moor', 'day', 'winter', 'sakura'], f'{took} {state} {later}')
+    check('T29 no console errors or warnings over the changes', not logs, '; '.join(logs[:3]))
     ctx.close()
 
     # With the pointer locked, and by the key.
@@ -1846,12 +1953,12 @@ def scene_checks(browser):
     pg.keyboard.press('n')
     pg.wait_for_timeout(100)
     settled(pg)
-    check('T28 the switch works with the pointer locked, and the N key with it', locked and one == 'winter' and pg.evaluate('__pp.scene()') == 'sakura', f'locked {locked}, {one}')
+    check('T29 the switch works with the pointer locked, and the N key with it', locked and one == 'winter' and pg.evaluate('__pp.scene()') == 'sakura', f'locked {locked}, {one}')
     ctx.close()
 
     # By touch, on a phone; and the night asks the phone for no more triangles than the day.
     tris = {}
-    for name in ('day', 'winter', 'sakura'):
+    for name in ('day', 'winter', 'sakura', 'moor'):
         ctx, pg, logs = handheld(browser, 390, 844, url=scene_url(name))
         pg.evaluate('__pp.freeze(true)')
         worst = 0
@@ -1868,10 +1975,10 @@ def scene_checks(browser):
                 pg.tap('#c', position={'x': at['x'], 'y': at['y']})
                 pg.wait_for_timeout(100)
                 settled(pg)
-            check('T28 on a phone the switch has a ring, and a tap on it changes the scene', bool(at) and pg.evaluate('__pp.scene()') == 'winter', str(at))
-        check(f'T28 no console errors or warnings on the phone, {name}', not logs, '; '.join(logs[:3]))
+            check('T29 on a phone the switch has a ring, and a tap on it changes the scene', bool(at) and pg.evaluate('__pp.scene()') == 'winter', str(at))
+        check(f'T29 no console errors or warnings on the phone, {name}', not logs, '; '.join(logs[:3]))
         ctx.close()
-    check('T28 night and sunrise draw at most a tenth more triangles than the day on a phone', tris['winter'] <= 1.1 * tris['day'] and tris['sakura'] <= 1.1 * tris['day'], str(tris))
+    check('T29 no scene draws over a tenth more triangles than the day on a phone', all(v <= 1.1 * tris['day'] for v in tris.values()), str(tris))
 
     # Before the scene is there the page is already the night's: no bright flash. And less motion means fewer flakes.
     ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
@@ -1880,11 +1987,11 @@ def scene_checks(browser):
     pg.wait_for_function("document.getElementById('card')")
     img = shot(pg)
     corner = img.getpixel((20, 20))
-    check('T28 the page is dark before a night scene is built', max(corner) < 110, str(corner))
+    check('T29 the page is dark before a night scene is built', max(corner) < 110, str(corner))
     # The card itself too, with the system asking for light: its ground is dark, not a bright panel on a dark page.
     b = pg.evaluate("(() => { const r = document.getElementById('card').getBoundingClientRect(); return [r.left + 8, r.top + 8, r.right - 8, r.bottom - 8].map(Math.round); })()")
     card = sorted(img.crop(tuple(b)).convert('L').getdata())
-    check('T28 and the start card of a night is dark while it loads, in its own colours', card[len(card) // 2] < 90 and card[int(len(card) * 0.75)] < 110, f'{card[len(card) // 2]} and {card[int(len(card) * 0.75)]} of 255')
+    check('T29 and the start card of a night is dark while it loads, in its own colours', card[len(card) // 2] < 90 and card[int(len(card) * 0.75)] < 110, f'{card[len(card) // 2]} and {card[int(len(card) * 0.75)]} of 255')
     pg.screenshot(path=os.path.join(SHOTS, 't28-winter-loading.png'))
     ctx.close()
     ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
@@ -1892,7 +1999,7 @@ def scene_checks(browser):
     pg.goto(scene_url('sakura'), wait_until='commit')
     pg.wait_for_function("document.getElementById('card')")
     corner = shot(pg).getpixel((20, 20))
-    check('T28 the page is blossom-pale before the sunrise is built', corner[0] > 200 and corner[0] > corner[1] + 8, str(corner))
+    check('T29 the page is blossom-pale before the sunrise is built', corner[0] > 200 and corner[0] > corner[1] + 8, str(corner))
     ctx.close()
     ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('winter'), reduced='reduce')
     less = pg.evaluate('__pp.dress().falling')
@@ -1900,7 +2007,24 @@ def scene_checks(browser):
     ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('winter'))
     full = pg.evaluate('__pp.dress().falling')
     ctx.close()
-    check('T28 with less motion asked for, at most half the snow falls', 0 < less <= full / 2 + 2, f'{less} of {full}')
+    check('T29 with less motion asked for, at most half the snow falls', 0 < less <= full / 2 + 2, f'{less} of {full}')
+    rain = {}
+    for motion in ('reduce', 'no-preference'):
+        ctx, pg, logs = fresh(browser, 1440, 900, init=NO_LOCK, url=scene_url('moor'), reduced=motion)
+        pg.evaluate("__pp.mode('chase')")
+        turns = []
+        for _ in range(200):
+            pg.evaluate('__pp.step(1/20)')
+            turns.append(pg.evaluate('__pp.dress().wiped'))
+        wipes = sum(a <= 0.7 < b for a, b in zip(turns, turns[1:]))
+        pg.evaluate("__pp.probeFalling({ colour: '#ffffff' })")
+        pg.wait_for_timeout(300)
+        across, down = edges(shot(pg), (100, 20, 500, 200), 25)
+        rain[motion] = {'falling': pg.evaluate('__pp.dress().falling'), 'wipes': wipes, 'across': across, 'down': down}
+        ctx.close()
+    calm, usual = rain['reduce'], rain['no-preference']
+    check('T29 with less motion asked for, half the rain falls and the wipers go slower', 0 < calm['falling'] <= usual['falling'] / 2 + 2 and 0 < calm['wipes'] <= usual['wipes'] / 2, str(rain))
+    check('T29 and that rain is drawn in upright streaks', calm['across'] > 150 and calm['across'] > calm['down'] * 2 and usual['across'] < usual['down'] * 2, str(rain))
 
 
 def error_free(logs):
@@ -1966,24 +2090,24 @@ def scene_faults(browser):
         state = pg.evaluate("[__pp.scene(), __pp.changing(), document.getElementById('veil').classList.contains('on')]")
         apart = picture_apart(pg, winter)
         after = pg.evaluate('__pp.work()')
-        check(f'T28 a change that fails while the {where} is built returns false and leaves winter up, with no veil', got is False and state == ['winter', False, False], f'{got} {state}')
-        check(f'T28 and after the failed {where} the picture is winter as it was: sky, road and trees drawn', apart < 0.01, f'{apart:.1%} of the pixels differ')
-        check(f'T28 and after the failed {where} geometries and textures are as before, and at most two programs more',
+        check(f'T30 a change that fails while the {where} is built returns false and leaves winter up, with no veil', got is False and state == ['winter', False, False], f'{got} {state}')
+        check(f'T30 and after the failed {where} the picture is winter as it was: sky, road and trees drawn', apart < 0.01, f'{apart:.1%} of the pixels differ')
+        check(f'T30 and after the failed {where} geometries and textures are as before, and at most two programs more',
               after['geometries'] == work['geometries'] and after['textures'] == work['textures'] and after['programs'] <= work['programs'] + 2, f'{work} to {after}')
         nxt = change(pg, 'sakura')  # from winter, or from wherever the failure left it
         there = pg.evaluate('__pp.scene()')
-        check(f'T28 and the next press works after the failed {where}', nxt is True and there == 'sakura', f'{nxt} {there}')
+        check(f'T30 and the next press works after the failed {where}', nxt is True and there == 'sakura', f'{nxt} {there}')
         change(pg, 'day')  # the road has not moved, so the day must be the day read before the failure
         apart = picture_apart(pg, day)
         now = pg.evaluate('__pp.work()')
-        check(f'T28 and by day after the failed {where} no snow is left on the pines, and the picture is the day as it was', apart < 0.01, f'{apart:.1%} of the pixels differ')
-        check(f'T28 and by day geometries and textures are what they were', now['geometries'] == day_work['geometries'] and now['textures'] == day_work['textures'], f'{day_work} to {now}')
+        check(f'T30 and by day after the failed {where} no snow is left on the pines, and the picture is the day as it was', apart < 0.01, f'{apart:.1%} of the pixels differ')
+        check(f'T30 and by day geometries and textures are what they were', now['geometries'] == day_work['geometries'] and now['textures'] == day_work['textures'], f'{day_work} to {now}')
         metres = pg.evaluate('(() => { __pp.freeze(false); return __pp.info().metres; })()')
         pg.wait_for_timeout(500)
         gone = pg.evaluate('(() => { __pp.freeze(true); return __pp.info().metres; })()') - metres
-        check(f'T28 and the drive goes on after the failed {where}', gone > 2, f'{gone:.1f} m in half a second')
+        check(f'T30 and the drive goes on after the failed {where}', gone > 2, f'{gone:.1f} m in half a second')
     said = [l for l in logs if 'made to fail' in l]
-    check('T28 each failed change is written to the console as an error, and nothing else is', len(said) == 3 and all(l.startswith('error:') for l in said) and not error_free(logs), '; '.join(logs[:4]))
+    check('T30 each failed change is written to the console as an error, and nothing else is', len(said) == 3 and all(l.startswith('error:') for l in said) and not error_free(logs), '; '.join(logs[:4]))
 
     # If the old scene cannot be put back either, the page is loaded again.
     pg.evaluate("__pp.freeze(false); window.__mark = 1; __pp.fail('world', 2); setTimeout(() => __pp.changeScene('sakura').catch(() => {}))")
@@ -1992,7 +2116,7 @@ def scene_faults(browser):
         again = pg.evaluate('__pp.scene()')
     except Exception:
         again = None
-    check('T28 if the old scene cannot be put up again either, the page is loaded afresh', again == 'winter', str(again))
+    check('T30 if the old scene cannot be put up again either, the page is loaded afresh', again == 'winter', str(again))
     ctx.close()
 
     # The forest's live swap that fails keeps the old forest, and scenes can still be changed.
@@ -2009,13 +2133,13 @@ def scene_faults(browser):
         if name in ('forest', None):
             break
     after = pg.evaluate('[__pp.level(), __pp.work(), __pp.coat()]')
-    check('T28 a forest swap that fails leaves the old forest and its level, nothing half built, and is not left busy',
+    check('T30 a forest swap that fails leaves the old forest and its level, nothing half built, and is not left busy',
           name == 'forest' and after[0] == before[0] and after[2] == before[2] and after[1]['geometries'] == before[1]['geometries'], f'{name} {before[:2]} {after[:2]}')
     onward = pg.evaluate('__pp.fallBack()')
-    check('T28 and the step after it is not held up by it', onward == 'last', str(onward))
+    check('T30 and the step after it is not held up by it', onward == 'last', str(onward))
     pg.evaluate('__pp.fail(\'forest\', 0)')
     got = change(pg, 'sakura')
-    check('T28 and a scene change works after a failed swap', got is True and pg.evaluate('[__pp.scene(), __pp.dress().trees]') == ['sakura', 'cherry'], str(got))
+    check('T30 and a scene change works after a failed swap', got is True and pg.evaluate('[__pp.scene(), __pp.dress().trees]') == ['sakura', 'cherry'], str(got))
     ctx.close()
 
     # Pressed again and again, every 20 ms, to the end of a change and past it: no scene is ever built in sight.
@@ -2027,10 +2151,10 @@ def scene_faults(browser):
     pg.wait_for_timeout(800)
     built = pg.evaluate('__pp.builds()')
     veil = pg.evaluate("Number(getComputedStyle(document.getElementById('veil')).opacity)")
-    check('T28 pressed every 20 ms, no new scene is ever built without the veil over it', len(built) >= 3 and all(b['veil'] >= 0.99 for b in built),
+    check('T30 pressed every 20 ms, no new scene is ever built without the veil over it', len(built) >= 3 and all(b['veil'] >= 0.99 for b in built),
           f"{len(built)} built, the thinnest veil {min(b['veil'] for b in built):.2f}" if built else 'none built')
-    check('T28 and the veil is not left on', veil == 0, str(veil))
-    check('T28 no console errors or warnings from the presses', not logs, '; '.join(logs[:3]))
+    check('T30 and the veil is not left on', veil == 0, str(veil))
+    check('T30 no console errors or warnings from the presses', not logs, '; '.join(logs[:3]))
     ctx.close()
 
     # The toon look: its materials are another kind, and take the cabin's lamps at night like any other.
@@ -2041,23 +2165,23 @@ def scene_faults(browser):
     read, face = words(pg), his_face(pg)
     pg.screenshot(path=os.path.join(SHOTS, 't28-toon-winter-him.png'))
     low = {k: round(v, 1) for k, v in read.items() if v < 3}
-    check('T28 under ?style=toon the words in the car are read at night (contrast 3 or more)', not low, str({k: round(v, 1) for k, v in read.items()}))
-    check('T28 under ?style=toon his face is lit at night', face >= 80, f'{face:.0f} of 255')
+    check('T30 under ?style=toon the words in the car are read at night (contrast 3 or more)', not low, str({k: round(v, 1) for k, v in read.items()}))
+    check('T30 under ?style=toon his face is lit at night', face >= 80, f'{face:.0f} of 255')
     plain = pg.evaluate('__pp.unlit()')
-    check('T28 under ?style=toon every material in the car that takes light has the cabin lamps and the dusting of snow', plain == [], f'{len(plain)} without: {sorted(set(plain))}')
+    check('T30 under ?style=toon every material in the car that takes light has the cabin lamps and the dusting of snow', plain == [], f'{len(plain)} without: {sorted(set(plain))}')
     ctx.close()
     for look in ('smooth', 'low', 'toon', 'paint'):
-        for name in ('winter', 'sakura'):
+        for name in ('winter', 'sakura', 'moor'):
             ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url(name, f'style={look}'))
             pg.click('#go')
             pg.wait_for_timeout(1200)
             img = shot(pg)
             flat = [n for n, box in PARTS.items() if max(ImageStat.Stat(img.crop(box)).stddev) < 3]
-            check(f'T28 ?style={look} in {name}: a sound picture and no console message', not flat and not logs, f"flat: {flat}; {'; '.join(logs[:2])}")
+            check(f'T30 ?style={look} in {name}: a sound picture and no console message', not flat and not logs, f"flat: {flat}; {'; '.join(logs[:2])}")
             ctx.close()
 
-    # Every step of the fallback, at night and at sunrise, with a look at the picture after each.
-    for name in ('winter', 'sakura'):
+    # Every step of the fallback, in each scene but the day, with a look at the picture after each.
+    for name in ('winter', 'sakura', 'moor'):
         ctx, pg, logs = open_page(browser, init=NO_LOCK, url=scene_url(name))
         pg.click('#go')
         pg.wait_for_timeout(600)
@@ -2082,25 +2206,25 @@ def scene_faults(browser):
             if step == 'forest':
                 new = pg.evaluate('__pp.coat()')
                 wears = lambda c: (c['share'], 'snow-' in c['tree'], 'snow-' in c['plant'], 'lamps-far' in c['tree'], 'lamps-far' in c['plant'])
-                check(f'T28 in {name} the forest swapped in wears what the old one did: its snow, its lamps, its thinning', wears(new) == wears(coat) and (name != 'winter' or (wears(coat)[0] < 1 and all(wears(coat)[1:]))), f'{wears(coat)} to {wears(new)}')
-        check(f'T28 in {name} every fallback step is taken, with road, forest, car and people drawn after each', took[-2:] == ['forest', 'last'] and not bad, f'{took} {bad[:3]}')
+                check(f'T30 in {name} the forest swapped in wears what the old one did: its snow, its lamps, its thinning', wears(new) == wears(coat) and (name != 'winter' or (wears(coat)[0] < 1 and all(wears(coat)[1:]))), f'{wears(coat)} to {wears(new)}')
+        check(f'T30 in {name} every fallback step is taken, with road, forest, car and people drawn after each', took[-2:] == ['forest', 'last'] and not bad, f'{took} {bad[:3]}')
         got = [change(pg), pg.evaluate('__pp.scene()')]
-        check(f'T28 and the scene still changes after the steps in {name}', got[0] is True and got[1] != name, str(got))
-        check(f'T28 no console errors or warnings over the steps in {name}', not logs, '; '.join(logs[:3]))
+        check(f'T30 and the scene still changes after the steps in {name}', got[0] is True and got[1] != name, str(got))
+        check(f'T30 no console errors or warnings over the steps in {name}', not logs, '; '.join(logs[:3]))
         ctx.close()
 
 
 def speed_checks(p):
-    """Winter and sunrise against day, in turn: the time between frames, unbound from the screen's refresh, in every desktop view, and the time to ready.
-    Neither may be more than 10 percent above day. When one is, all are measured as many times again and the middle of every reading, old and new, decides:
-    a busy moment of this machine then does not count as a slow scene. About a minute and a half, twice that when measured again."""
+    """Every other scene against day, in turn: the time between frames, unbound from the screen's refresh, in every desktop view, and the time to ready.
+    None may be more than 10 percent above day. When one is, all are measured as many times again and the middle of every reading, old and new, decides:
+    a busy moment of this machine then does not count as a slow scene. About two minutes, twice that when measured again."""
     browser = p.chromium.launch(channel='chrome', headless=not HEADED,
                                 args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'])
     got = {}
 
     def measure():
         for turn in range(3):
-            for name in (('day', 'winter', 'sakura') if turn % 2 == 0 else ('sakura', 'winter', 'day')):
+            for name in (('day', 'winter', 'sakura', 'moor') if turn % 2 == 0 else ('moor', 'sakura', 'winter', 'day')):
                 ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
                 ctx.add_init_script(NO_LOCK + 'window.__ppQuality = {};')  # the whole quality for the whole run: no step down on the way
                 pg = ctx.new_page()
@@ -2120,7 +2244,7 @@ def speed_checks(p):
     def results():
         middle = {k: statistics.median(v) for k, v in got.items()}
         return [(name, what, middle[name, what], middle['day', what], (middle[name, what] / middle['day', what] - 1) * 100)
-                for what in (*FOREST_VIEWS, 'ready') for name in ('winter', 'sakura')]
+                for what in (*FOREST_VIEWS, 'ready') for name in ('winter', 'sakura', 'moor')]
 
     measure()
     if any(r[-1] > 10 for r in results()):
@@ -2946,7 +3070,7 @@ def run(p):
         pg.evaluate('__pp.forest(false); __pp.step(1/60)')
         pg.wait_for_timeout(200)
         row = pg.screenshot()
-        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700))
+        toggles, red = bright_patches(row), red_pixels(row, (0, 0, 1440, 700), 90)
         pg.screenshot(path=os.path.join(SHOTS, 't14-switches.png'))
         pg.evaluate('__pp.forest(true)')
         # The round vent that stood at the end of her side of the dash is gone (the owner: "you can skip the circular air vent").
@@ -2966,7 +3090,7 @@ def run(p):
         check('T14 no round vent shows in the open glove box (the pocket is plain dark: no pixel above 80 of 255)', pocket < 80, f'brightest {pocket}')
         check('T14 no round vent stands on the open face beside the lid (it is plain dark: no pixel above 80 of 255)', beside < 80, f'brightest {beside}')
         check('T14 the dash carries a row of four toggles under the gauges', toggles == 4, f'{toggles} wide bright patches along the row')
-        check('T14 and a knob with a red pointer at the end of it', red >= 200, f'{red} red pixels')
+        check('T14 and a knob with a red pointer at the end of it', red >= 800, f'{red} red pixels')
         check('T14 no console errors or warnings', not logs, '; '.join(logs[:3]))
         ctx.close()
 
@@ -4663,6 +4787,9 @@ def run(p):
     if wants('T28'):
         load_checks(browser)
         scene_checks(browser)
+    if wants('T29'):
+        scene_changes(browser)
+    if wants('T30'):
         scene_faults(browser)
 
     browser.close()

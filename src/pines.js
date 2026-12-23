@@ -373,7 +373,7 @@ function plantForest(scene, start, from, species) {
     for (let i = 0; i < p.count; i++) r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i)));
     return r;
   };
-  const girth = geos.near.map((list) => list.map(girthOf));
+  const girth = { near: geos.near.map((list) => list.map(girthOf)), far: geos.far.map((list) => list.map(girthOf)) };
   const edge = ROAD_W / 2 + GRAVEL; // from the road's centre to the moss
   // The undergrowth takes a third material: its leaves are seen from both sides, and each plant shrinks to its own
   // base with its distance from the eye (the instance's origin, in view space, so in each mirror too).
@@ -457,10 +457,14 @@ function plantForest(scene, start, from, species) {
       // Each tree its own green: lighter or darker, warmer or bluer.
       const light = 0.84 + rand() * 0.34, warm = rand() - 0.5;
       // A young pine's boughs start low: it stands clear of the gravel by its whole width.
-      const clear = Math.max(d, kind === 2 ? girth[2][variant % SHAPES.near] * Math.max(sx, sz) + 0.3 : TRUNK_CLEAR);
+      const wide = girth[band][kind][variant] * Math.max(sx, sz);
+      const least = kind === 2 || species.low ? wide + 0.3 : TRUNK_CLEAR;
+      let clear = Math.max(d, least);
+      if (species.keep) clear = species.keep(side, clear, chunk.index * CHUNK + z - BEHIND, species.low ? wide : species.trunk, least);
+      if (clear === null) return;
       const m = room(chunk.meshes, which);
       dummy.position.set(ROAD_X + side * (edge + clear), 0, -z);
-      dummy.rotation.set(tx, facing ?? species.face?.(side, clear, turn / (Math.PI * 2)) ?? turn, tz);
+      dummy.rotation.set(tx, facing ?? species.face?.(side, clear, turn / (Math.PI * 2), kind) ?? turn, tz);
       dummy.scale.set(sx, s, sz);
       dummy.updateMatrix();
       m.setMatrixAt(m.count, dummy.matrix);
@@ -524,13 +528,17 @@ function plantForest(scene, start, from, species) {
       const s = 0.75 + rand() * 0.6;
       const sx = s * (0.85 + rand() * 0.3), sz = s * (0.85 + rand() * 0.3);
       // It stands clear of the gravel: turned any way, no part of it comes within 10 cm of the moss's edge.
-      const clear = Math.max(d, reach[ki] * Math.max(sx, sz) + 0.1);
+      const wide = reach[ki] * Math.max(sx, sz);
+      let clear = Math.max(d, wide + 0.1);
+      const turn = rand() * Math.PI * 2, tall = 0.85 + rand() * 0.3;
+      const light = 0.84 + rand() * 0.36, warm = rand() - 0.5;
+      if (species.keep) clear = species.keep(side, clear, chunk.index * CHUNK + z - BEHIND, wide, wide + 0.1, true);
+      if (clear === null) return;
       dummy.position.set(ROAD_X + side * (edge + clear), -0.01, -z);
-      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      dummy.scale.set(sx, s * (0.85 + rand() * 0.3), sz);
+      dummy.rotation.set(0, turn, 0);
+      dummy.scale.set(sx, s * tall, sz);
       dummy.updateMatrix();
       m.setMatrixAt(m.count, dummy.matrix);
-      const light = 0.84 + rand() * 0.36, warm = rand() - 0.5;
       m.setColorAt(m.count, shade.setRGB(light * (1 + warm * 0.2), light, light * (1 - warm * 0.3)));
       // Under snow only a share of them stand out (thin): which ones goes by where each stands, so the rest stand as ever.
       if (((z * 7.31 + d * 3.17) % 1) < kept) m.count++;

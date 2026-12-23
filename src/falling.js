@@ -1,4 +1,4 @@
-// What falls: snow now, petals later. Every flake is one small quad whose place is worked out in the vertex shader from a
+// What falls: snow, petals or rain. Every flake is one small quad whose place is worked out in the vertex shader from a
 // few random numbers, the time and the metres driven, so nothing is moved by script and any number of views (the mirrors
 // too) see the same fall. A layer is a box round the car that the flakes wrap round in; near its faces they fade, so none
 // pops. They stream past at the road's speed, drawn out along their own movement over a short shutter. Over the car they
@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { rng } from './util.js';
 import { COARSE } from './quality.js';
-import { uniforms as lamps, CAR_FRAME, BEAM, HEAD_Y } from './lamps.js';
+import { uniforms as lamps, CAR_FRAME, BEAM, HEAD_Y, STREET } from './lamps.js';
 
 const VERT = /* glsl */ `
 attribute vec4 seed;
@@ -30,6 +30,7 @@ uniform float beamGlow;
 uniform vec2 res;
 uniform bool wake;
 uniform bool petals;
+uniform bool rain;
 uniform float roofAt;
 varying vec2 vPetal;
 varying vec2 vAt;
@@ -38,6 +39,7 @@ varying vec3 vColour;
 varying float vAlpha;
 ${CAR_FRAME}
 ${BEAM}
+${STREET}
 void main() {
   float phase = seed.w * 6.2832;
   vec3 p;
@@ -65,7 +67,8 @@ void main() {
     vec3 q = inCar(p);
     float over = (1.0 - smoothstep(1.15, 2.1, abs(q.x))) * smoothstep(-4.6, -2.3, q.z) * (1.0 - smoothstep(2.7, 4.6, q.z));
     float roof = roofAt * over;
-    if (q.y < roof) p.y += roof - q.y + 0.1 * (roof - q.y) * vary.x;
+    if (rain) fade *= 1.0 - over * (1.0 - smoothstep(roof, roof + 0.05, q.y)); // rain falls on the car and stops there
+    else if (q.y < roof) p.y += roof - q.y + 0.1 * (roof - q.y) * vary.x;
   }
   vec4 now = projectionMatrix * viewMatrix * vec4(p, 1.0);
   vec4 then = projectionMatrix * viewMatrix * vec4(p - v * shutter, 1.0);
@@ -76,18 +79,18 @@ void main() {
   vec2 a = now.xy / now.w * half_;
   vec2 b = then.w > 0.12 ? then.xy / then.w * half_ : a;
   vec2 along = a - b;
-  float len = min(length(along), res.y * 0.04);
+  float len = min(length(along), res.y * (rain ? 0.2 : 0.04));
   vec2 dir = len > 0.01 ? normalize(along) : vec2(0.0, 1.0);
   vec2 across = vec2(dir.y, -dir.x);
   float radius = sizeBy * (0.5 + vary.x * vary.x * 1.1) * abs(projectionMatrix[1][1]) * half_.y / now.w;
   float least = res.y * 0.0012;
   // Smaller than a pixel it would twinkle: it is drawn a pixel wide and fainter instead.
   float faint = min(1.0, radius / least);
-  radius = clamp(radius, least, res.y * 0.011 * loud);
+  radius = clamp(radius, least, res.y * (rain && wake ? 0.05 : 0.011) * loud);
   // One about to brush the lens fades away; painted loud for a test it is seen wherever it is.
   float near = loud > 1.0 ? 1.0 : smoothstep(0.35, 1.6, dist);
   // A flake drawn out further than this reads as rain; across the view (a side window) it may be a little longer.
-  len = min(len, radius * (1.0 + 1.6 * abs(dir.x)));
+  if (!rain) len = min(len, radius * (1.0 + 1.6 * abs(dir.x)));
   vec2 corner = position.xy;
   vec2 offset = across * corner.x * radius + dir * corner.y * (radius + len * 0.5);
   gl_Position = vec4(((a - dir * len * 0.5 + offset) / half_) * now.w, now.z, now.w);
@@ -105,15 +108,16 @@ void main() {
   vec3 q = inCar(p);
   float beam = beamAt(vec3(q.x * 0.7, min(q.y, ${HEAD_Y.toFixed(3)} + max(q.y - ${HEAD_Y.toFixed(3)}, 0.0) * 0.22), q.z));
   float tail = tailAt(q);
-  vColour = tint + lampBeam * beam * beamGlow + lampTail * tail * (wake ? 0.12 : 0.8);
+  vColour = tint + streetColour * streetFall(streetTo(p)) * 0.55 + lampBeam * beam * beamGlow + lampTail * tail * (wake ? 0.12 : 0.8);
   if (petals) {
     // Several pinks, and brighter as it turns its face to the low sun.
     vec3 own = vary.y < 0.2 ? vec3(1.0, 0.86, 0.88) : vary.y < 0.7 ? vec3(0.93, 0.47, 0.6) : vec3(0.82, 0.31, 0.47);
     vColour = own * (0.78 + 0.42 * abs(sin(time * (1.6 + vary.y * 2.6) + phase * 3.0)));
     vAlpha = opacity * fade * faint * near * (1.0 - smoothstep(40.0, 75.0, dist)) * (1.0 - 0.3 * smoothstep(res.y * 0.006, res.y * 0.012, radius));
   }
+  if (rain) vAlpha = opacity * fade * near * (wake ? 1.0 : 0.35 + 0.65 * faint) * (1.0 - smoothstep(26.0, 60.0, dist));
   // A big one close by is out of focus: fainter, so it never stands as a shape of its own.
-  if (!petals) vAlpha = opacity * fade * faint * (radius / (radius + len * 0.3)) * (1.0 - 0.62 * smoothstep(res.y * 0.0035, res.y * 0.01, radius)) * near * (1.0 - smoothstep(34.0, 70.0, dist)) * (0.65 + 0.35 * min(1.0, beam * 2.0 + vary.y));
+  else if (!petals) vAlpha = opacity * fade * faint * (radius / (radius + len * 0.3)) * (1.0 - 0.62 * smoothstep(res.y * 0.0035, res.y * 0.01, radius)) * near * (1.0 - smoothstep(34.0, 70.0, dist)) * (0.65 + 0.35 * min(1.0, beam * 2.0 + vary.y));
 }`;
 
 const FRAG = /* glsl */ `
@@ -164,10 +168,10 @@ function layer({ count, box, size, opacity, wake = false }, set, seedNo) {
   const own = {
     time: { value: 0 }, travel: { value: 0 }, speed: { value: set.speed }, shutter: { value: set.shutter }, fall: { value: set.fall },
     drift: { value: set.drift }, sizeBy: { value: size }, opacity: { value: opacity }, lo: { value: lo }, size3: { value: size3 },
-    tint: { value: new THREE.Color(set.tint) }, beamGlow: { value: set.beamGlow }, res: { value: new THREE.Vector2(1, 1) }, wake: { value: wake }, petals: { value: !!set.petals }, roofAt: { value: 1.66 }, loud: { value: 1 },
+    tint: { value: new THREE.Color(set.tint) }, beamGlow: { value: set.beamGlow }, res: { value: new THREE.Vector2(1, 1) }, wake: { value: wake }, petals: { value: !!set.petals }, rain: { value: !!set.rain }, roofAt: { value: 1.66 }, loud: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...own, lampCar: lamps.lampCar, lampTurn: lamps.lampTurn, lampPitch: lamps.lampPitch, lampBeam: lamps.lampBeam, lampTail: lamps.lampTail },
+    uniforms: { ...own, lampCar: lamps.lampCar, lampTurn: lamps.lampTurn, lampPitch: lamps.lampPitch, lampBeam: lamps.lampBeam, lampTail: lamps.lampTail, streetAt: lamps.streetAt, streetColour: lamps.streetColour },
     vertexShader: VERT,
     fragmentShader: FRAG,
     transparent: true,
@@ -189,10 +193,10 @@ function layer({ count, box, size, opacity, wake = false }, set, seedNo) {
 }
 
 // `set`: { speed (the road's, m/s), fall (m/s), drift (m), shutter (s), tint, beamGlow, layers, wake }. With reduced
-// motion asked for, half as much falls, straight down, with no streaks and nothing whirled.
+// motion asked for, half as much falls, straight down and with nothing whirled; a flake has no streak then, while rain, which is nothing but its streak, keeps an upright one.
 export function buildFalling(parent, set) {
   const calm = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const s = calm ? { ...set, drift: 0, shutter: 0 } : set;
+  const s = calm ? { ...set, drift: 0, ...(set.rain ? { speed: 0 } : { shutter: 0 }) } : set;
   const list = [...s.layers, ...(calm || !s.wake ? [] : [{ ...s.wake, wake: true }])];
   const layers = list.map((l, i) => layer({ ...l, count: Math.round(l.count * (calm ? 0.5 : 1) * (COARSE ? PHONE : 1)) }, s, 4100 + i));
   for (const l of layers) parent.add(l.mesh);
@@ -200,10 +204,10 @@ export function buildFalling(parent, set) {
   return {
     count: () => layers.reduce((n, l) => n + l.mesh.geometry.instanceCount, 0),
     meshes: layers.map((l) => l.mesh),
-    // For the tests: the flakes hidden, painted loud and big so that one anywhere is seen, or let through the roof.
-    probe({ show = true, colour, grow = 1, roof = 1.66 }) {
+    // For the tests: the flakes hidden, all but the wheels' spray hidden, painted loud and big so that one anywhere is seen, or let through the roof.
+    probe({ show = true, spray = false, colour, grow = 1, roof = 1.66 }) {
       layers.forEach((l, i) => {
-        l.mesh.visible = show;
+        l.mesh.visible = show && (!spray || !!list[i].wake);
         l.own.tint.value.set(colour ?? set.tint);
         l.own.petals.value = !!set.petals && !colour; // painted loud, a petal is marked as a flake is, where it flies
         l.own.sizeBy.value = list[i].size * grow;

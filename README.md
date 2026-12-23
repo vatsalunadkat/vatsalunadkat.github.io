@@ -1,12 +1,12 @@
 # Ride along with Vatsal
 
-A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless straight road through a Swedish pine forest, by summer day, on a snowy winter night, or at sunrise under Japanese cherry blossom.
+A 3D drive you watch from the passenger seat of a red 1970s coupe, on an endless straight road through a Swedish pine forest, by summer day, on a snowy winter night, at sunrise under Japanese cherry blossom, or on a rainy night across the Scottish moors.
 
 Play it: <https://vatsalunadkat.github.io/>
 
 - Move the mouse to look around. Esc gives the pointer back.
 - Click the window crank, a sun visor, the glove box or the CAM switch on the console (it changes the camera, like C), or one of the three arcade buttons on the console hung on the roof above the rear-view mirror, its face upright and tipped toward the back (look up at it: LinkedIn in blue, GitHub in white and YouTube in red, each lit from within and with its logo; they open the page in a new tab; the list, with each colour, is `src/links.js` and the logos are drawn in `src/logos.js`).
-- A visit starts in one of the three scenes at random. The knob marked SCENE on the dash (or N) changes to the next one while you drive; `?scene=day`, `?scene=winter` or `?scene=sakura` in the address picks one.
+- A visit starts in one of the four scenes at random. The knob marked SCENE on the dash (or N) changes to the next one while you drive; `?scene=day`, `?scene=winter`, `?scene=sakura` or `?scene=moor` in the address picks one.
 - C switches to the camera behind the car. F shows the frame rate.
 - On a phone or a tablet: drag to look around and tap the yellow rings. The button in the corner goes behind the car, and the phone's Back shuts what is open.
 
@@ -23,6 +23,7 @@ node tests/rear.mjs   # no browser: the rear window's frame follows the glass's 
 node tests/doormirror.mjs   # no browser: each door mirror's pod, bezel and pane are whole, and each seat sees straight back in its near mirror
 node tests/loader.mjs   # no browser: the start button counts the build and only moves forward, turns into Look around when the scene is up, and a failed build says so and offers a reload
 node tests/forest.mjs   # no browser: each pine's foliage, measured off its own triangles, is full, starts low and has a ragged outline; no two shapes are copies and each tree has its own green; close by, foliage is narrow needles (every tuft on a twig) and small leaves, within a triangle limit for each kind, drawn for everything near enough to show it, however far the road has scrolled, with nothing left out for want of room; trunks and undergrowth stand off the road; the floor streams past with the ground; the same chunk grows the same; the forest is left out of the ambient occlusion only while that is limited to a box round the car
+node tests/scenes.mjs   # no browser: what stands along the sakura road and the moor keeps out of the way of the car and the camera behind it, and out of each other; the rows never run out however far the road has scrolled; the moor's light comes from where its lamps stand
 node tests/shelf.mjs   # no browser: with three books each stands left of, in or right of the middle one; with more (the shelf has four), the rest stay out of sight
 node tests/projects.mjs   # no browser: the four books in the owner's order, every picture a real file, the private projects (archives, Frigg) with a note and no link, only the public links, no email address or detail of a kind that stays off the page, and none of the words in tests/private-words.txt (an untracked file, kept only on the owner's machine)
 node tests/grip.mjs   # no browser: a point of her hand is over the top cover's picture exactly when it lies within the picture's own rectangle (6 mm in from the cover's edge)
@@ -46,8 +47,9 @@ A machine that stays under 45 frames a second for about 8 s, and takes over 17 m
 It never steps back up in the same visit, and with `?style=` only the pixels step down (`src/fallback.js`; T27 of `tests/e2e.py`).
 
 Each scene is one file in `src/scenes/`, listed in `src/scenes/index.js`; its id and page colours are in `src/themes.js`.
-`src/world.js` builds the sky, road and ground from it, `src/scenes/dress.js` puts its snow, petals and lamps on the standing car and forest, and `src/falling.js` drops what falls.
-Day and winter share the pines; a scene may name its own trees (`src/cherry.js`), planted by the same code in `src/pines.js`. T28 of `tests/e2e.py` covers the scenes; every other group asks for `?scene=day`.
+`src/world.js` builds the sky, road and ground from it, `src/scenes/dress.js` puts its snow, petals, rain and lamps on the standing car and forest, `src/scenes/roadside.js` stands rows of things along the road, and `src/falling.js` drops what falls.
+The moor's street lamps are one lamp in the shaders (`src/lamps.js`), the one nearest to each point, so their number costs nothing.
+Day and winter share the pines; a scene may name its own trees (`src/cherry.js`) or what grows in their place (`src/heath.js`), planted by the same code in `src/pines.js`. T28 to T30 of `tests/e2e.py` cover the scenes; every other group asks for `?scene=day`.
 
 ## Hosting
 
