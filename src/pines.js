@@ -453,7 +453,8 @@ function plantForest(scene, start, from, species) {
       const s = 0.72 + rand() * 0.55;
       const sx = s * (0.85 + rand() * 0.3), sz = s * (0.85 + rand() * 0.3);
       const turn = rand() * Math.PI * 2;
-      const tx = (rand() - 0.5) * 0.07, tz = (rand() - 0.5) * 0.07; // hardly any tree stands quite upright
+      const tip = species.low ? 0 : 0.07; // hardly any tree stands quite upright
+      const tx = (rand() - 0.5) * tip, tz = (rand() - 0.5) * tip;
       // Each tree its own green: lighter or darker, warmer or bluer.
       const light = 0.84 + rand() * 0.34, warm = rand() - 0.5;
       // A young pine's boughs start low: it stands clear of the gravel by its whole width.

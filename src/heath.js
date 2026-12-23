@@ -22,12 +22,13 @@ const leavesOf = (many) => (DENSE ? many : MIDDLE ? Math.round(many / 2) : 0);
 // The ground hides nothing that lies under it (its material writes no depth, src/world.js), so what is sunk in it is cut off flat there.
 function cutOff(g) {
   const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, Math.max(-0.02, p.getY(i)));
+  for (let i = 0; i < p.count; i++) p.setY(i, Math.max(-0.01, p.getY(i)));
   return g;
 }
 
 // `n` leaves about a pad, over a round of `r` about (x, z): `height(x, z)` is where the plant's own surface is there, some lie `deep` under it.
-function strew(fine, rand, n, { x, z, r }, height, deep, long, own, dark) {
+// `below`: seen from under it too, as the crown of a tree is from the car.
+function strew(fine, rand, n, { x, z, r }, height, deep, long, own, dark, below = false) {
   const at = new THREE.Vector3(), up = new THREE.Vector3(), colour = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const a = i * GOLDEN + rand();
@@ -38,6 +39,7 @@ function strew(fine, rand, n, { x, z, r }, height, deep, long, own, dark) {
     colour.copy(own).lerp(dark, under * 0.8).multiplyScalar(0.85 + rand() * 0.35);
     up.set((Math.cos(a) * out) / r * 0.5, 1, (Math.sin(a) * out) / r * 0.5).normalize();
     leaf(fine, rand, at, long * (0.75 + rand() * 0.5), long * 0.5 * (0.75 + rand() * 0.5), colour, up);
+    if (below) fine.index.push(...fine.index.slice(-6).reverse());
   }
 }
 
@@ -47,12 +49,12 @@ function spikes(fine, rand, n, R, dome) {
   for (let i = 0; i < n; i++) {
     const a = i * GOLDEN + rand(), far = ((i + rand()) / n) ** 0.42; // closest together at the rim, where they are seen from the side
     root.set(Math.cos(a) * R * far, 0, Math.sin(a) * R * far);
-    root.y = Math.max(0, dome(root.x, root.z) - 0.08);
+    root.y = Math.max(0.05, dome(root.x, root.z) - 0.08); // the foot is drawn wider with distance: that much over the ground, it never dips under it
     out.set(Math.cos(a) * far * 1.1 + (rand() - 0.5) * 0.5, 1, Math.sin(a) * far * 1.1 + (rand() - 0.5) * 0.5).normalize();
     const own = HEATHER[Math.floor(rand() * HEATHER.length)];
     foot.copy(HEATHER_LOW).multiplyScalar(0.7);
     tip.copy(own).multiplyScalar(0.95 + rand() * 0.4);
-    needle(fine, rand, root, root.clone().addScaledVector(out, 0.2 + rand() * 0.14), 0.09, foot.lerp(own, 0.45), tip, out);
+    needle(fine, rand, root, root.clone().addScaledVector(out, 0.2 + rand() * 0.14), 0.05, foot.lerp(own, 0.45), tip, out);
   }
 }
 
@@ -68,7 +70,7 @@ function mound(seed, far) {
   if (leaves) { // the dark inside of the bush, under its leaves
     const g = cutOff(new THREE.IcosahedronGeometry(1, 2).scale(R * 0.84, 0.42, R * 0.84));
     solid.push(colourFaces(g, (v, c, rnd) => c.copy(HEATHER_LOW).multiplyScalar(0.45 + rnd() * 0.3), near.rand));
-    spikes(near.fine, near.rand, leaves * 14, R, dome);
+    spikes(near.fine, near.rand, leaves * 26, R, dome);
   }
   for (let i = 0; i < n; i++) {
     const a = i * GOLDEN + rand() * 0.6;
@@ -114,7 +116,7 @@ function thorn(seed, far) {
     const along = to.clone().sub(from);
     const g = new THREE.CylinderGeometry(r1, r0, along.length(), far ? 4 : 7, 1, true).translate(0, along.length() / 2, 0)
       .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, along.normalize())).translate(from.x, from.y, from.z);
-    solid.push(colourFaces(g, (v, c, rnd) => c.copy(BARK).multiplyScalar(0.8 + rnd() * 0.4), rand));
+    solid.push(colourFaces(cutOff(g), (v, c, rnd) => c.copy(BARK).multiplyScalar(0.8 + rnd() * 0.4), rand));
   };
   const at = (x, y, z) => new THREE.Vector3(x, y, z);
   const knee = at(0.25, 0.95, 0.05), fork = at(0.75, 1.75, -0.05);
@@ -130,7 +132,7 @@ function thorn(seed, far) {
         x: tip.x + (rand() - 0.3) * 0.8, y: tip.y + (rand() - 0.4) * 0.35, z: tip.z + (rand() - 0.5) * 0.8, r: (far ? 0.75 : 0.44) * (0.8 + rand() * 0.5), thick: 0.24,
         tilt: (rand() - 0.5) * 0.5, turn: rand() * 6.28, points: far ? 8 : 12, mid, notch: 0.58, stretch: 1.25, swap: leaves > 0,
       };
-      strew(near.fine, near.rand, leaves, spec, () => spec.y + 0.1, 0.3, 0.13, own, BARK);
+      strew(near.fine, near.rand, leaves, spec, () => spec.y + 0.1, 0.3, 0.13, own, BARK, true);
       pads.push(pad(spec, rand, (c, where) => c.copy(own).multiplyScalar(where === 'under' ? 0.5 : where === 'notch' ? 0.75 : 1)));
     }
   }
@@ -160,7 +162,7 @@ export const HEATH = {
     () => repainted(plant('tussock', seed), (y, light, c) => c.copy(STRAW).multiplyScalar(0.35 + light * 1.5)),
   ][i](),
   // Open country, and nothing beyond the first forty metres: there the hills rise (src/scenes/moor.js).
-  low: true, // mounds and stones lie on the ground: each keeps clear of things by its whole width
+  low: true, // mounds and stones lie on the ground: each keeps clear of things by its whole width, and none is tilted into it
   face: (side, d, rand, kind) => (kind === 2 ? (rand - 0.5) * 0.6 : null), // one wind has bent all the thorns
   spacing: (d) => (d < 12 ? 7 : d < 21 ? 10 : 400),
   openings: 0.45,
