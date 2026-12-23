@@ -224,5 +224,21 @@ test('the heather and stones of the moor stay off the gravel, and all its thorns
   assert.ok(turns('young').length > 5 && turns('young').every((a) => Math.abs(a) < 0.5), `${turns('young')}`);
   assert.ok(turns('tall').some((a) => Math.abs(a) > 2), 'the mounds are turned every way');
 });
+test('what grows on the moor is drawn in small parts close to the car, and nothing of it shows under the ground', () => {
+  for (const kind of ['tall', 'mid', 'young']) for (const far of [false, true]) {
+    const g = MOOR.trees.tree(kind, 5, far), at = points(g), morph = g.attributes.morph;
+    // A pad (morph.w of 2) is gone close to the car, and is only what stands there from further off.
+    for (let i = 0; i < at.length; i++) if (morph.getW(i) < 1.5) assert.ok(at[i].y > (kind === 'young' ? -0.15 : -0.05), `${kind}: ${at[i].y}`);
+    if (far || kind === 'mid') continue;
+    let widest = 0, small = 0;
+    for (let i = 0; i < g.index.count; i += 3) {
+      const t = [0, 1, 2].map((k) => g.index.getX(i + k));
+      if (morph.getW(t[0]) >= 1.5 || i < g.userData.wood) continue;
+      small++;
+      widest = Math.max(widest, at[t[0]].distanceTo(at[t[1]]), at[t[1]].distanceTo(at[t[2]]), at[t[2]].distanceTo(at[t[0]]));
+    }
+    assert.ok(small > 2000 && widest < 0.45, `${kind}: ${small} small parts, the widest ${widest} m`);
+  }
+});
 
 process.exit(failed ? 1 : 0);
