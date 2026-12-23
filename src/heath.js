@@ -140,8 +140,10 @@ function thorn(seed, far) {
 }
 
 // A plant of the pine forest's floor in the moor's colours: `tone(y, light, colour)` paints each corner anew, `light` being how light it was.
+// What bends under the ground is laid on it, with room for a stem to be drawn up to three times as wide (foliage.js).
 function repainted(g, tone) {
-  const p = g.attributes.position, col = g.attributes.color, c = new THREE.Color();
+  const p = g.attributes.position, col = g.attributes.color, side = g.attributes.side, c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) p.setY(i, Math.max(2 * Math.max(0, -side.getY(i)), p.getY(i)));
   for (let i = 0; i < col.count; i++) {
     const light = 0.3 * col.getX(i) + 0.6 * col.getY(i) + 0.1 * col.getZ(i);
     tone(p.getY(i), light, c);

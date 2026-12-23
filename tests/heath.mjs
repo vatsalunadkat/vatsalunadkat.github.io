@@ -4,18 +4,20 @@
 // elsewhere, and nothing of it under the ground, which hides nothing that lies under it (src/world.js).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 const LOOKS = ['smooth', 'toon', 'paint', 'low'];
 const LOOK = process.argv[2];
 if (!LOOK) {
-  const runs = LOOKS.map((look) => spawnSync(process.execPath, [new URL(import.meta.url).pathname, look], { encoding: 'utf8' }));
+  const runs = LOOKS.map((look) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), look], { encoding: 'utf8' }));
   for (const run of runs) console.log(run.stdout + run.stderr);
   process.exit(runs.every((run) => run.status === 0) ? 0 : 1);
 }
 globalThis.location = { search: `?style=${LOOK}` };
 const { setForest } = await import('../src/util.js');
-const { WIDEN, SWAP, NEEDLE, PAD, tune } = await import('../src/foliage.js');
+const foliage = await import('../src/foliage.js'); // read through it: tune() puts new values in WIDEN and SWAP
+const { NEEDLE, PAD, tune } = foliage;
 const { HEATH } = await import('../src/heath.js');
 const { buildForest } = await import('../src/pines.js');
 
@@ -34,9 +36,9 @@ const faces = (g, w, wide = 1) => {
   return out;
 };
 const narrow = ([a, b, c]) => { // a triangle's width across its longest side
-  const long = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
-  return new THREE.Triangle(a, b, c).getArea() * 2 / long;
+  return new THREE.Triangle(a, b, c).getArea() * 2 / longest([a, b, c]);
 };
+const longest = ([a, b, c]) => Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
 const pixels = (m, away) => (m / away) * (450 / Math.tan((35 * Math.PI) / 180)); // on a screen 900 px tall, through the seat's lens of 70 degrees
 
 function grown(forest) {
@@ -57,9 +59,11 @@ function grown(forest) {
     test(`close to the car a ${name} is small parts${at}, and its pads are gone`, () => {
       assert.ok(parts[kind] > 1000, `${parts[kind]} small parts`);
       assert.ok(faces(g, PAD).length > 100 && faces(g, 0).length * 3 === g.userData.wood, 'every pad has parts in its place');
-      const close = Math.max(...faces(g, NEEDLE, WIDEN.min).map(narrow)), far = Math.max(...faces(g, NEEDLE, WIDEN.max).map(narrow));
+      const close = Math.max(...faces(g, NEEDLE, foliage.WIDEN.min).map(narrow)), far = Math.max(...faces(g, NEEDLE, foliage.WIDEN.max).map(narrow));
       assert.ok(close <= 0.08, `${close} m wide close by`);
-      assert.ok(pixels(far, SWAP.tree.near[0]) <= 6, `${pixels(far, SWAP.tree.near[0])} px wide at ${SWAP.tree.near[0]} m`);
+      const long = Math.max(...faces(g, NEEDLE).map(longest));
+      assert.ok(long <= 0.36, `${long} m long`);
+      assert.ok(pixels(far, foliage.SWAP.tree.near[0]) <= 6, `${pixels(far, foliage.SWAP.tree.near[0])} px wide at ${foliage.SWAP.tree.near[0]} m`);
     });
   }
   if (LOOK === 'smooth') test(`from the seat the crown of a thorn tree is as full as from above${at}`, () => {
@@ -73,8 +77,8 @@ function grown(forest) {
     scene.updateMatrixWorld(true);
     const low = {}, own = new THREE.Matrix4(), v = new THREE.Vector3();
     scene.traverse((o) => {
-      if (!o.isInstancedMesh || !['near', 'far'].includes(o.userData.band)) return;
-      for (const wide of [1, WIDEN.max]) {
+      if (!o.isInstancedMesh || !['near', 'far', 'floor'].includes(o.userData.band)) return;
+      for (const wide of [1, foliage.WIDEN.max]) {
         const at = drawn(o.geometry, wide);
         for (let i = 0; i < o.count; i++) {
           o.getMatrixAt(i, own);
@@ -83,7 +87,7 @@ function grown(forest) {
         }
       }
     });
-    assert.equal(Object.keys(low).length, 3, `${Object.keys(low)}`);
+    assert.equal(Object.keys(low).length, 6, `${Object.keys(low)}`);
     for (const [kind, y] of Object.entries(low)) assert.ok(y >= GROUND, `${kind}: ${y} m`);
   });
   return parts;
