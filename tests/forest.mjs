@@ -10,6 +10,7 @@
 // fails the foliage checks; the thresholds sit between it and the new one, with room each way.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 // One look to a process: src/util.js reads the page's address when it loads. The plain run starts the other two.
@@ -725,7 +726,7 @@ if (SMOOTH) {
 
   // The smooth and toon looks have their own runs.
   for (const look of ['smooth', 'toon']) test(`the ${look} look builds as well (a second run of this file)`, () => {
-    const run = spawnSync(process.execPath, [new URL(import.meta.url).pathname, look], { encoding: 'utf8' });
+    const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), look], { encoding: 'utf8' });
     console.log(run.stdout.replace(/^/gm, '  | '));
     assert.equal(run.status, 0, `the ${look} run failed:\n${run.stderr}`);
   });
