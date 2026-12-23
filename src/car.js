@@ -332,5 +332,5 @@ export function buildCar(env, gloss) {
 
   const ROOF_Y = 1.3; // the visors and the rear-view mirror hang from here
   const RF = -0.14; // u of the roof's front edge
-  return { lamps: { head: solid.lamp, tail: solid.tail, lining: inside.material }, root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors, wipe, wiped: () => wiped, blades };
+  return { lamps: { head: solid.lamp, tail: solid.tail, lining: inside.material }, root, body, update, wheelAngle: () => spin % (Math.PI * 2), sideGlass, rollWindow, parts, ROOF_Y, RF, doorMirrors, wipe, wiped: () => wiped, blades, skin: [paint, black] };
 }

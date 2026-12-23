@@ -327,10 +327,11 @@ const TAKEN = [
 ];
 function places(root) {
   const group = new THREE.Group();
-  const stone = new THREE.MeshLambertMaterial({ color: '#a29a92' });
-  const bamboo = new THREE.MeshLambertMaterial({ color: '#a8915c' });
+  // Two shader programs for all of these, as each one more takes the browser some ms at load: so the plain ones are painted by
+  // the corner too, and the lanterns' paper has two sides like the streamers, though its back never shows.
+  const plain = new THREE.MeshLambertMaterial({ vertexColors: true });
   const wood = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#1c1210' }); // a little of its own light, as its shaded side faces her
-  const lit = new THREE.MeshBasicMaterial({ color: '#ffd9a0' });
+  const lit = new THREE.MeshBasicMaterial({ color: '#ffd9a0', side: THREE.DoubleSide });
   const set = (geometry, material, period, spots, shadow = false) => {
     const made = row(geometry, material, period, spots);
     made.mesh.receiveShadow = !material.isMeshBasicMaterial;
@@ -340,8 +341,8 @@ function places(root) {
   };
   const flags = new THREE.MeshBasicMaterial({ color: '#f1e6e0', side: THREE.DoubleSide });
   const sets = [
-    set(stoneLantern(), stone, 2 * ROUND, STONES),
-    set(fence(), bamboo, 2 * ROUND, FENCES),
+    set(painted(stoneLantern(), '#a29a92'), plain, 2 * ROUND, STONES),
+    set(painted(fence(), '#a8915c'), plain, 2 * ROUND, FENCES),
     set(streetLamp(), wood, ROUND, LAMPS),
     set(paper(), lit, ROUND, LAMPS),
     set(torii(), wood, 3 * ROUND, GATES, true),
@@ -350,7 +351,7 @@ function places(root) {
   ];
   group.add(sets.at(-1).mesh);
   root.add(group);
-  return { group, materials: [stone, bamboo, wood], sets };
+  return { group, materials: [plain, wood], sets };
 }
 
 // ---- Mist lying between the trunks: soft banks of it, each turned to the eye.
