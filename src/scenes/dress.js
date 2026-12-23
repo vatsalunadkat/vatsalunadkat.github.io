@@ -228,18 +228,20 @@ function frost(pane, width, colour) {
 
 // ---- Petals come to rest on the car: on the bonnet, in the gutter at the foot of the windscreen where the wiper lies, and
 // a few on the tail. They are strewn over the upward faces of the body's own triangles there, so they lie on its shape.
+// Only its outer skin is read, the paint and the black trim: the whole car is six times as many triangles, some of them in the cabin.
 // [z from, z to, |x| to, how many] in the body's frame.
 const STREWN = [[-1.95, -1.05, 0.68, 46], [-1.05, -0.56, 0.62, 40], [1.75, 2.4, 0.66, 18]];
 
 const ON_BLADE = 6;
 
-function litter(car) {
+// The faces a petal may lie on, for each of STREWN.
+export function restingFaces(car) {
   car.root.updateMatrixWorld(true);
   const toBody = car.body.matrixWorld.clone().invert();
   const faces = STREWN.map(() => []);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), m = new THREE.Matrix4();
   car.body.traverse((o) => {
-    if (!o.isMesh || o.isInstancedMesh || o.material.transparent) return;
+    if (!o.isMesh || !car.skin.includes(o.material)) return;
     const p = o.geometry.attributes.position, index = o.geometry.index;
     m.multiplyMatrices(toBody, o.matrixWorld);
     for (let i = 0, count = index ? index.count : p.count; i < count; i += 3) {
@@ -254,6 +256,12 @@ function litter(car) {
       faces[zone].push({ a: a.clone(), b: b.clone(), c: c.clone(), n: n.clone().normalize(), area });
     }
   });
+  return faces;
+}
+
+function litter(car) {
+  const faces = restingFaces(car);
+  const b = new THREE.Vector3(), c = new THREE.Vector3();
   const rand = rng(511);
   const shape = new THREE.Shape();
   shape.moveTo(0, -1);

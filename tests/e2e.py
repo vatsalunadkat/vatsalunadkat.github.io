@@ -2217,7 +2217,8 @@ def scene_faults(browser):
 def speed_checks(p):
     """Every other scene against day, in turn: the time between frames, unbound from the screen's refresh, in every desktop view, and the time to ready.
     None may be more than 10 percent above day. When one is, all are measured as many times again and the middle of every reading, old and new, decides:
-    a busy moment of this machine then does not count as a slow scene. About two minutes, twice that when measured again."""
+    a busy moment of this machine then does not count as a slow scene. The time to ready swings more from load to load than a scene may differ,
+    so each turn loads every page three times for it. About two and a half minutes, twice that when measured again."""
     browser = p.chromium.launch(channel='chrome', headless=not HEADED,
                                 args=['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync'])
     got = {}
@@ -2225,12 +2226,15 @@ def speed_checks(p):
     def measure():
         for turn in range(3):
             for name in (('day', 'winter', 'sakura', 'moor') if turn % 2 == 0 else ('moor', 'sakura', 'winter', 'day')):
-                ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
-                ctx.add_init_script(NO_LOCK + 'window.__ppQuality = {};')  # the whole quality for the whole run: no step down on the way
-                pg = ctx.new_page()
-                pg.goto(scene_url(name))
-                pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
-                got.setdefault((name, 'ready'), []).append(pg.evaluate("performance.getEntriesByName('pp:ready')[0].startTime"))
+                for load in range(3):
+                    if load:
+                        ctx.close()
+                    ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+                    ctx.add_init_script(NO_LOCK + 'window.__ppQuality = {};')  # the whole quality for the whole run: no step down on the way
+                    pg = ctx.new_page()
+                    pg.goto(scene_url(name))
+                    pg.wait_for_function("performance.getEntriesByName('pp:ready').length", timeout=60000)
+                    got.setdefault((name, 'ready'), []).append(pg.evaluate("performance.getEntriesByName('pp:ready')[0].startTime"))
                 pg.click('#go')
                 pg.wait_for_timeout(500)
                 for view, (yaw, pitch) in FOREST_VIEWS.items():
